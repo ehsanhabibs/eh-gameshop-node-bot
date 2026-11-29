@@ -61,24 +61,41 @@ test('Invited is no longer a valid status and legacy data migrates to Completed 
   assert.equal(JSON.stringify(req), again, 'migration must be idempotent');
 });
 
-test('All Requests screen exposes request-level controls, counts and no Invited button', () => {
+test('All Requests is a flat list of individual emails: two emails of one order are selected independently', () => {
+  const orders = [mk('YT-1', ['Pending Review', 'Pending Review']), mk('YT-2', ['Processing'])];
+  const flat = orders.flatMap(p => p.items.map(it => ({ id: `${p.id}:${it.id}`, status: it.status, parent: p, item: it })));
+  const store = {}, key = '9:__emails__';
+  sel.toggle(store, key, 'YT-1:YT-1-I0', flat);
+  assert.deepEqual([...sel.get(store, key, flat)], ['YT-1:YT-1-I0'], 'only the first email of the same order is selected');
+  sel.toggle(store, key, 'YT-2:YT-2-I0', flat);
+  assert.deepEqual([...sel.get(store, key, flat)].sort(), ['YT-1:YT-1-I0', 'YT-2:YT-2-I0']);
+  // finishing one email leaves its sibling untouched and drops only the finished one from the selection
+  flat[0].item.status = 'Completed'; flat[0].status = 'Completed';
+  assert.deepEqual([...sel.get(store, key, flat)], ['YT-2:YT-2-I0']);
+  assert.equal(orders[0].items[1].status, 'Pending Review');
+});
+
+test('All Requests screen source: per-email list, email addresses (not reseller names), bulk controls, no Invited', () => {
   const src = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
-  for (const needle of ['ytadm:rsel:', 'ytadm:rall', 'ytadm:rclr', 'ytadm:rask:', 'ytadm:rdo:', 'TOTAL REQUESTS', 'ON HOLD', 'CLEAR SELECTION', 'COMPLETE SELECTED', 'COMPLETE ALL'])
+  for (const needle of ['ytadm:gs:', 'ytadm:gall', 'ytadm:gclr', 'ytadm:gask:', 'ytadm:gdo:', 'On Hold ${c.Hold}', 'CLEAR SELECTION', 'COMPLETE SELECTED', 'COMPLETE ALL', '${esc(x.item.email)}'])
     assert.ok(src.includes(needle), needle);
+  assert.ok(!src.includes('customerName||x.resellerId'), 'reseller name must not be the list label');
   assert.ok(!/INVITED/.test(src));
   assert.ok(!src.includes("['Invited','invited']"));
 });
 
-test('selection lists are compact: address + side mark only, normal colour when unselected, green when selected', () => {
+test('selection lists are compact: address + side mark only, normal colour when unselected, green when selected, no borders', () => {
   const src = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
-  for (const marker of ['data="ytadm:sel:', 'data="ytadm:rsel:']) {
+  for (const marker of ['data="ytadm:sel:', 'data="ytadm:gs:']) {
     const at = src.indexOf(marker);
     const line = src.slice(Math.max(0, at - 260), at + 140);
     assert.ok(line.includes(`\${chosen?'style="success" ':''}`), 'selected = green only: ' + marker);
     assert.ok(line.includes("chosen?'✓':'☐'"), 'plain mark: ' + marker);
-    assert.ok(!/style="primary"[^>]*data="ytadm:r?sel:/.test(line), 'no blue select button');
+    assert.ok(!/style="primary"[^>]*data="ytadm:(g?s|sel)/.test(line), 'no blue select button');
   }
+  const list = src.slice(src.indexOf('function youtubeAdminRequestListHtml'), src.indexOf('async function showYoutubeAdminList'));
+  assert.ok(!list.includes('bordered'));
+  assert.ok(list.includes('<table compact>'));
   assert.ok(!src.includes('<th>EMAIL</th><th>STATUS</th><th>SELECT</th><th>ACTION</th>'));
-  assert.ok(!src.includes("'secondary'"), 'secondary is not a valid Telegram button style');
-  assert.ok(src.includes('<td align="center">${mark}</td>'));
+  assert.ok(!src.includes("'secondary'"));
 });

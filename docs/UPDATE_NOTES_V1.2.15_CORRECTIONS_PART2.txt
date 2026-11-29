@@ -1,11 +1,11 @@
 EH GAMESHOP — CORRECTION UPDATE (package version stays 1.2.15, by instruction)
 
 1. YOUTUBE REQUESTS
-- All Requests and the single-request screen are now ONE compact table: name/email on the left, a mark on the right (☐ normal colour, ✓ green when selected). No extra columns. Finished items show DONE / CANCELLED instead of a mark. Tapping a name/email opens it (single-email status update stays reachable).
-- Selections stay when others are selected.
-- SELECT ALL (toggles to DESELECT ALL), CLEAR SELECTION, COMPLETE SELECTED (n), COMPLETE ALL (n), each with a confirmation screen.
-- Only the selected requests change; others stay as they are. One reseller notification per request.
-- Request-level selection and email-level selection use different saved keys, so they never affect each other.
+- All Requests = ONE flat list of individual email addresses (unfinished ones, 60 shown). Each email has its own mark on the right (☐ normal colour, ✓ green). Two emails from the same order are selected, completed or left pending independently. Reseller names are not shown.
+- Tapping an email opens that email's status update. The single-request screen (one order) keeps its own per-email marks. Finished emails drop out of the All Requests list.
+- Lists use a borderless table; the headers are plain text lines.
+- SELECT ALL / DESELECT ALL, CLEAR SELECTION, COMPLETE SELECTED (n), COMPLETE ALL (n), each with a confirmation. One notification per affected request.
+- All-Requests selection (key "<adminId>:__emails__") and single-request selection (key "<adminId>:<requestId>") are saved separately and never affect each other.
 - Summary at the top: TOTAL, PENDING, COMPLETED, CANCELLED, ON HOLD (all requests, from saved data) + selected count. Same counts in the Mini App.
 - INVITED removed (status list, buttons, summaries, Mini App). Old Invited records become COMPLETED on load, history kept with a STATUS_MIGRATION entry.
 - REJECTED renamed CANCELLED (red); old records migrate. Old Invited buttons in old messages act as COMPLETED.
@@ -13,12 +13,12 @@ EH GAMESHOP — CORRECTION UPDATE (package version stays 1.2.15, by instruction)
 - Reseller badges: COMPLETED green, CANCELLED red, HOLD = 🟠 default-style badge (no colour style available besides primary/success/danger/link).
 
 2. VIEW STOCK
-- Every account shows, without expanding: [email][status] on line 1 and [password][expiry] on line 2, as a 2-row x 2-column table (no field labels).
-- The table is placed ABOVE the expandable section. Telegram draws a table placed inside <summary> as an empty row, so it cannot be used there.
-- Under it: PROFILES · sold/limit (tap to expand profiles, PIN, expiry, status, COPY EMAIL / COPY PASSWORD, OPEN ACCOUNT).
-- Copy buttons carry no extra emoji (Telegram draws its own copy icon). No inline copy buttons beside email/password.
-- Long emails/passwords are shortened with "…" for display only; copy buttons copy the full value.
-- ACTIVE = green, clickable, no business action. SOLD = green, disabled. EXPIRED = red, disabled.
+- Per account, without expanding: [email][status] / [password][expiry] as a 2x2 table (no labels), then the expand arrow. No gap block between accounts, no "PROFILES" text.
+- Email and password are <code> spans with their FULL value: tap = copy. No copy buttons, no "..." shortening (a shortened value would copy wrongly).
+- The arrow row shows the number of FREE slots (e.g. 3/6) only when the account is not expired and has free slots; full accounts show just the arrow.
+- Table is placed above the arrow because Telegram draws a table inside <summary> as an empty row.
+- Dates in View Stock (account row and profile rows) are DD/MM/YYYY (e.g. 30/11/2026). The status badge text is padded with no-break spaces to the same 10-character width as the date. Other screens keep the existing date format.
+- ACTIVE (account) and ACTIVE (free profile slot) = green, clickable, no action. SOLD = green disabled. EXPIRED = red disabled.
 
 3. ACCOUNT DELETION (Mini App)
 - The "not archived" error does not exist in this ZIP. Deletion already works for any account (expired / not archived), keeps order history, writes an audit record.
@@ -35,8 +35,27 @@ EH GAMESHOP — CORRECTION UPDATE (package version stays 1.2.15, by instruction)
 - Reseller Directory (Rich Message): PREVIOUS/NEXT blue, BACK link style, ACTIVE/CREDIT ON green, INACTIVE/CREDIT OFF red. Detail heading has the person icon.
 - The old test that forbade styles on regular inline keyboards was updated to the new rule.
 
-6. REMINDERS: overlap guards added to the two scheduled reminder jobs. Existing per-day keys kept. Dates already go through fmtDate everywhere.
+6. REMINDERS, BUTTONS, BADGES
+- STOP/RESUME REPEATED ALERTS: when the saved setting was missing (older data) the first press did nothing. Fixed: first press pauses.
+- Reminder jobs: overlap guard now expires after 10 minutes (a stuck run can no longer block reminders forever) and Telegram sends have timeouts.
+- Button taps are answered once: a handler's blank answer is held back so a later alert text (e.g. why REACTIVATE failed) is actually shown. This was silently lost before for many buttons.
+- REACTIVATE SLOT now works on expired (not archived) accounts too: the expired customer is released and the slot becomes Available. An expired account is never sold from, so the freed slot only becomes sellable after the account is renewed. Archived accounts stay blocked.
+- Expiry Reminders list: VIEW and RENEW now sit in separate table rows (no more touching buttons).
+- YouTube request status badges (PENDING REVIEW / HOLD / ...) are centred in their cells.
+- Repeated 30-minute alert rule kept: accounts with running customers keep alerting; an expired account whose customers are all expired is archived and stops alerting (confirmed as wanted).
 
 7. ICONS: 👤 and ▶️ used (Unicode). /emojiid (admin) prints custom emoji IDs. No custom emoji is attached to any button yet.
 
-MIGRATION: none to run. Legacy YouTube statuses convert automatically on start. New saved key: data.screenPreviews, data.youtubeAdminSelections (request key "<adminId>:__requests__").
+MIGRATION: none to run. Legacy YouTube statuses convert automatically on start. New saved key: data.screenPreviews, data.youtubeAdminSelections (email key "<adminId>:__emails__").
+
+8. VPN BRANDS AND PACKAGES (new)
+- Admin adds brands (Express, Nord, Proton, HMA ...) and packages (label, days, base price) from the BOT or the MINI APP:
+  Bot: /vpn (overview, tap a brand: packages ON/OFF, change button colour), /vpnbrand Name | green|blue|red|none|auto, /vpnpackage Brand | 7 Days | 7 | 120
+  Mini App: Product Studio -> "VPN brands" card (add brand, colour, hide/show, add package).
+- A package is a normal catalogue product named "VPN · <Brand> · <Package>". Therefore Rate 1/2/3 tiers, special/custom reseller prices, stock matching, orders, auto delivery and manual delivery all work as for every other product. Set tier prices in the Mini App reseller pricing.
+- Reseller shop: VPN -> brand buttons -> package buttons "7 Days · ৳price" (price = that reseller's tier / special price) -> normal order. Old VPN products without a brand appear as OTHER VPN. If no brand exists the old VPN list is shown unchanged.
+- Add Stock -> VPN -> brand -> package -> ID and password (existing steps). The account gets one delivery slot automatically, default price comes from the package. Stock of one brand/package is never delivered for another.
+- Order with stock = automatic delivery. No stock = Awaiting Stock, you deliver manually, the customer receives it (existing flow).
+- Button colour: Telegram only has blue, green, red or no colour. "auto" picks the closest to the logo (Nord blue, Express red, PIA green, Surfshark/Windscribe/Hotspot blue; Proton, HMA, CyberGhost etc. stay plain). You can override per brand.
+
+9. HELPERS: /emojiid (custom emoji ids), /colortest (shows which colouring tricks Telegram renders on your phone).

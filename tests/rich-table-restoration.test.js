@@ -63,8 +63,8 @@ test('View Stock category screen and account list use Rich Tables with in-place 
  assert.match(index,/bot\.action\("stock_view".*?sendRichMessage/s);
  assert.match(index,/bot\.action\(\/\^stock_cat:\(\.\+\)\$\/.*?editStockRichScreen/s);
  assert.match(index,/bot\.action\(\/\^stock_account:\(\.\+\)\$\/.*?sendStockAccountRich\(ctx,st,true,messageId\)/s);
- assert.ok(index.includes('<details><summary><table compact>'));
- assert.ok(index.includes("<b>${esc(acctEmail)}</b>"));
+ assert.ok(index.includes('<details><summary>${freeLabel}</summary>'));
+ assert.ok(index.includes("<code>${esc(st.email||'—')}</code>"));
  assert.match(index,/function stockCategoryStyle\(product\)/);
 });
 

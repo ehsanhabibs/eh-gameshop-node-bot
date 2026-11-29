@@ -19,30 +19,34 @@ function extract(name) {
 }
 
 test('View Stock account row is a fixed 2-row x 2-column table with values only (no field labels)', () => {
-  const start = index.indexOf('const acctEmail=stockTrunc');
-  const block = index.slice(start, start + 1400);
-  assert.match(block, /<table compact><tr><td><b>\$\{esc\(acctEmail\)\}<\/b>.*<td align="right">\$\{status\}<\/td><\/tr><tr><td><code>\$\{esc\(acctPassword\)\}<\/code>.*<td align="right"><b>\$\{esc\(expiry\)\}<\/b><\/td><\/tr><\/table>/s);
-  const summary = block.slice(0, block.indexOf('const copyRow'));
+  const start = index.indexOf('const free=Math.max(0,limit-assignedCount)');
+  const block = index.slice(start, start + 1500);
+  assert.match(block, /<table compact><tr><td><code>\$\{esc\(st\.email\|\|'—'\)\}<\/code><\/td><td align="right">\$\{status\}<\/td><\/tr><tr><td><code>\$\{esc\(st\.password\|\|'—'\)\}<\/code><\/td><td align="right"><b>\$\{esc\(expiry\)\}<\/b><\/td><\/tr><\/table>/);
+  const summary = block.slice(0, block.indexOf('return `${head}'));
   for (const label of ['>EMAIL<', '>PASSWORD<', '>ACCOUNT STATUS<', '>EXPIRY DATE<']) assert.ok(!summary.includes(label), label);
 });
 
-test('long email is truncated for display so it cannot push the right column, while copy keeps the full value', () => {
-  const stockTrunc = new Function(`${extract('stockTrunc')}; return stockTrunc;`)();
-  const long = 'a.very.long.email.address.for.testing.alignment@example-domain.com';
-  assert.ok(stockTrunc(long, 26).length <= 26);
-  assert.ok(stockTrunc(long, 26).endsWith('…'));
-  assert.equal(stockTrunc('short@x.com', 26), 'short@x.com');
-  assert.ok(index.includes('>COPY EMAIL</tg-button>') && index.includes('>COPY PASSWORD</tg-button>'));
+test('email and password are tap-to-copy code spans with their full value; no copy buttons and no truncation', () => {
   const stockBlock = index.slice(index.indexOf('function stockCompactPreviewHtml'), index.indexOf('async function editStockRichScreen'));
-  assert.ok(!stockBlock.includes('📋'), 'no extra emoji: Telegram already draws its own copy icon on copy_text buttons');
-  assert.ok(!stockBlock.includes('const copyBtn='), 'no duplicate inline copy buttons beside email/password');
+  assert.ok(stockBlock.includes("<code>${esc(st.email||'—')}</code>"));
+  assert.ok(stockBlock.includes("<code>${esc(st.password||'—')}</code>"));
+  assert.ok(!stockBlock.includes('copy_text'), 'no separate copy buttons: tapping the code span copies');
+  assert.ok(!stockBlock.includes('stockTrunc'), 'truncation would copy a shortened value');
+  assert.ok(!stockBlock.includes('<p></p>'), 'no extra gap between accounts');
+});
+
+test('free-slot count replaces the PROFILES label: shown only when the account is not expired and has free slots', () => {
+  const stockBlock = index.slice(index.indexOf('function stockCompactPreviewHtml'), index.indexOf('async function editStockRichScreen'));
+  assert.ok(stockBlock.includes("const free=Math.max(0,limit-assignedCount),freeLabel=!expired&&free>0?`${free}/${limit}`:'\\u200b'"));
+  assert.ok(!stockBlock.includes('PROFILES ·'));
+  assert.ok(stockBlock.includes('stock_profile_status_noop">ACTIVE'), 'free profile slot = green action-style button without action');
 });
 
 test('account status appearance: ACTIVE clickable no-op, SOLD green disabled, EXPIRED red', () => {
-  assert.ok(index.includes('style="success" data="stock_account_status_noop">ACTIVE'));
+  assert.ok(index.includes(`style="success" data="stock_account_status_noop">\${stockBadgeText('ACTIVE')}`));
   assert.ok(index.includes("bot.action('stock_account_status_noop'"));
-  assert.ok(index.includes('<tg-button type="disabled" style="success">✓ SOLD</tg-button>'));
-  assert.ok(index.includes('<tg-button type="disabled" style="danger">EXPIRED</tg-button>'));
+  assert.ok(index.includes(`<tg-button type="disabled" style="success">\${stockBadgeText('✓ SOLD')}</tg-button>`));
+  assert.ok(index.includes(`<tg-button type="disabled" style="danger">\${stockBadgeText('EXPIRED')}</tg-button>`));
   assert.ok(!index.includes('style="disabled"'));
 });
 
@@ -65,8 +69,9 @@ test('reseller directory: navigation is blue, back is link, profile heading has 
 });
 
 test('expiry reminder jobs cannot overlap and each keeps its per-day de-duplication key', () => {
-  assert.ok(index.includes('if (expiryChecksRunning) return;'));
-  assert.ok(index.includes('if(reminderAccountChecksRunning)return;'));
+  assert.ok(index.includes('expiryChecksStartedAt && Date.now() - expiryChecksStartedAt < 10 * 60 * 1000'));
+  assert.ok(index.includes('withTimeout(sendExpiryReminder(stock, due.daysLeft), 30000'));
+  assert.ok(index.includes('reminderAccountChecksStartedAt&&Date.now()-reminderAccountChecksStartedAt<10*60*1000'));
   assert.ok(index.includes('domain.markExpiryReminderSent(stock, due.key)'));
   assert.ok(index.includes('a.reminderSent?.[key]'));
 });
@@ -84,8 +89,69 @@ test('Reseller Management menu uses function-based colours: add = green, lists/a
 });
 
 test('account table sits OUTSIDE <summary> (Telegram renders a table inside <summary> as an empty row)', () => {
-  const start = index.indexOf('const acctEmail=stockTrunc');
-  const block = index.slice(start, start + 2200);
-  assert.match(block, /return `\$\{head\}<details><summary>PROFILES · \$\{assignedCount\}\/\$\{limit\}<\/summary>/);
+  const start = index.indexOf('const free=Math.max(0,limit-assignedCount)');
+  const block = index.slice(start, start + 1500);
+  assert.match(block, /return `\$\{head\}<details><summary>\$\{freeLabel\}<\/summary>/);
   assert.ok(!/<summary>\$\{head\}/.test(block));
+});
+
+function extractFn(name) {
+  const start = index.indexOf(`function ${name}(`);
+  assert.ok(start >= 0, name);
+  let depth = 0;
+  for (let j = index.indexOf('{', start); j < index.length; j++) {
+    if (index[j] === '{') depth++;
+    else if (index[j] === '}' && --depth === 0) return index.slice(start, j + 1);
+  }
+  throw new Error('unbalanced ' + name);
+}
+
+test('button taps are answered once: a blank answer no longer swallows a later alert text', async () => {
+  const mw = new Function(`${extractFn('answerOnceMiddleware')}; return answerOnceMiddleware;`)();
+  const run = async handler => {
+    const sent = [];
+    const ctx = { callbackQuery: { id: 'q' }, answerCbQuery: async (...a) => { sent.push(a); return true; } };
+    await mw(ctx, () => handler(ctx));
+    return sent;
+  };
+  assert.deepEqual(await run(async ctx => { await ctx.answerCbQuery(); await ctx.answerCbQuery('Profile expired', { show_alert: true }); }), [['Profile expired', { show_alert: true }]]);
+  assert.deepEqual(await run(async ctx => { await ctx.answerCbQuery(); }), [[]], 'a plain tap is still answered when the handler ends');
+  assert.deepEqual(await run(async ctx => { await ctx.answerCbQuery('first'); await ctx.answerCbQuery('second'); }), [['first']]);
+  assert.deepEqual(await run(async () => {}), [[]]);
+  const noQuery = []; await mw({ answerCbQuery: async () => noQuery.push(1) }, async () => {});
+  assert.deepEqual(noQuery, []);
+});
+
+test('repeated-alert STOP/RESUME toggle: an unset value means ENABLED, so the first press pauses', () => {
+  const toggle = settings => { settings.expiredRepeatReminderEnabled = settings.expiredRepeatReminderEnabled === false; return settings.expiredRepeatReminderEnabled !== false; };
+  assert.equal(toggle({}), false, 'unset (enabled) -> paused');
+  assert.equal(toggle({ expiredRepeatReminderEnabled: true }), false);
+  assert.equal(toggle({ expiredRepeatReminderEnabled: false }), true);
+  assert.ok(index.includes('expiredRepeatReminderEnabled = data.settings.expiredRepeatReminderEnabled === false'));
+});
+
+test('REACTIVATE SLOT works on expired (not archived) accounts; VIEW / RENEW and EDIT / DELETE sit in separate rows; YouTube badges are centred', () => {
+  assert.ok(index.includes("${(st.lifecycleStatus==='Archived'||st.status==='Archived')?'':"));
+  assert.ok(!index.includes('Renew the account first'));
+  assert.ok(index.includes('<td rowspan="2"><b>${esc(x.st.email||x.st.id)}</b><br/>${who}</td>'));
+  assert.ok(!/VIEW<\/tg-button><br\/><tg-button[^>]*>RENEW/.test(index));
+  assert.ok(index.includes('<td align="center">${youtubeStatusPill(it.status)}</td>'));
+  assert.ok(index.includes('<td align="center">${youtubeStatusPill(parent.status'));
+});
+
+test('account row date is DD/MM/YYYY and the status badge is padded to the same width as the date', () => {
+  const fmtDateNumeric = new Function(`${extractFn('fmtDateNumeric')}; return fmtDateNumeric;`)();
+  const stockBadgeText = new Function(`${extractFn('stockBadgeText')}; return stockBadgeText;`)();
+  assert.equal(fmtDateNumeric('2026-11-30'), '30/11/2026');
+  assert.equal(fmtDateNumeric('2026-12-05'), '05/12/2026');
+  assert.equal(fmtDateNumeric('not a date'), '—');
+  for (const label of ['ACTIVE', '✓ SOLD', 'EXPIRED']) assert.equal(stockBadgeText(label).length, 10, label);
+  assert.ok(stockBadgeText('ACTIVE').includes('\u00a0'));
+});
+
+test('/colortest sends each colouring idea separately and reports refusals instead of crashing', () => {
+  const block = index.slice(index.indexOf("bot.command('colortest'"), index.indexOf("bot.command('emojiid'"));
+  assert.ok(block.includes('requireAdmin'));
+  for (const needle of ['language-diff', '<mark>', '🟢', 'Telegram refused it']) assert.ok(block.includes(needle), needle);
+  assert.ok(block.includes('try{await bot.telegram.callApi'));
 });

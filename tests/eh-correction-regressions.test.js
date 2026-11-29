@@ -12,7 +12,7 @@ test('Expiry Reminder menu has an Admin callback and persisted pause/resume cont
  assert.match(index,/bot\.action\("reminder_menu"/);
  assert.match(index,/bot\.action\("reminder_toggle_repeat"/);
  assert.match(index,/expiredRepeatReminderEnabled: true/);
- assert.match(index,/expiredRepeatReminderEnabled = !data\.settings\.expiredRepeatReminderEnabled/);
+ assert.match(index,/expiredRepeatReminderEnabled = data\.settings\.expiredRepeatReminderEnabled === false/);
  assert.match(index,/30 \* 60 \* 1000/);
  assert.match(index,/ACCOUNT EXPIRED · RENEWAL REQUIRED/);
  assert.match(index,/STOP ALERTS/);
@@ -45,8 +45,8 @@ test('Reference-based delivery uses native collapsible details, bordered account
 
 test('Telegram stock profile expansion uses native details and separates profile, customer, PIN, expiry and status',()=>{
  const block=index.slice(index.indexOf('function stockCompactPreviewHtml'),index.indexOf('async function editStockRichScreen'));
- assert.match(block,/\$\{head\}<details><summary>PROFILES/);
- assert.match(block,/<code>\$\{esc\(acctPassword/);
+ assert.match(block,/\$\{head\}<details><summary>\$\{freeLabel\}<\/summary>/);
+ assert.match(block,/<code>\$\{esc\(st\.password/);
  assert.match(block,/PROFILE/);
  assert.match(block,/PIN/);
  assert.match(block,/EXPIRY/);

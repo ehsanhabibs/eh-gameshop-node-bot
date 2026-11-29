@@ -241,9 +241,9 @@ test('Primary Stock Center category list uses inline Email, Password, Expiry and
  const compact=index.slice(index.indexOf('function stockCompactPreviewHtml'),index.indexOf('async function editStockRichScreen'));
  assert.match(compact,/STOCK CENTER · ACCOUNTS/);
  assert.match(compact,/data="stock_account:\$\{esc\(st\.id\)\}"/);
- assert.match(compact,/\$\{esc\(acctPassword\)\}/);
- assert.match(compact,/fmtDate\(st\.originalExpiry\)/);
+ assert.match(compact,/\$\{esc\(st\.password\|\|'—'\)\}/);
+ assert.match(compact,/fmtDateNumeric\(st\.originalExpiry\)/);
  assert.match(compact,/<td align="right"><b>\$\{esc\(expiry\)\}/);
- assert.match(compact,/\$\{head\}<details><summary>PROFILES/);
+ assert.match(compact,/\$\{head\}<details><summary>\$\{freeLabel\}/);
  assert.doesNotMatch(compact,/data="stock_account:\$\{esc\(st\.id\)\}">VIEW/);
 });
