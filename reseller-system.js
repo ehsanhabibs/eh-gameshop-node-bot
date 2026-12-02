@@ -76,8 +76,8 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   }
   async function sendResellerRich(ctx,html,fallback='This Rich Message could not be sent.') {
     const key=String(ctx.from.id),ref=homeMessageRefs.get(key);
-    const fresh=Boolean(ctx.message?.text && (isMenuInput(ctx.message.text, new Set(), bot.__ehMenuLabels)));
-    if(!fresh && ref?.chatId&&ref?.messageId){try{const sent=await ctx.telegram.callApi('editMessageText',{chat_id:ref.chatId,message_id:ref.messageId,rich_message:{html}});homeMessageRefs.set(key,{chatId:ref.chatId,messageId:sent?.message_id||ref.messageId});return sent;}catch(e){if(/message is not modified/i.test(e.message||''))return;homeMessageRefs.delete(key);}}
+    const fresh=Boolean(ctx.message?.text && isMenuInput(ctx.message.text, new Set(), bot.__ehMenuLabels));
+    if(!fresh && ref?.chatId&&ref?.messageId && String(ref.chatId)===String(ctx.chat?.id)){try{const sent=await ctx.telegram.callApi('editMessageText',{chat_id:ref.chatId,message_id:ref.messageId,rich_message:{html}});homeMessageRefs.set(key,{chatId:ref.chatId,messageId:sent?.message_id||ref.messageId});return sent;}catch(e){if(/message is not modified/i.test(e.message||''))return;homeMessageRefs.delete(key);}}
     try{const sent=await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});homeMessageRefs.set(key,{chatId:sent.chat?.id||ctx.chat.id,messageId:sent.message_id});return sent;}catch(e){console.error('Reseller Rich Message send failed:',e.message);return ctx.reply(fallback);}
   }
   const resellerHomeKeyboard=()=>Markup.keyboard([[{text:'🛒 ORDER NOW',style:'success'},{text:'📦 MY ORDERS',style:'primary'}],[{text:'📊 PURCHASE REPORT',style:'success'},{text:'💳 ACCOUNT STATEMENT',style:'primary'}],[{text:'🆘 SUPPORT',style:'danger'}]]).resize().persistent();
@@ -99,7 +99,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     if (id && ctx.callbackQuery?.data) {
       const action = String(ctx.callbackQuery.data);
       const active = flows.get(id);
-      const isShopStep = (active?.mode === 'dueRequest' && active.step === 'method' && /^rs:paymethod:(bkash|nagad|rocket)$/.test(action)) || (['resellerShop','youtubeFamilyQty','youtubeFamilyEmails','youtubeIndividualEmail'].includes(active?.mode) && /^rs:(?:cat:\d+|product:\d+|qty:(?:plus|minus)|confirm|cancel|delivery:(?:auto|manual)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|ytrequests|ytrequest:[A-Za-z0-9-]+|vpnb:[^:]+)$/.test(action));
+      const isShopStep = (active?.mode === 'dueRequest' && active.step === 'method' && /^rs:paymethod:(bkash|nagad|rocket)$/.test(action)) || (['resellerShop','youtubeFamilyQty','youtubeFamilyEmails','youtubeIndividualEmail'].includes(active?.mode) && /^rs:(?:cat:\d+|product:\d+|qty:(?:plus|minus)|confirm|cancel|delivery:(?:auto|manual)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|vpnb:[^:]+)$/.test(action));
       if (!isShopStep) flows.delete(id);
     }
     if (id && ctx.message?.text) {
@@ -182,14 +182,14 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     await persist();
   }
   async function updateDueRequestMessages(r){
-    return syncTrackedMessages({targets:[r],telegram:bot.telegram,save:persist,
+    return syncDueMessages({request:r,telegram:bot.telegram,save:persist,renderReseller:dueResellerStatusHtml,
       render:async(_owner,ref)=>({rich:true,rich_message:{html:ref.kind==='reseller_due_status'?dueResellerStatusHtml(r):dueReviewHtml(r)}}),
       sendFallback:async(ref,rendered)=>bot.telegram.callApi('sendRichMessage',{chat_id:Number(ref.chatId),rich_message:rendered.rich_message})
     });
   }
   async function addReseller(ctx,id,name,username='') {
     const c=data.customers?.[id];if(!c)return ctx.reply('User must start the bot before being registered.');
-    if(data.resellers[id])return ctx.reply('This user is already registered as a reseller.');
+    if(data.resellers[id]){flows.delete(ctx.from.id);return ctx.reply('This user is already registered as a reseller.');}
     const r=data.resellers[id]={id,name:name||c.name||id,username:username||c.username||'',tier:'Rate 1',active:true,creditAuthorized:false,createdAt:new Date().toISOString(),createdBy:String(ctx.from.id),specialPrices:{},lastSeen:c.lastSeen||c.joinedAt||null};
     await persist();flows.delete(ctx.from.id);const sent=await sendResellerGreeting(ctx,id,r,'JOINED');return ctx.reply(`✅ <b>RESELLER REGISTERED</b>\nName: ${safe(r.name)}\nReseller ID: <code>R-${safe(id)}</code>\nNotification: ${sent?'Sent successfully':'Could not deliver. User must open the bot and press /start first.'}`,{parse_mode:'HTML'});
   }
@@ -208,7 +208,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
       row.total += Number(o.price || 0);
       const at = o.createdAt || o.date || null;
       if (at && (!row.lastPurchase || new Date(at) > new Date(row.lastPurchase))) row.lastPurchase = at;
-      if (o.customerName) row.name = o.customerName;
+      if (!customer.name && o.customerName) row.name = o.customerName;
       byId.set(id, row);
     }
     return [...byId.values()].sort((a,b) => String(b.lastPurchase || '').localeCompare(String(a.lastPurchase || '')) || a.name.localeCompare(b.name));
@@ -217,7 +217,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const all = startedCustomerRows(), size = 7, rows = all.slice(page*size,(page+1)*size);
     let html = `<h2>ADD RESELLER</h2><p>Users registered with EH Gameshop who are not resellers. No purchase required.</p><p><b>${all.length}</b> eligible customers · Page ${page+1}</p><table bordered compact>`;
     for (const c of rows) {
-      const details = `<b>${safe(shortLabel(c.name,28))}</b><br/><i>${safe(shortLabel(c.username ? '@'+c.username : 'No username',22))}</i><br/><i>UID: <code>${safe(c.id)}</code></i><br/><i>Orders: ${c.orders} · Purchases: ${money(c.total)}<br/>Last Purchase: ${safe(c.lastPurchase ? formatDhaka(c.lastPurchase) : 'Not available')}</i>`;
+      const details = `<b>${safe(shortLabel(c.name,28))}</b><br/><i>${safe(shortLabel(c.username ? '@'+c.username : 'No username',22))}</i><br/><i>UID: <code>${safe(c.id)}</code></i><br/><i>Orders: ${c.orders} · Purchases: ${money(c.total)}<br/>Last Purchase: ${safe(c.lastPurchase ? formatDhaka(c.lastPurchase) : 'No purchases')}<br/>Joined: ${safe(c.joinedAt ? formatDhaka(c.joinedAt) : 'Not available')}</i>`;
       html += `<tr><td>${details}</td><td align="right"><tg-button type="callback_data" data="rs:adduser:${safe(c.id)}" style="success">ADD RESELLER</tg-button></td></tr>`;
     }
     if (!rows.length) html += `<tr><td colspan="2">No eligible users found.</td></tr>`;
