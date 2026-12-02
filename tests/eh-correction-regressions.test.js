@@ -19,7 +19,7 @@ test('Expiry Reminder menu has an Admin callback and persisted pause/resume cont
 });
 
 test('Due Clearance Payment Method callbacks are preserved by the reseller flow middleware',()=>{
- assert.ok(reseller.includes('paymethod:(?:bkash|nagad|rocket)'));
+ assert.ok(reseller.includes('paymethod:(bkash|nagad|rocket)')); assert.ok(reseller.includes("active?.mode === 'dueRequest'"));
  assert.match(reseller,/bot\.action\(\/\^rs:paymethod:/);
 });
 
