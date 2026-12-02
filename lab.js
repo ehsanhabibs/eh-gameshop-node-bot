@@ -50,8 +50,10 @@ const widgetHTML={
 };
 function makeApi(token){return async(method,body={})=>{let response;try{response=await fetch(apiUrl(token,method),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(method==='getUpdates'?40000:15000)});}catch(_){throw Error('Telegram network error');}let result;try{result=await response.json();}catch(_){throw Error('Telegram HTTP '+response.status);}if(!result.ok)throw Error(String(result.error_code||response.status)+' — '+String(result.description||'API error'));return result.result;};}
 function createHandler(api,admins){
+ const flow=require('./order-lab').createFlow(api,admins,validateWidget);
  const say=(id,text,extra={})=>api('sendMessage',{chat_id:id,text,...extra});
  return async update=>{
+   if(await flow(update))return;
    const msg=update.message, cb=update.callback_query;
    if(cb){await api('answerCallbackQuery',{callback_query_id:cb.id,text:admins.has(String(cb.from?.id))?'Demo only — '+String(cb.data||'').slice(0,40):'Admin only'});return;}
    if(!msg||msg.chat?.type!=='private'||msg.from?.is_bot||typeof msg.text!=='string')return;
@@ -80,8 +82,8 @@ async function main(){
  try{me=await api('getMe');if(String(me.username||'').toLowerCase()!==EXPECTED_BOT.toLowerCase())throw Error('Unexpected bot username; refusing to poll');}catch(e){console.log('UI Lab idle: '+safeError(e));setInterval(()=>{},60000);return;}
  console.log('Test bot authenticated: @'+me.username);
  const admins=adminSet(process.env.ADMIN_IDS),handle=createHandler(api,admins);let offset=0;
- try{await api('setMyCommands',{commands:[{command:'start',description:'UI Lab menu'},{command:'myid',description:'Your Test UID'},...COMMANDS.map(command=>({command,description:'UI design test'}))]});}catch(e){console.log('Command menu: '+safeError(e));}
- while(true){try{const updates=await api('getUpdates',{offset,timeout:25,allowed_updates:['message','callback_query']});for(const update of updates){offset=update.update_id+1;try{await handle(update);}catch(e){console.log('Update failed: '+safeError(e));}}}catch(e){console.log('Polling: '+safeError(e));await pause(5000);}}
+ try{await api('setMyCommands',{commands:[{command:'start',description:'UI Lab menu'},{command:'myid',description:'Your Test UID'},{command:'customerlab',description:'Connected test storefront'},{command:'adminlab',description:'Test order processing'},{command:'laballow',description:'Allow test customer'},...COMMANDS.map(command=>({command,description:'UI design test'}))]});}catch(e){console.log('Command menu: '+safeError(e));}
+ while(true){try{const updates=await api('getUpdates',{offset,timeout:25,allowed_updates:['message','callback_query','widget_query']});for(const update of updates){offset=update.update_id+1;try{await handle(update);}catch(e){console.log('Update failed: '+safeError(e));}}}catch(e){console.log('Polling: '+safeError(e));await pause(5000);}}
 }
 module.exports={apiUrl,adminSet,createHandler,validateWidget,widgetHTML};
 if(require.main===module)main().catch(()=>{console.log('UI Lab startup failed');process.exitCode=1;});
