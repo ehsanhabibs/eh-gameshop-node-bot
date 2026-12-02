@@ -20,3 +20,5 @@ test('basic widget diagnostic after full refusal',async()=>{
  await h({message:{text:'/widgetdemo',chat:{type:'private',id:42},from:{id:42}}});
  assert.equal(sends,2);assert.match(calls.at(-1).body.text,/Basic Widget sent/);
 });
+
+test('loading and timeline demos are admin-only, static sample orders',async()=>{const calls=[];const h=createHandler(async(method,body)=>calls.push({method,body}),adminSet('42'));for(const command of ['loadingdemo','timelinedemo']){await h({message:{text:'/'+command,chat:{type:'private',id:5},from:{id:5}}});assert.match(calls.at(-1).body.text,/Admin only/);await h({message:{text:'/'+command,chat:{type:'private',id:42},from:{id:42}}});assert.equal(calls.at(-1).method,'sendWidget');assert.match(calls.at(-1).body.html,/demo only|Sample order only/);assert.equal(calls.at(-1).body.allow_queries,false);}assert.match(widgetHTML.loadingdemo,/@keyframes shimmer/);assert.match(widgetHTML.timelinedemo,/2 \/ 4/);});
