@@ -1,9 +1,0 @@
-node_modules/
-.env
-.env.*
-!.env.example
-eh-main-data.json
-eh-main-state.json
-eh-main-data.json.tmp
-PrivateUploads/
-*.log

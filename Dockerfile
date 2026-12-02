@@ -1,16 +1,6 @@
-FROM node:20-bookworm-slim
-
+FROM node:22-alpine
 WORKDIR /app
-
-# GitHub repository root is the single source of truth.
-COPY package.json ./
-RUN npm install --omit=dev
-
-COPY . .
-
-# Stop deployment if the uploaded source is incomplete or tests fail.
-RUN npm run check && npm test
-
-ENV NODE_ENV=production
-
-CMD ["npm", "start"]
+COPY lab.js lab.test.js ./
+RUN node --check lab.js && node --test lab.test.js
+USER node
+CMD ["node", "lab.js"]
