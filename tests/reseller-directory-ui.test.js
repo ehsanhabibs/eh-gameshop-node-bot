@@ -4,8 +4,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const reseller=fs.readFileSync(require('node:path').join(__dirname,'..','reseller-system.js'),'utf8');
 
-test('Add Reseller directory is built from real non-reseller customer purchases',()=>{
- assert.match(reseller,/function purchasedCustomerRows\(\)/);
+test('Add Reseller directory starts with all registered non-reseller users, including users with no purchases',()=>{
+ assert.match(reseller,/function startedCustomerRows\(\)/); assert.match(reseller,/Object\.entries\(data\.customers \|\| \{\}\)/); assert.match(reseller,/orders:0,total:0/);
  assert.match(reseller,/if \(o\.isTest \|\| o\.resellerId \|\| \['Rejected','Cancelled'\]\.includes\(o\.status\)\) continue/);
  assert.match(reseller,/\['Verified','Paid','Completed'\]/);
  assert.match(reseller,/data\.resellers\?\.\[id\]/);
@@ -35,7 +35,7 @@ test('Reseller Telegram checkout uses Rich Message quantity stepper and explicit
 
 test('Reseller pending text flow is cancelled by new menu/actions and commands',()=>{
  assert.match(reseller,/A new menu\/action must never leave an older text prompt trapping the user/);
- assert.match(reseller,/if \(input\.startsWith\('\/'\) \|\| menuLabels\.has\(input\)\) flows\.delete\(id\)/);
+ assert.match(reseller,/if \(isMenuInput\(input, menuLabels, bot\.__ehMenuLabels\)\) flows\.delete\(id\)/);
 });
 
 test('Regular inline keyboards keep their requested Bot API 9.4 style while Rich Message buttons retain native styles',()=>{
@@ -95,9 +95,9 @@ test('Reseller quantity preview places green +/- controls around a centered quan
  assert.match(reseller,/<tg-button-row><tg-button type="callback_data" style="success" data="rs:confirm">/);
 });
 
-test('Reseller due clearance uses three selectable payment method buttons',()=>{
- assert.match(reseller,/rs:paymethod:bkash/);
- assert.match(reseller,/rs:paymethod:nagad/);
- assert.match(reseller,/rs:paymethod:rocket/);
+test('Reseller due clearance only offers configured payment methods',()=>{
+ assert.match(reseller,/Object\.entries\(paymentNumbers\(\)\)\.filter/);
+ assert.match(reseller,/method\.toLowerCase\(\)/);
+ assert.match(reseller,/paymentInstructions\(method,number,f\.amount\)/);
  assert.match(reseller,/bot\.action\(\/\^rs:paymethod:/);
 });

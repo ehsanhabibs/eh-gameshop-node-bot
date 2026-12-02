@@ -6,6 +6,8 @@ const reportData = require('./lib/reports');
 const domain = require('./lib/domain');
 const { syncTrackedMessages } = require('./lib/telegram-message-sync');
 const youtubeRequests = require('./lib/youtube-requests');
+const { paymentNumbers, paymentInstructions, syncDueMessages, isMenuInput } = require('./lib/v1216-corrections');
+const {activationHandoffHtml}=require('./lib/activation-handoff');
 
 function dateKey(value = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
@@ -75,7 +77,8 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   }
   async function sendResellerRich(ctx,html,fallback='This Rich Message could not be sent.') {
     const key=String(ctx.from.id),ref=homeMessageRefs.get(key);
-    if(ref?.chatId&&ref?.messageId){try{const sent=await ctx.telegram.callApi('editMessageText',{chat_id:ref.chatId,message_id:ref.messageId,rich_message:{html}});homeMessageRefs.set(key,{chatId:ref.chatId,messageId:sent?.message_id||ref.messageId});return sent;}catch(e){if(/message is not modified/i.test(e.message||''))return;if(!/message to edit not found|message_id_invalid|message can't be edited|message to edit not found/i.test(e.message||''))console.error('Reseller Home Message edit failed:',e.message);homeMessageRefs.delete(key);}}
+    const fresh=Boolean(ctx.message?.text && isMenuInput(ctx.message.text, new Set(), bot.__ehMenuLabels));
+    if(!fresh && ref?.chatId&&ref?.messageId && String(ref.chatId)===String(ctx.chat?.id)){try{const sent=await ctx.telegram.callApi('editMessageText',{chat_id:ref.chatId,message_id:ref.messageId,rich_message:{html}});homeMessageRefs.set(key,{chatId:ref.chatId,messageId:sent?.message_id||ref.messageId});return sent;}catch(e){if(/message is not modified/i.test(e.message||''))return;homeMessageRefs.delete(key);}}
     try{const sent=await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});homeMessageRefs.set(key,{chatId:sent.chat?.id||ctx.chat.id,messageId:sent.message_id});return sent;}catch(e){console.error('Reseller Rich Message send failed:',e.message);return ctx.reply(fallback);}
   }
   const resellerHomeKeyboard=()=>Markup.keyboard([[{text:'🛒 ORDER NOW',style:'success'},{text:'📦 MY ORDERS',style:'primary'}],[{text:'📊 PURCHASE REPORT',style:'success'},{text:'💳 ACCOUNT STATEMENT',style:'primary'}],[{text:'🆘 SUPPORT',style:'danger'}]]).resize().persistent();
@@ -96,7 +99,8 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const id = ctx.from?.id;
     if (id && ctx.callbackQuery?.data) {
       const action = String(ctx.callbackQuery.data);
-      const isShopStep = /^rs:(?:cat:\d+|product:\d+|qty:(?:plus|minus)|confirm|cancel|delivery:(?:auto|manual)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|ytrequests|ytrequest:[A-Za-z0-9-]+|paymethod:(?:bkash|nagad|rocket))$/.test(action);
+      const active = flows.get(id);
+      const isShopStep = (active?.mode === 'dueRequest' && active.step === 'method' && /^rs:paymethod:(bkash|nagad|rocket)$/.test(action)) || (['resellerShop','youtubeFamilyQty','youtubeFamilyEmails','youtubeIndividualEmail'].includes(active?.mode) && /^rs:(?:cat:\d+|product:\d+|qty:(?:plus|minus)|confirm|cancel|delivery:(?:auto|manual)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|vpnb:[^:]+)$/.test(action));
       if (!isShopStep) flows.delete(id);
     }
     if (id && ctx.message?.text) {
@@ -106,7 +110,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
         '🤝 Reseller Management','💳 Due Requests','🛠 Support Inbox','🤝 Reseller Panel',
         '📦 My Orders','🔎 Order Search','🆘 Support','Back','⬅️ Back','Cancel','❌ Cancel','Main Menu'
       ]);
-      if (input.startsWith('/') || menuLabels.has(input)) flows.delete(id);
+      if (isMenuInput(input, menuLabels, bot.__ehMenuLabels)) flows.delete(id);
     }
     return next();
   });
@@ -162,7 +166,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   }
   async function updateResellerGreeting(id,r){
     if(!(r.telegramMessages||[]).some(x=>x.kind==='reseller_profile'))return sendResellerGreeting(null,id,r,'UPDATED');
-    return syncTrackedMessages({targets:[r],telegram:bot.telegram,save:persist,
+    return syncDueMessages({request:r,telegram:bot.telegram,save:persist,renderReseller:dueResellerStatusHtml,
       render:async()=>({rich:true,rich_message:{html:resellerGreetingHtml(id,r)}}),
       sendFallback:async(ref,rendered)=>bot.telegram.callApi('sendRichMessage',{chat_id:Number(ref.chatId),rich_message:rendered.rich_message})
     });
@@ -171,7 +175,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const actions=r.status==='Pending'?`<tg-button-row><tg-button type="callback_data" style="success" data="duepay:confirm:${safe(r.id)}">CONFIRM PAYMENT</tg-button><tg-button type="callback_data" style="danger" data="duepay:reject:${safe(r.id)}">REJECT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${r.status==='Confirmed'?'success':'danger'}">${safe(r.status)}</tg-button></tg-button-row>`;
     return `<h2>💳 RESELLER DUE CLEARANCE REQUEST</h2><table bordered compact><tr><th>RESELLER</th><td>${safe(r.resellerName)} · <code>R-${safe(r.resellerId)}</code></td></tr><tr><th>AMOUNT</th><td><b>${money(r.amount)}</b></td></tr><tr><th>METHOD</th><td>${safe(r.paymentMethod)}</td></tr><tr><th>TRANSACTION ID</th><td><code>${safe(r.transactionId)}</code></td></tr><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>STATUS</th><td><b>${safe(r.status)}</b></td></tr></table>${actions}`;
   }
-  function dueResellerStatusHtml(r){const due=domain.dueForReseller(data,r.resellerId);return `<h2>🤝 RESELLER DUE PAYMENT UPDATE</h2><table bordered compact><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>AMOUNT</th><td>${money(r.amount)}</td></tr><tr><th>STATUS</th><td><b>${safe(r.status)}</b></td></tr><tr><th>REMAINING DUE</th><td><b>${money(due)}</b></td></tr></table>${r.status==='Rejected'?`<p>${safe(r.adminNote||'Payment could not be verified')}</p>`:''}`;}
+  function dueResellerStatusHtml(r){const due=domain.dueForReseller(data,r.resellerId);return `<h2>${r.status==='Confirmed'?'✅ PAYMENT CONFIRMED':'🤝 RESELLER DUE PAYMENT UPDATE'}</h2>${r.status==='Confirmed'?'<blockquote>Your payment has been received. Your remaining due has been updated.</blockquote>':''}<table bordered compact><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>AMOUNT</th><td>${money(r.amount)}</td></tr><tr><th>STATUS</th><td><tg-button type="disabled" style="${r.status==='Confirmed'?'success':r.status==='Rejected'?'danger':'primary'}">${safe(r.status.toUpperCase())}</tg-button></td></tr><tr><th>REMAINING DUE</th><td><b>${money(due)}</b></td></tr></table>${r.status==='Rejected'?`<p>${safe(r.adminNote||'Payment could not be verified')}</p>`:''}`;}
   async function sendDueRequestMessages(r){
     r.telegramMessages||=[];
     for(const adminId of (process.env.ADMIN_IDS||'').split(/[ ,]+/).filter(Boolean))try{const sent=await bot.telegram.callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:dueReviewHtml(r)}});domain.trackTelegramMessage(r,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_due_review'});}catch{}
@@ -179,44 +183,45 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     await persist();
   }
   async function updateDueRequestMessages(r){
-    return syncTrackedMessages({targets:[r],telegram:bot.telegram,save:persist,
+    return syncDueMessages({request:r,telegram:bot.telegram,save:persist,renderReseller:dueResellerStatusHtml,
       render:async(_owner,ref)=>({rich:true,rich_message:{html:ref.kind==='reseller_due_status'?dueResellerStatusHtml(r):dueReviewHtml(r)}}),
       sendFallback:async(ref,rendered)=>bot.telegram.callApi('sendRichMessage',{chat_id:Number(ref.chatId),rich_message:rendered.rich_message})
     });
   }
   async function addReseller(ctx,id,name,username='') {
     const c=data.customers?.[id];if(!c)return ctx.reply('User must start the bot before being registered.');
-    if(data.resellers[id])return ctx.reply('This user is already registered as a reseller.');
+    if(data.resellers[id]){flows.delete(ctx.from.id);return ctx.reply('This user is already registered as a reseller.');}
     const r=data.resellers[id]={id,name:name||c.name||id,username:username||c.username||'',tier:'Rate 1',active:true,creditAuthorized:false,createdAt:new Date().toISOString(),createdBy:String(ctx.from.id),specialPrices:{},lastSeen:c.lastSeen||c.joinedAt||null};
-    await persist();const sent=await sendResellerGreeting(ctx,id,r,'JOINED');return ctx.reply(`✅ <b>RESELLER REGISTERED</b>\nName: ${safe(r.name)}\nReseller ID: <code>R-${safe(id)}</code>\nNotification: ${sent?'Sent successfully':'Could not deliver. User must open the bot and press /start first.'}`,{parse_mode:'HTML'});
+    await persist();flows.delete(ctx.from.id);const sent=await sendResellerGreeting(ctx,id,r,'JOINED');return ctx.reply(`✅ <b>RESELLER REGISTERED</b>\nName: ${safe(r.name)}\nReseller ID: <code>R-${safe(id)}</code>\nNotification: ${sent?'Sent successfully':'Could not deliver. User must open the bot and press /start first.'}`,{parse_mode:'HTML'});
   }
 
-  function purchasedCustomerRows() {
-    const byId = new Map();
+  function startedCustomerRows() {
+    const byId = new Map(Object.entries(data.customers || {}).filter(([id])=>/^\d{5,20}$/.test(id)&&!data.resellers?.[id]).map(([id,c])=>[id,{id,name:c.name||id,username:c.username||'',orders:0,total:0,lastPurchase:null,joinedAt:c.joinedAt||c.createdAt||null,lastSeen:c.lastSeen||null}]));
     for (const o of data.orders || []) {
       if (o.isTest || o.resellerId || ['Rejected','Cancelled'].includes(o.status)) continue;
       if (!['Verified','Paid','Completed'].includes(String(o.paymentStatus||'')) && o.status !== 'Completed') continue;
       const id = String(o.customerId || o.userId || '');
       if (!/^\d{5,20}$/.test(id) || data.resellers?.[id]) continue;
+      if (!byId.has(id)) continue;
       const customer = data.customers?.[id] || {};
       const row = byId.get(id) || { id, name: o.customerName || customer.name || id, username: customer.username || '', orders: 0, lastPurchase: null, total: 0 };
       row.orders += 1;
       row.total += Number(o.price || 0);
       const at = o.createdAt || o.date || null;
       if (at && (!row.lastPurchase || new Date(at) > new Date(row.lastPurchase))) row.lastPurchase = at;
-      if (o.customerName) row.name = o.customerName;
+      if (!customer.name && o.customerName) row.name = o.customerName;
       byId.set(id, row);
     }
     return [...byId.values()].sort((a,b) => String(b.lastPurchase || '').localeCompare(String(a.lastPurchase || '')) || a.name.localeCompare(b.name));
   }
   function addCandidatesHtml(page=0) {
-    const all = purchasedCustomerRows(), size = 7, rows = all.slice(page*size,(page+1)*size);
-    let html = `<h2>ADD RESELLER</h2><p>Customers who have purchased from EH Gameshop and are not resellers.</p><p><b>${all.length}</b> eligible customers · Page ${page+1}</p><table bordered compact>`;
+    const all = startedCustomerRows(), size = 7, rows = all.slice(page*size,(page+1)*size);
+    let html = `<h2>ADD RESELLER</h2><p>Users registered with EH Gameshop who are not resellers. No purchase required.</p><p><b>${all.length}</b> eligible customers · Page ${page+1}</p><table bordered compact>`;
     for (const c of rows) {
-      const details = `<b>${safe(shortLabel(c.name,28))}</b><br/><i>${safe(shortLabel(c.username ? '@'+c.username : 'No username',22))}</i><br/><i>UID: <code>${safe(c.id)}</code></i><br/><i>Orders: ${c.orders} · Purchases: ${money(c.total)}<br/>Last Purchase: ${safe(c.lastPurchase ? formatDhaka(c.lastPurchase) : 'Not available')}</i>`;
+      const details = `<b>${safe(shortLabel(c.name,28))}</b><br/><i>${safe(shortLabel(c.username ? '@'+c.username : 'No username',22))}</i><br/><i>UID: <code>${safe(c.id)}</code></i><br/><i>Orders: ${c.orders} · Purchases: ${money(c.total)}<br/>Last Purchase: ${safe(c.lastPurchase ? formatDhaka(c.lastPurchase) : 'No purchases')}<br/>Joined: ${safe(c.joinedAt ? formatDhaka(c.joinedAt) : 'Not available')}</i>`;
       html += `<tr><td>${details}</td><td align="right"><tg-button type="callback_data" data="rs:adduser:${safe(c.id)}" style="success">ADD RESELLER</tg-button></td></tr>`;
     }
-    if (!rows.length) html += `<tr><td colspan="2">No eligible purchasing customers found.</td></tr>`;
+    if (!rows.length) html += `<tr><td colspan="2">No eligible users found.</td></tr>`;
     html += `</table>`;
     const nav=[];
     if(page>0) nav.push(`<tg-button type="callback_data" data="rs:userpage:${page-1}">PREVIOUS</tg-button>`);
@@ -299,6 +304,8 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     return ctx.reply('যে Order ID নিয়ে সমস্যা, সেটি পাঠাও:');
   });
 
+  bot.command('activation', async ctx=>{if(ctx.chat?.type!=='private')return;const id=String(ctx.from.id),requestId=String(ctx.message?.text||'').trim().split(/\s+/)[1];const request=(data.youtubeRequests||[]).find(x=>x.id===requestId&&x.type==='individual'&&(String(x.resellerId||'')===id||String(x.customerId||'')===id));if(!request)return ctx.reply('Use /activation followed by your Individual request ID.');const html=activationHandoffHtml(request);try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}catch(_){return ctx.reply('Request: '+request.id+'\nStatus: '+request.status+'\nContact EH Gameshop Admin with your request ID. Do not send passwords or codes to this bot.');}});
+  bot.command('payment', async ctx => {if(!isAdmin(ctx)&&!data.resellers?.[String(ctx.from.id)]?.active)return ctx.reply('Active reseller access required.');const methods=Object.entries(paymentNumbers()).filter(([,n])=>n);return ctx.reply(methods.length?'💳 PAYMENT NUMBERS\n\n'+methods.map(([m,n])=>m+': '+n).join('\n')+'\n\nCheck the number before sending money.':'Payment numbers are not set. Please contact Admin.');});
   bot.command('reseller', async ctx => {
     flows.delete(ctx.from.id);
     const r = data.resellers[String(ctx.from.id)];
@@ -369,7 +376,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     return ctx.reply(`📊 <b>${mode === 'daily' ? 'DAILY' : 'MONTHLY'} SALES REPORT</b>\n${mode === 'daily' ? today : today.slice(0,7)}\n\nOrders: ${report.orders}\nSales: ${money(report.sales)}\nReceived: ${money(report.received)}\nDue: ${money(report.due)}\n\n<b>Products</b>\n${productList}${dailyList}`, { parse_mode:'HTML' });
   });
 
-  bot.action(/^rs:paymethod:(bkash|nagad|rocket)$/,async ctx=>{await ctx.answerCbQuery();const f=flows.get(ctx.from.id);if(!f||f.mode!=='dueRequest'||f.step!=='method')return ctx.answerCbQuery('Payment step expired. Start again.',{show_alert:true});f.paymentMethod=ctx.match[1][0].toUpperCase()+ctx.match[1].slice(1);f.step='trx';flows.set(ctx.from.id,f);return ctx.reply(`✅ Payment Method: ${f.paymentMethod}\nTransaction ID পাঠান:`);});
+  bot.action(/^rs:paymethod:(bkash|nagad|rocket)$/,async ctx=>{await ctx.answerCbQuery();const f=flows.get(ctx.from.id);if(!f||f.mode!=='dueRequest'||f.step!=='method')return ctx.answerCbQuery('Payment step expired. Start again.',{show_alert:true});const method={bkash:'bKash',nagad:'Nagad',rocket:'Rocket'}[ctx.match[1]],number=paymentNumbers()[method];if(!number)return ctx.reply('This payment method is not available. Please choose another method.');f.paymentMethod=method;f.step='trx';flows.set(ctx.from.id,f);return ctx.reply(paymentInstructions(method,number,f.amount));});
 
   bot.action(/^rs:order:(.+)$/,async ctx=>{await ctx.answerCbQuery();const order=resellerOrders(data,ctx.from.id).find(o=>String(o.id)===String(ctx.match[1]));if(!order)return ctx.answerCbQuery('Order not found.',{show_alert:true});const items=(order.items||[]).map(i=>`<tr><td>${safe(i.product||order.product)}</td><td>${safe(i.packageName||'Standard')}</td><td>${safe(i.status||order.status||'Pending')}</td><td>${money(i.price||0)}</td></tr>`).join('');const status=String(order.status||'Pending'),style=status==='Completed'?'success':(['Cancelled','Rejected'].includes(status)?'danger':(['Processing','Accepted'].includes(status)?'primary':'primary'));return editResellerRich(ctx,`<h2>🧾 ORDER DETAILS</h2><table bordered compact><tr><th>ORDER ID</th><td><code>${safe(order.id)}</code></td></tr><tr><th>STATUS</th><td><tg-button type="disabled" style="${style}">${safe(status.toUpperCase())}</tg-button></td></tr><tr><th>DATE</th><td>${safe(formatDhaka(order.createdAt||order.date))}</td></tr><tr><th>TOTAL</th><td><b>${money(order.price)}</b></td></tr></table><h3>ITEMS</h3><table bordered compact><tr><th>PRODUCT</th><th>PACKAGE</th><th>STATUS</th><th>PRICE</th></tr>${items||'<tr><td colspan="4">No item details.</td></tr>'}</table><tg-button-row><tg-button type="callback_data" data="rs:orders" style="primary">← ORDER HISTORY</tg-button></tg-button-row>`);});
 
@@ -398,14 +405,14 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     if (action === 'add' || action === 'addusers' || action.startsWith('userpage:')) {
       const page = action.startsWith('userpage:') ? Math.max(0, Number(action.split(':')[1]) || 0) : 0;
       const html=addCandidatesHtml(page);
-      return sendRichDirectory(ctx,html,`ADD RESELLER\n${purchasedCustomerRows().length} eligible purchasing customers. Rich Message view is unavailable.`);
+      return sendRichDirectory(ctx,html,`ADD RESELLER\n${startedCustomerRows().length} eligible users. Rich Message view is unavailable.`);
     }
     if(action==='adduid'){flows.set(ctx.from.id,{mode:'reseller',step:'id'});return ctx.reply('Send the Telegram UID of the user. They must have started the bot at least once so EH Gameshop can notify them:');}
     if(action.startsWith('adduser:')){
       const id=action.split(':')[1];
       if(data.resellers?.[id])return ctx.reply('This customer is already a reseller.');
-      const candidate=purchasedCustomerRows().find(x=>x.id===id);
-      if(!candidate)return ctx.reply('Only customers with a verified or completed purchase can be added as resellers.');
+      const candidate=startedCustomerRows().find(x=>x.id===id);
+      if(!candidate)return ctx.reply('This user is not available in the registered user list.');
       let c=data.customers?.[id];
       if(!c){c=data.customers[id]={id,name:candidate.name||id,username:candidate.username||'',joinedAt:candidate.lastPurchase||new Date().toISOString(),active:true,lifetimePurchases:{}};await persist();}
       await addReseller(ctx,id,c.name||candidate.name||id,c.username||'');
@@ -498,7 +505,7 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':'
         if(f.mode==='youtubeFamilyEmails'&&emails.length!==Number(f.quantity||1))return ctx.reply(`তুমি ${emails.length}টি Email দিয়েছ। Quantity ${f.quantity}; ঠিক ${f.quantity}টি Email আলাদা লাইনে পাঠাও:`);
         const parent=await submitYoutubeRequest({resellerId:String(ctx.from.id),type:f.mode==='youtubeFamilyEmails'?'family':'individual',emails,email:f.mode==='youtubeIndividualEmail'?input:undefined,product:f.youtubeProduct});
         flows.delete(ctx.from.id);const itemRows=(parent.items||[]).map((it,i)=>`<tr><td>${String(i+1).padStart(2,'0')}</td><td>${safe(it.email)}</td><td>PENDING REVIEW</td></tr>`).join('');
-        return editResellerRich(ctx,`<h2>✅ YOUTUBE REQUEST SUBMITTED</h2><table bordered compact><tr><th>REQUEST ID</th><td><code>${safe(parent.id)}</code></td></tr><tr><th>TYPE</th><td>${parent.type==='family'?'FAMILY INVITE':'INDIVIDUAL'}</td></tr><tr><th>QUANTITY</th><td>${parent.items.length}</td></tr><tr><th>STATUS</th><td><b>PENDING REVIEW</b></td></tr><tr><th>TOTAL DUE</th><td><b>${money(parent.price||0)}</b></td></tr></table><h3>EMAIL ITEMS</h3><table bordered compact><tr><th>SL</th><th>EMAIL</th><th>STATUS</th></tr>${itemRows}</table><p>Admin will review and process each email item manually.</p><tg-button-row><tg-button type="callback_data" data="rs:menu" style="primary">RESELLER MENU</tg-button></tg-button-row>`);
+        return editResellerRich(ctx,`<h2>✅ YOUTUBE REQUEST SUBMITTED</h2><table bordered compact><tr><th>REQUEST ID</th><td><code>${safe(parent.id)}</code></td></tr><tr><th>TYPE</th><td>${parent.type==='family'?'FAMILY INVITE':'INDIVIDUAL'}</td></tr><tr><th>QUANTITY</th><td>${parent.items.length}</td></tr><tr><th>STATUS</th><td><b>PENDING REVIEW</b></td></tr><tr><th>TOTAL DUE</th><td><b>${money(parent.price||0)}</b></td></tr></table><h3>EMAIL ITEMS</h3><table bordered compact><tr><th>SL</th><th>EMAIL</th><th>STATUS</th></tr>${itemRows}</table>${parent.type==='individual'?activationHandoffHtml(parent,{heading:false}):'<p>Admin will review and process each email item manually.</p>'}<tg-button-row><tg-button type="callback_data" data="rs:menu" style="primary">RESELLER MENU</tg-button></tg-button-row>`);
       }catch(e){console.error('YouTube reseller email submission failed:',e.stack||e.message);return editResellerRich(ctx,`<h2>⚠️ EMAIL NOT ACCEPTED</h2><p>${safe(e.message||'Email validation failed.')}</p><p>তথ্য ঠিক করে আবার Email পাঠাও।</p><tg-button-row><tg-button type="callback_data" style="link" data="rs:youtube:back">← BACK</tg-button></tg-button-row>`);}
     }
     if (f.mode === 'ticket') {
@@ -517,7 +524,7 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':'
     }
     if(f.mode==='youtubeEmailChange'&&f.step==='email'){const email=input.trim().toLowerCase();const parent=(data.youtubeRequests||[]).find(x=>x.id===f.requestId&&String(x.resellerId||x.customerId)===String(ctx.from.id));const item=parent?.items?.find(x=>x.id===f.itemId);if(!parent||!item){flows.delete(ctx.from.id);return ctx.reply('YouTube request is no longer available.');}try{youtubeRequests.replaceYoutubeItem(item,email,'New email supplied by reseller/customer',String(ctx.from.id));parent.status='In Progress';parent.updatedAt=item.replacedAt;await persist();const adminHtml=`<h2>✉️ YOUTUBE EMAIL CHANGED</h2><table bordered compact><tr><th>REQUEST</th><td><code>${safe(parent.id)}</code></td></tr><tr><th>RESELLER</th><td>${safe(parent.customerName||parent.resellerId)}</td></tr><tr><th>TYPE</th><td>${parent.type==='family'?'FAMILY INVITE':'INDIVIDUAL'}</td></tr><tr><th>NEW EMAIL</th><td><code>${safe(item.email)}</code></td></tr><tr><th>STATUS</th><td>PENDING REVIEW</td></tr></table><tg-button-row><tg-button type="callback_data" style="primary" data="ytadm:item:${safe(parent.id)}:${safe(item.id)}">UPDATE REQUEST</tg-button></tg-button-row>`;for(const adminId of (process.env.ADMIN_IDS||'').split(/[ ,]+/).filter(Boolean)){try{await bot.telegram.callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:adminHtml}});}catch(e){console.error('YouTube replacement Admin notification failed:',parent.id,e.message);}}flows.delete(ctx.from.id);return ctx.reply(`✅ New email submitted for Admin review.\nRequest: ${safe(parent.id)}\nNew email: ${safe(item.email)}\nEmail change allowance: 1/1`);}catch(e){return ctx.reply(`❌ ${safe(e.message)}\nPlease send a valid new email address or /cancel.`);}}
     if(f.mode==='dueRequest'){
-      if(f.step==='amount'){const amount=Number(input.replace(/[,৳\s]/g,''));if(!Number.isFinite(amount)||amount<=0||amount>f.due)return ctx.reply(`সঠিক Amount লিখুন। সর্বোচ্চ Due: ${money(f.due)}`);f.amount=amount;f.step='method';return ctx.reply('Payment Method নির্বাচন করো:',Markup.inlineKeyboard([[Markup.button.callback('bKash','rs:paymethod:bkash')],[Markup.button.callback('Nagad','rs:paymethod:nagad')],[Markup.button.callback('Rocket','rs:paymethod:rocket')]]));}
+      if(f.step==='amount'){const amount=Number(input.replace(/[,৳\s]/g,''));if(!Number.isFinite(amount)||amount<=0||amount>f.due)return ctx.reply(`সঠিক Amount লিখুন। সর্বোচ্চ Due: ${money(f.due)}`);const methods=Object.entries(paymentNumbers()).filter(([,number])=>number);if(!methods.length){flows.delete(ctx.from.id);return ctx.reply('Payment numbers are not set. Please contact Admin.');}f.amount=amount;f.step='method';return ctx.reply('Choose a payment method:',Markup.inlineKeyboard(methods.map(([method])=>[Markup.button.callback(method,'rs:paymethod:'+method.toLowerCase())])));}
       if(f.step==='method')return ctx.reply('নিচের Button থেকে bKash, Nagad অথবা Rocket নির্বাচন করো।');
       if(f.step==='trx'){const trx=input.trim();if(trx.length<4||trx.length>100)return ctx.reply('সঠিক Transaction ID পাঠান:');if((data.dueClearanceRequests||[]).some(x=>String(x.transactionId||'').toLowerCase()===trx.toLowerCase())||(data.ledger||[]).some(x=>String(x.transactionId||'').toLowerCase()===trx.toLowerCase()))return ctx.reply('এই Transaction ID আগে ব্যবহার করা হয়েছে।');const resellerId=String(ctx.from.id),r=data.resellers[resellerId],id=`DCR-${Date.now()}`;const item={id,resellerId,resellerName:r.name||resellerId,amount:f.amount,paymentMethod:f.paymentMethod,transactionId:trx,status:'Pending',createdAt:new Date().toISOString(),source:'telegram'};(data.dueClearanceRequests||=[]).push(item);await persist();flows.delete(ctx.from.id);await sendDueRequestMessages(item);return ctx.reply(`✅ Payment request sent to Admin.\nRequest: ${id}\nAmount: ${money(item.amount)}\nStatus: Pending Admin Verification\nআপনার Due Admin Confirm না করা পর্যন্ত পরিবর্তন হবে না।`);}
     }

@@ -136,7 +136,7 @@ test('Stock account details expose dedicated copy actions and global ID copy sup
 
 test('Stock input state can be cancelled with /cancel and global menu selection',()=>{
  assert.match(server,/bot\.command\(\"cancel\"/);
- assert.match(server,/menuLabels\.has\(input\)\) stockFlows\.delete\(id\)/);
+ assert.match(server,/isMenuInput\(input,menuLabels,screenMenuLabels\)\) stockFlows\.delete\(id\)/);
 });
 
 test('Main Mini App Order Search follows the dedicated page list/detail/copy experience',()=>{
