@@ -7,6 +7,7 @@ const domain = require('./lib/domain');
 const { syncTrackedMessages } = require('./lib/telegram-message-sync');
 const youtubeRequests = require('./lib/youtube-requests');
 const { paymentNumbers, paymentInstructions, syncDueMessages, isMenuInput } = require('./lib/v1216-corrections');
+const {activationHandoffHtml}=require('./lib/activation-handoff');
 
 function dateKey(value = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
@@ -303,6 +304,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     return ctx.reply('যে Order ID নিয়ে সমস্যা, সেটি পাঠাও:');
   });
 
+  bot.command('activation', async ctx=>{if(ctx.chat?.type!=='private')return;const id=String(ctx.from.id),requestId=String(ctx.message?.text||'').trim().split(/\s+/)[1];const request=(data.youtubeRequests||[]).find(x=>x.id===requestId&&x.type==='individual'&&(String(x.resellerId||'')===id||String(x.customerId||'')===id));if(!request)return ctx.reply('Use /activation followed by your Individual request ID.');const html=activationHandoffHtml(request);try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}catch(_){return ctx.reply('Request: '+request.id+'\nStatus: '+request.status+'\nContact EH Gameshop Admin with your request ID. Do not send passwords or codes to this bot.');}});
   bot.command('payment', async ctx => {if(!isAdmin(ctx)&&!data.resellers?.[String(ctx.from.id)]?.active)return ctx.reply('Active reseller access required.');const methods=Object.entries(paymentNumbers()).filter(([,n])=>n);return ctx.reply(methods.length?'💳 PAYMENT NUMBERS\n\n'+methods.map(([m,n])=>m+': '+n).join('\n')+'\n\nCheck the number before sending money.':'Payment numbers are not set. Please contact Admin.');});
   bot.command('reseller', async ctx => {
     flows.delete(ctx.from.id);
@@ -503,7 +505,7 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':'
         if(f.mode==='youtubeFamilyEmails'&&emails.length!==Number(f.quantity||1))return ctx.reply(`তুমি ${emails.length}টি Email দিয়েছ। Quantity ${f.quantity}; ঠিক ${f.quantity}টি Email আলাদা লাইনে পাঠাও:`);
         const parent=await submitYoutubeRequest({resellerId:String(ctx.from.id),type:f.mode==='youtubeFamilyEmails'?'family':'individual',emails,email:f.mode==='youtubeIndividualEmail'?input:undefined,product:f.youtubeProduct});
         flows.delete(ctx.from.id);const itemRows=(parent.items||[]).map((it,i)=>`<tr><td>${String(i+1).padStart(2,'0')}</td><td>${safe(it.email)}</td><td>PENDING REVIEW</td></tr>`).join('');
-        return editResellerRich(ctx,`<h2>✅ YOUTUBE REQUEST SUBMITTED</h2><table bordered compact><tr><th>REQUEST ID</th><td><code>${safe(parent.id)}</code></td></tr><tr><th>TYPE</th><td>${parent.type==='family'?'FAMILY INVITE':'INDIVIDUAL'}</td></tr><tr><th>QUANTITY</th><td>${parent.items.length}</td></tr><tr><th>STATUS</th><td><b>PENDING REVIEW</b></td></tr><tr><th>TOTAL DUE</th><td><b>${money(parent.price||0)}</b></td></tr></table><h3>EMAIL ITEMS</h3><table bordered compact><tr><th>SL</th><th>EMAIL</th><th>STATUS</th></tr>${itemRows}</table><p>${parent.type==='individual'?'Contact Admin with your Request ID for manual activation. Do not send passwords or codes in this chat.':'Admin will review and process each email item manually.'}</p><tg-button-row><tg-button type="callback_data" data="rs:menu" style="primary">RESELLER MENU</tg-button></tg-button-row>`);
+        return editResellerRich(ctx,`<h2>✅ YOUTUBE REQUEST SUBMITTED</h2><table bordered compact><tr><th>REQUEST ID</th><td><code>${safe(parent.id)}</code></td></tr><tr><th>TYPE</th><td>${parent.type==='family'?'FAMILY INVITE':'INDIVIDUAL'}</td></tr><tr><th>QUANTITY</th><td>${parent.items.length}</td></tr><tr><th>STATUS</th><td><b>PENDING REVIEW</b></td></tr><tr><th>TOTAL DUE</th><td><b>${money(parent.price||0)}</b></td></tr></table><h3>EMAIL ITEMS</h3><table bordered compact><tr><th>SL</th><th>EMAIL</th><th>STATUS</th></tr>${itemRows}</table>${parent.type==='individual'?activationHandoffHtml(parent,{heading:false}):'<p>Admin will review and process each email item manually.</p>'}<tg-button-row><tg-button type="callback_data" data="rs:menu" style="primary">RESELLER MENU</tg-button></tg-button-row>`);
       }catch(e){console.error('YouTube reseller email submission failed:',e.stack||e.message);return editResellerRich(ctx,`<h2>⚠️ EMAIL NOT ACCEPTED</h2><p>${safe(e.message||'Email validation failed.')}</p><p>তথ্য ঠিক করে আবার Email পাঠাও।</p><tg-button-row><tg-button type="callback_data" style="link" data="rs:youtube:back">← BACK</tg-button></tg-button-row>`);}
     }
     if (f.mode === 'ticket') {
