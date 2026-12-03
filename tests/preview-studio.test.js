@@ -59,9 +59,11 @@ test('Reseller UI shows R-prefixed ID without a duplicate Telegram UID row',()=>
 });
 
 test('Order IDs are shorter random EHG identifiers with uniqueness checks',()=>{
- assert.ok(domain.includes('crypto.randomInt(0,s.length)'));
+ const ids=fs.readFileSync(path.join(root,'lib','short-ids.js'),'utf8');
  assert.ok(domain.includes("require('./short-ids')"));
- assert.match(domain,/while\(\(data\.orders\|\|\[\]\)\.some/);
+ assert.match(ids,/randomInt=crypto\.randomInt/);
+ assert.match(ids,/shortId\(data,'EHG'/);
+ assert.match(ids,/if\(!used\.has\(id\)\)return id/);
 });
 
 test('Starter preview JSON is synchronized and delivery templates do not expose Extra Days',()=>{
