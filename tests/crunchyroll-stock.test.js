@@ -14,6 +14,11 @@ test('slots use the displayed stock order and preserve names containing spaces',
   assert.deepEqual(buildPlan(account, '2,4 New Name | Another Name').names, ['New Name', 'Another Name']);
   assert.deepEqual(buildPlan(account, '2,4 New Name | Another Name').targets.map(p => p.oldName), ['Bela', 'Drew']);
   assert.equal(buildPlan(account, 'all Raix Kiro Mika Sora Shio').targets.length, 5);
+  const mismatch = buildPlan(account, '2 Kuro -> High Card', [], 'rename');
+  assert.deepEqual(mismatch.targets[0], { profileId: 'p1', oldName: 'Bela', slot: 2, liveName: 'Kuro' });
+  assert.deepEqual(mismatch.names, ['High Card']);
+  assert.throws(() => buildPlan(account, '2 Alicia -> High Card', [], 'rename'), /another Stock slot/);
+  assert.throws(() => buildPlan(account, '2,3 Kuro -> High Card'), /one mismatched slot/);
   assert.throws(() => buildPlan(account, '2,2 New Another'), /distinct/);
   assert.throws(() => buildPlan(account, '2 Alicia'), /distinct/);
   assert.throws(() => buildPlan(account, '2 New', [{ items: [{ stockId: account.id, stockProfileId: 'p1' }] }]), /order expiry/);
@@ -120,10 +125,13 @@ test('stock button and /rep share the current email and wait for verified worker
     const linked = account.profiles.find(p => p.id === 'p2');
     linked.customerId = 'active-customer';
     linked.customerExpiry = '2099-01-01';
-    ctx.message.text = '/ren new@example.test 3 Shio';
+    ctx.message.text = '/ren new@example.test 3 Kuro -> Shio';
     await commands.get('ren')(ctx);
+    assert.match(messages.at(-1)[0], /Stock Chris · Crunchyroll Kuro → Shio/);
     await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
-    const rename = (await call('claim', { email: account.email, version: 2 }, scoped)).body.job;
+    assert.equal((await call('claim', { email: account.email, version: 2 }, scoped)).body.job, null);
+    const rename = (await call('claim', { email: account.email, version: 3 }, scoped)).body.job;
+    assert.equal(rename.targets[0].liveName, 'Kuro');
     assert.equal(rename.mode, 'rename');
     await call('result', { id: rename.id, outcome: 'success', changes: [
       { profileId: 'p2', name: 'Shio', primary: false }
