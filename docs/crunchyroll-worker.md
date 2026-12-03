@@ -1,6 +1,6 @@
 # Crunchyroll profile replacement
 
-Update the existing stock through **Change Email** when the Crunchyroll login email changes. The stock ID remains the same. The button uses the current stock email and the browser worker independently reads the signed-in email from Crunchyroll.
+Update the existing stock through **Update Email / ID** when the Crunchyroll login email changes. The stock ID remains the same. The button uses the current stock email and the browser worker independently reads the signed-in email from Crunchyroll.
 
 ## Enable the worker
 
