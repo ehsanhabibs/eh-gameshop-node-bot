@@ -10,12 +10,21 @@ function stopUnless(condition, code) {
   if (!condition) throw Error(code);
 }
 
-async function openChrome(environment) {
+async function openChrome(environment, timeout = 60000) {
   const profile = environment.CRUNCHYROLL_CHROME_DIR;
   stopUnless(profile && path.isAbsolute(profile), 'SET_CHROME_PROFILE_DIRECTORY');
-  const [port, endpoint] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').trim().split(/\r?\n/);
+  const config = path.join(profile, 'DevToolsActivePort');
+  let details;
+  try { details = fs.readFileSync(config, 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') throw Error('CHROME_DEBUGGING_NOT_ENABLED');
+    throw error;
+  }
+  const [port, endpoint] = details.trim().split(/\r?\n/);
   stopUnless(/^\d+$/.test(port) && /^\/devtools\/browser\/[\w-]+$/.test(endpoint || ''), 'INVALID_CHROME_ENDPOINT');
-  const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${port}${endpoint}`, { timeout: 60000 });
+  let browser;
+  try { browser = await chromium.connectOverCDP(`ws://127.0.0.1:${port}${endpoint}`, { timeout }); }
+  catch { throw Error('CANNOT_CONNECT_TO_CHROME'); }
   const tabs = browser.contexts().flatMap(context => context.pages()).filter(page => new URL(page.url()).origin === origin);
   stopUnless(tabs.length === 1, 'KEEP_ONE_CRUNCHYROLL_TAB');
   tabs[0].setDefaultTimeout(12000);
@@ -188,6 +197,11 @@ function controller(page) {
 }
 
 async function run() {
+  if (process.argv.includes('--email-only', 3)) {
+    const page = await openChrome(process.env, 20000);
+    console.log('CRUNCHYROLL_EMAIL=' + await controller(page).accountEmail());
+    return;
+  }
   const base = new URL(process.env.CRUNCHYROLL_BOT_URL || '');
   const token = process.env.CRUNCHYROLL_WORKER_TOKEN || '';
   stopUnless(base.protocol === 'https:' && token.length >= 32, 'SET_HTTPS_BOT_URL_AND_WORKER_TOKEN');
