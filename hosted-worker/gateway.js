@@ -43,7 +43,7 @@ async function body(req) {
   return new URLSearchParams(data);
 }
 
-function startGateway({ chromeDir, health, port = Number(process.env.PORT || 8080) }) {
+function startGateway({ chromeDir, health, desktop = () => 'DESKTOP_RUNNING', port = Number(process.env.PORT || 8080) }) {
   const stockId = process.env.CRUNCHYROLL_STOCK_ID;
   const keyFile = process.env.HOME + '/crunchyroll-worker-key';
   const sessions = new Map();
@@ -110,6 +110,11 @@ function startGateway({ chromeDir, health, port = Number(process.env.PORT || 808
         res.writeHead(health() ? 200 : 503);
         return res.end(health() ? 'ok' : 'stopping');
       }
+      if (route === '/ready' && req.method === 'GET') {
+        const state = desktop();
+        res.writeHead(state === 'DESKTOP_RUNNING' ? 200 : 503);
+        return res.end(state);
+      }
       if (req.method === 'POST' && req.headers.origin && req.headers.origin !== 'https://' + req.headers.host) {
         res.writeHead(403);
         return res.end();
@@ -135,6 +140,7 @@ function startGateway({ chromeDir, health, port = Number(process.env.PORT || 808
         return res.end('Open the dashboard and sign in.');
       }
       if (route === '/start' && req.method === 'POST') {
+        if (desktop() !== 'DESKTOP_RUNNING') return redirect(res);
         if (!await keyWorks(session.key, stockId)) return login(res, 401, 'এই Stock-এর নতুন key দিয়ে আবার ঢোকো।');
         const temp = keyFile + '.tmp';
         fs.writeFileSync(temp, session.key, { mode: 0o600 });
@@ -144,6 +150,7 @@ function startGateway({ chromeDir, health, port = Number(process.env.PORT || 808
       }
       if (route === '/' && req.method === 'GET') {
         return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code>' + status + '</code></p>' +
+          '<p>ডেস্কটপ <code>' + desktop() + '</code></p>' +
           '<p><a href="' + desktopPath.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">Chrome ডেস্কটপ খোলো</a></p>' +
           '<p>Crunchyroll-এ লগইন করো। একটি প্রোফাইলে ঢুকে <code>chrome://inspect/#remote-debugging</code> থেকে <b>Allow remote debugging</b> চালু করো। Crunchyroll ট্যাবে ফিরে এখানে Start চাপো। Chrome অনুমতি চাইলে <b>Allow</b> চাপো।</p>' +
           '<form method="post" action="/start"><button>Start runner</button></form><p><a href="/">স্ট্যাটাস রিফ্রেশ করো</a></p>');

@@ -6,6 +6,7 @@ const { startGateway } = require('./gateway');
 
 const children = new Set();
 let stopping = false;
+let desktopStatus = 'STARTING';
 
 function stop(code) {
   if (stopping) return;
@@ -15,14 +16,20 @@ function stop(code) {
 }
 
 function start(command, args) {
-  const child = spawn(command, args, { stdio: ['ignore', 'inherit', 'inherit'] });
+  const child = spawn(command, args, { stdio: ['ignore', 'inherit', 'pipe'] });
+  let sandboxBlocked = false;
   children.add(child);
-  child.on('error', error => { console.error(command, error.code); stop(1); });
-  child.on('exit', code => {
+  child.stderr.on('data', data => {
+    process.stderr.write(data);
+    if (command === 'google-chrome-stable' && /No usable sandbox|Failed to move to new namespace|SUID sandbox helper/i.test(data.toString())) sandboxBlocked = true;
+  });
+  child.on('error', error => { console.error(command, error.code); });
+  child.on('close', code => {
     children.delete(child);
     if (stopping) return;
     console.error(command, 'exited', code);
-    stop(1);
+    if (desktopStatus.endsWith('_FAILED') || desktopStatus === 'CHROME_SANDBOX_BLOCKED') return;
+    desktopStatus = sandboxBlocked ? 'CHROME_SANDBOX_BLOCKED' : command.toUpperCase().replaceAll('-', '_') + '_FAILED';
   });
   return child;
 }
@@ -30,9 +37,10 @@ function start(command, args) {
 async function main() {
   if (!process.env.CRUNCHYROLL_STOCK_ID) throw Error('Missing CRUNCHYROLL_STOCK_ID');
   const chromeDir = '/data/chrome';
+  startGateway({ chromeDir, health: () => !stopping, desktop: () => desktopStatus });
   start('Xvfb', [':99', '-screen', '0', '1024x768x24', '-nolisten', 'tcp']);
   for (let i = 0; i < 80 && !existsSync('/tmp/.X11-unix/X99'); i++) await wait(100);
-  if (!existsSync('/tmp/.X11-unix/X99')) throw Error('Display did not start');
+  if (!existsSync('/tmp/.X11-unix/X99')) { desktopStatus = 'DISPLAY_FAILED'; return; }
   start('openbox', []);
   start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5901', '-forever', '-shared', '-nopw']);
   start('websockify', ['--web', '/usr/share/novnc', '127.0.0.1:6080', '127.0.0.1:5901']);
@@ -43,7 +51,7 @@ async function main() {
   ];
   if (process.env.CHROME_NO_SANDBOX === '1') chromeArgs.unshift('--no-sandbox');
   start('google-chrome-stable', chromeArgs);
-  startGateway({ chromeDir, health: () => !stopping });
+  if (desktopStatus === 'STARTING') desktopStatus = 'DESKTOP_RUNNING';
 }
 
 process.on('SIGTERM', () => stop(0));
