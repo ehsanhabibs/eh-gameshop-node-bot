@@ -13,7 +13,7 @@ test('Add Reseller directory starts with all registered non-reseller users, incl
 });
 
 test('Reseller directory uses rich table buttons for live Active and Credit toggles',()=>{
- assert.match(reseller,/function resellerDirectoryHtml\(page=0\)/);
+ assert.match(reseller,/function resellerDirectoryHtml\(page=0,mode='recent'\)/);
  assert.match(reseller,/data="rs:toggle:/);
  assert.match(reseller,/data="rs:credit:/);
  assert.match(reseller,/active\?'success':'danger'/);
