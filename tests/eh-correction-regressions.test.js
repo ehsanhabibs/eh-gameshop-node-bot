@@ -70,7 +70,9 @@ test('Mini App has a large circular order loader with five stages and a minimum 
 
 test('Mini App uses DD/MM/YYYY and 12-hour Dhaka date-time formatting',()=>{
  assert.match(portal,/month:'2-digit',year:'numeric'/);
- assert.match(portal,/hour12:true/);
+ assert.match(portal,/EHTime\.formatDhakaDateTime/);
+ assert.match(portal,/EHTime\.formatDhakaTime/);
+ assert.match(index,/require\("\.\/Public\/dhaka-time"\)/);
  assert.match(index,/month:"short", year:"numeric"/);
 });
 

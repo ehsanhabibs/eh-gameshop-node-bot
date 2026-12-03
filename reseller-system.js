@@ -3,6 +3,7 @@ const vpnCatalog = require('./lib/vpn-catalog');
 
 const TZ = 'Asia/Dhaka';
 const reportData = require('./lib/reports');
+const {formatDhakaDateTime}=require('./Public/dhaka-time');
 const domain = require('./lib/domain');
 const resellerAdmin = require('./lib/reseller-admin-tools');
 const { syncTrackedMessages } = require('./lib/telegram-message-sync');
@@ -14,10 +15,10 @@ function dateKey(value = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
 }
 function formatDhaka(value = new Date()) {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(value));
+  return formatDhakaDateTime(value);
 }
 function formatDhakaReportStamp(value = new Date()) {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }).format(new Date(value)).replace(/\b(am|pm)\b/i, x => x.toUpperCase());
+  return formatDhakaDateTime(value,{month:'long',seconds:true});
 }
 function money(value) { return `৳${Math.round((Number(value) || 0) * 100) / 100}`; }
 function safe(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

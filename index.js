@@ -12,6 +12,7 @@ const { syncTrackedMessages } = require("./lib/telegram-message-sync");
 const { editRichMessageOrSend } = require("./lib/rich-message-navigation");
 const smsActivity = require("./lib/sms-activity");
 const reports = require("./lib/reports");
+const {formatDhakaDateTime,formatDhakaTime}=require("./Public/dhaka-time");
 const subscriptions = require("./lib/subscriptions");
 const expiryMaintenance = require("./lib/expiry-maintenance");
 const { parseCustomerExpiryInput } = require("./lib/customer-expiry-date");
@@ -208,7 +209,7 @@ function deliveryCopyText(product,packageName,email,password,profile,pin,expiry)
 }
 function activePreviewTemplates(){ const saved=data.settings?.previewTemplates||{}; return { ...DEFAULT_PREVIEW_TEMPLATES, ...saved, customer_delivery_new:DEFAULT_PREVIEW_TEMPLATES.customer_delivery_new, reseller_delivery_new:DEFAULT_PREVIEW_TEMPLATES.reseller_delivery_new }; }
 function selectedDeliveryTemplate(role='customer'){const selected=data.settings?.mainDeliveryTemplate||'customer_delivery';const suffix=role==='reseller'?'reseller':'customer';if(selected==='customer_delivery_new')return `${suffix}_delivery_new`;if(selected==='customer_delivery_reference')return `${suffix}_delivery_reference`;return `${suffix}_delivery`;}
-function orderHistoryTableHtml(order,item){const events=[['🛒','Order Created',order.createdAt],['⏳','Pending',order.createdAt],['🔵','Order Accepted',item?.acceptedAt||order.acceptedAt],['🔄','Processing',item?.processingAt||order.processingAt],['🎉','Order Completed',item?.deliveredAt||order.completedAt]];const lastIndex=item?.status==='Completed'?4:item?.status==='Processing'?3:item?.status==='Accepted'?2:1;return `<table compact>${events.map(([icon,label,at],i)=>`<tr><td align="center"><b>${i===0?'🛒':i<=lastIndex?'●':'○'}</b>${i<events.length-1?'<br/>│':''}</td><td><b>${label}</b><br/>${at?`${fmtDate(at)} · ${dhakaTime(at)}`:'Pending'}</td></tr>`).join('')}</table>`;}
+function orderHistoryTableHtml(order,item){const events=[['🛒','Order Created',order.createdAt],['⏳','Pending',order.createdAt],['🔵','Order Accepted',item?.acceptedAt||order.acceptedAt],['🔄','Processing',item?.processingAt||order.processingAt],['🎉','Order Completed',item?.deliveredAt||order.completedAt]];const lastIndex=item?.status==='Completed'?4:item?.status==='Processing'?3:item?.status==='Accepted'?2:1;return `<table compact>${events.map(([icon,label,at],i)=>`<tr><td align="center"><b>${i===0?'🛒':i<=lastIndex?'●':'○'}</b>${i<events.length-1?'<br/>│':''}</td><td><b>${label}</b><br/>${at?`${fmtDate(at)} · ${formatDhakaTime(at)}`:'Pending'}</td></tr>`).join('')}</table>`;}
 function deliveryTemplateValues(order,item,stock,profile){const expiry=item.customerExpiry||profile?.customerExpiry||'N/A';const copyText=`${stock.product} — ${item.packageName||'Standard'}\n\nEmail: ${stock.email}\nPassword: ${stock.password}\nProfile: ${profile?.profile||item.profileName||'N/A'}\nPIN: ${profile?.pin||item.pin||'N/A'}\nExpiry: ${fmtDate(expiry)}`;return {orderId:order.id,itemId:item.id,orderNumber:order.id,amount:`৳${Number(item.price||order.price||0)}`,product:stock.product,package:item.packageName||'Standard',profile:profile?.profile||item.profileName||'N/A',email:stock.email,password:stock.password,pin:profile?.pin||item.pin||'N/A',customerExpiry:fmtDate(expiry),callbackPrefix:'delivery',copyText,orderStatus:item.status||order.status,paymentStatus:order.paymentStatus||'Pending',timelineHtml:orderHistoryTableHtml(order,item),detailsHtml:'',previewFooter:'',toggleAction:'delivery_more',toggleLabel:'TAP TO VIEW'};}
 const PREVIEW_TEMPLATE_KEYS=Object.keys(DEFAULT_PREVIEW_TEMPLATES);
 function previewSampleData(name){
@@ -272,7 +273,7 @@ function adminPaymentReviewHtml(order){
  const actions=order.paymentStatus==='Pending Verification'?`<tg-button-row><tg-button type="callback_data" style="success" data="payverify:${esc(order.id)}">VERIFY PAYMENT</tg-button><tg-button type="callback_data" style="danger" data="payreject:${esc(order.id)}">REJECT PAYMENT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${order.paymentStatus==='Verified'?'success':'danger'}">${esc(order.paymentStatus||'UPDATED')}</tg-button></tg-button-row>`;
  return `<h2>💳 ADMIN · PAYMENT REVIEW</h2><table bordered compact><tr><th>ORDER</th><td><code>${esc(order.id)}</code></td></tr><tr><th>CUSTOMER</th><td>${esc(order.customerName||'Customer')}</td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr><tr><th>METHOD</th><td>${esc(order.paymentMethod||'—')}</td></tr><tr><th>TRANSACTION ID</th><td><code>${esc(order.transactionId||'—')}</code></td></tr><tr><th>PAYMENT</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>ORDER STATUS</th><td>${esc(order.status||'Pending')}</td></tr></table>${actions}`;
 }
-function timelineTime(value){if(!value)return 'Time not recorded';const d=new Date(value);if(Number.isNaN(d.getTime()))return 'Time not recorded';return new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Dhaka',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:true}).format(d);}
+function timelineTime(value){return formatDhakaDateTime(value,{year:false,missing:'Time not recorded'});}
 function orderTimelineHtml(order,item,deliveryAt=null){const created=timelineTime(order.createdAt);const payment=order.resellerId?`● RESELLER CREDIT ORDER · ◷ ${created}`:order.paymentStatus==='Verified'?`● PAYMENT VERIFIED · ◷ ${timelineTime(order.paymentVerifiedAt)}`:`○ PAYMENT ${String(order.paymentStatus||'PENDING').toUpperCase()} · ◷ ${created}`;const deliveredAt=deliveryAt||item?.deliveredAt;const delivery=(item?.status==='Completed'||deliveryAt)?`● DELIVERY COMPLETED · ◷ ${timelineTime(deliveredAt)}`:`○ DELIVERY PENDING · ◷ ${timelineTime(order.updatedAt||order.createdAt)}`;return `<pre>● ORDER PLACED · ${created}\n│\n${payment}\n│\n${delivery}</pre>`;}
 function appendOrderState(rendered,order,item){
  const status=`<p><b>ORDER STATUS:</b> ${esc(item?.status||order.status||'Pending')}</p><p><b>PAYMENT:</b> ${esc(order.paymentStatus||'Pending')}</p>`;
@@ -348,17 +349,7 @@ function shorten(value, max = 32) {
 }
 
 function dhakaTime(value) {
-  const date = new Date(value || Date.now());
-  if (Number.isNaN(date.getTime())) return "N/A";
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Dhaka",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true
-  }).format(date);
+  return formatDhakaDateTime(value,{missing:'N/A'});
 }
 
 function getTheme(order) {
