@@ -98,7 +98,7 @@ test('Stock compact preview shows email-first account rows, value-only password,
   assert.match(source, /\$\{head\}<details><summary>\$\{freeLabel\}<\/summary>/);
   assert.match(source, /<code>\$\{esc\(st\.email\|\|'—'\)\}<\/code>/);
   assert.match(source, /<code>\$\{esc\(st\.password\|\|'—'\)\}<\/code>/);
-  assert.match(source, /<td align="right"><b>\$\{esc\(expiry\)\}/);
+  assert.match(source, /<td align="right"><b><mark>\$\{esc\(expiry\)\}/);
   assert.match(source, /PROFILE/);
   assert.match(source, /<th>PIN<\/th>/);
   assert.match(source, /style="success" data="stock_account_status_noop">\$\{stockBadgeText\('ACTIVE'\)\}/);
