@@ -1,0 +1,93 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { buildPlan, mount } = require('../lib/crunchyroll-stock');
+
+function stock() {
+  return {
+    id: 'STK-0400', product: 'Crunchyroll', email: 'new@example.test',
+    profiles: ['Alicia', 'Bela', 'Chris', 'Drew', 'Elin'].map((profile, i) => ({ id: 'p' + i, profile, pin: '1234' }))
+  };
+}
+
+test('slots use the displayed stock order and preserve names containing spaces', () => {
+  const account = stock();
+  assert.deepEqual(buildPlan(account, '2,4 New Name | Another Name').names, ['New Name', 'Another Name']);
+  assert.deepEqual(buildPlan(account, '2,4 New Name | Another Name').targets.map(p => p.oldName), ['Bela', 'Drew']);
+  assert.equal(buildPlan(account, 'all Raix Kiro Mika Sora Shio').targets.length, 5);
+  assert.throws(() => buildPlan(account, '2,2 New Another'), /distinct/);
+  assert.throws(() => buildPlan(account, '2 Alicia'), /distinct/);
+  assert.throws(() => buildPlan(account, '2 New', [{ items: [{ stockId: account.id, stockProfileId: 'p1' }] }]), /history/);
+  account.profiles[1].customerLinked = true;
+  assert.throws(() => buildPlan(account, '2 New'), /linked/);
+});
+
+test('stock button and /rep share the current email and wait for verified worker results', async () => {
+  const previousToken = process.env.CRUNCHYROLL_WORKER_TOKEN;
+  const token = 'example-test-token-not-for-production';
+  process.env.CRUNCHYROLL_WORKER_TOKEN = token;
+  try {
+    const account = stock();
+    const commands = new Map(), actions = new Map(), routes = new Map();
+    const data = {}, flow = new Map(), messages = [];
+    const bot = {
+      command: (key, fn) => commands.set(key, fn),
+      action: (key, fn) => actions.set(key, fn),
+      telegram: { sendMessage: async () => {} }
+    };
+    const handleText = mount({
+      bot, app: { post: (route, ...fns) => routes.set(route, fns) }, data,
+      save: async () => {}, stocks: [account], requireAdmin: async () => true,
+      syncStock: async () => {}, flow
+    });
+    const ctx = {
+      from: { id: 1 }, chat: { id: 1, type: 'private' }, message: {},
+      answerCbQuery: async () => {}, reply: async (...args) => messages.push(args)
+    };
+    async function action(callback) {
+      const [regex, handler] = [...actions].find(([pattern]) => pattern.test(callback));
+      ctx.match = callback.match(regex);
+      return handler(ctx);
+    }
+    async function call(name, body, authorization = token) {
+      const [auth, function_] = routes.get('/api/cr-worker/' + name);
+      const req = { body, get: () => 'Bearer ' + authorization };
+      const response = {};
+      const res = {
+        json(body_) { response.body = body_; return res; },
+        sendStatus(code) { response.code = code; return res; },
+        set() {}
+      };
+      let next = false;
+      auth(req, res, () => { next = true; });
+      if (next) await function_(req, res);
+      return response;
+    }
+
+    ctx.message.text = '/rep previous@example.test 2 Kiro';
+    await commands.get('rep')(ctx);
+    assert.match(messages.at(-1)[0], /current email/);
+
+    await action('crrep:stock:STK-0400');
+    assert.equal(flow.get(1).stockId, account.id);
+    await handleText(ctx, account, '2 Kiro');
+    assert.match(messages.at(-1)[0], /new@example.test/);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const reservation = account.profiles[1].reservedForItemId;
+    assert.match(reservation, /^crrep-/);
+    assert.equal(account.profiles[1].profile, 'Bela');
+    assert.equal((await call('claim', { email: account.email }, 'wrong-token')).code, 401);
+    assert.equal((await call('claim', { email: 'previous@example.test' })).body.job, null);
+
+    const { job } = (await call('claim', { email: 'NEW@example.test' })).body;
+    assert.equal(job.id, reservation);
+    assert.equal((await call('claim', { email: account.email })).body.job, null);
+    await call('result', { id: job.id, outcome: 'success', changes: [
+      { profileId: 'p1', name: 'Kiro', primary: false }
+    ] });
+    assert.deepEqual(account.profiles[1], { id: 'p1', profile: 'Kiro', pin: '', reservedForItemId: null });
+    assert.equal(data.crunchyrollProfileJobs[job.id].status, 'done');
+  } finally {
+    if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
+    else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
+  }
+});

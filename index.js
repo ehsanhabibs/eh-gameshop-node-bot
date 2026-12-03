@@ -19,6 +19,7 @@ const youtubeRequests = require("./lib/youtube-requests");
 const youtubeAdminSelection = require("./lib/youtube-admin-selection");
 const orderSupport = require("./lib/order-support");
 const stockPurchaseCycles = require("./lib/stock-purchase-cycles");
+const crunchyrollStock = require("./lib/crunchyroll-stock");
 
 const TOKEN = process.env.BOT_TOKEN;
 
@@ -57,18 +58,19 @@ const freshMainData = () => ({
   settings: { expiredRepeatReminderEnabled: true, prices: { Prime: 80, YouTube: 120, VPN: 100, "Free Fire": 150 }, freeFirePackages: [{id:"ff-weekly",name:"Weekly Membership",price:155,active:true},{id:"ff-monthly",name:"Monthly Membership",price:760,active:true}], resellerTiers: ["Rate 1", "Rate 2", "Rate 3"] }
 });
 let data = freshMainData();
-function saveData() {
+function saveData({ strict = false } = {}) {
   if (!mongoCollection) {
     console.error("MongoDB is not connected; refusing to save business data locally.");
     return Promise.reject(new Error("MongoDB is not connected"));
   }
   const snapshot = JSON.parse(JSON.stringify(data));
-  mongoWriteChain = mongoWriteChain.then(() => mongoCollection.updateOne(
+  const write = mongoWriteChain.then(() => mongoCollection.updateOne(
     { _id: "main" },
     { $set: { payload: snapshot, updatedAt: new Date() } },
     { upsert: true }
-  )).catch(error => { console.error("MongoDB save failed:", error.message); });
-  return mongoWriteChain;
+  ));
+  mongoWriteChain = write.catch(error => { console.error("MongoDB save failed:", error.message); });
+  return strict ? write : mongoWriteChain;
 }
 
 function migrateYoutubeRequests() { data.youtubeRequests = youtubeRequests.migrateYoutubeRequests(data.youtubeRequests); }
@@ -618,6 +620,9 @@ function stockAccountRichHtml(st) {
     const purchase=stockPurchaseCycleRecord(st,false);
     html+=`<hr/><h3>🍿 PURCHASE EMAIL TRACKING · CYCLE ${Number(st.cycle||1)}</h3><table bordered compact><tr><th>EMAIL LABEL</th><td><code>${esc(purchase.emailLabel||'Not set')}</code></td></tr><tr><th>CRUNCHYROLL ORDER ID</th><td><code>${esc(purchase.orderId||'Not set')}</code></td></tr></table><tg-button-row><tg-button type="callback_data" style="primary" data="cr_purchase_edit_label:${esc(st.id)}">EDIT EMAIL LABEL</tg-button><tg-button type="callback_data" style="primary" data="cr_purchase_edit_order:${esc(st.id)}">EDIT ORDER ID</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="link" data="cr_purchase_history:${esc(st.id)}">VIEW CYCLE HISTORY</tg-button></tg-button-row>`;
   }
+  if (crunchyrollStock.isCrunchyrollStock(st) && String(process.env.CRUNCHYROLL_WORKER_TOKEN || '').length >= 32) {
+    html += `<tg-button-row><tg-button type="callback_data" style="primary" data="crrep:stock:${esc(st.id)}">REPLACE PROFILES</tg-button></tg-button-row>`;
+  }
   const canAddProfile=!accountExpired&&st.lifecycleStatus!=="Archived"&&st.status!=="Archived";
   html+=`<hr/><h3>PROFILE MANAGEMENT · ${profiles.length}/${limit}</h3><table bordered compact><tr><th>SL / PROFILE</th><th>EXPIRY</th><th>ACTIONS</th></tr>${profileRows}</table><tg-button-row align="left">${canAddProfile?`<tg-button type="callback_data" style="success" data="stock_profile_add:${esc(st.id)}">＋ ADD PROFILE</tg-button>`:'<tg-button type="disabled" style="danger">PROFILE ADD DISABLED · EXPIRED / ARCHIVED</tg-button>'}</tg-button-row>${navigation}<tg-button-row><tg-button type="callback_data" style="primary" data="stock_preview_menu:${esc(st.id)}">PREVIEW LAYOUTS</tg-button><tg-button type="callback_data" style="primary" data="account_notice_menu">SEND ACCOUNT UPDATE NOTICE</tg-button></tg-button-row>`;
   return html;
@@ -840,6 +845,8 @@ bot.on("text", async (ctx, next) => {
   if (!await requireAdmin(ctx)) { stockFlows.delete(ctx.from.id); return; }
   const input = String(ctx.message.text || "").trim();
   if (input.startsWith("/")) return next();
+  if (flow.mode === 'crunchyrollReplace') return handleCrunchyrollText(ctx, stocks.find(s => s.id === flow.stockId), input);
+
 
   if(flow.mode==="linkCustomer"){
     if(flow.step==='stockList'||flow.step==='chooseProfile'||flow.step==='linkedProfiles')return next();
@@ -983,6 +990,10 @@ function verifyWebAppInitData(initData) {
   try { const user=JSON.parse(params.get("user")||"{}"); return user && user.id ? user : null; } catch { return null; }
 }
 const app=express(); app.use(express.json({limit:"5mb"})); app.use(express.static(path.join(__dirname,"Public"))); app.use("/assets",express.static(path.join(__dirname,"assets")));
+const handleCrunchyrollText = crunchyrollStock.mount({
+  bot, app, data, stocks, flow: stockFlows, requireAdmin,
+  save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages
+});
 function webhookTokenMatches(req){
  const expected=String(process.env.SMS_WEBHOOK_SECRET||'');if(!expected)return false;
  const supplied=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'').trim();

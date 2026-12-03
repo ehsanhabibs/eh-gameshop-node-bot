@@ -1,0 +1,197 @@
+// Runs beside the signed-in Chrome session, separate from the Telegram server.
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.argv[2] || 'playwright');
+const origin = 'https://www.crunchyroll.com';
+const manage = '/profiles/manage';
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function stopUnless(condition, code) {
+  if (!condition) throw Error(code);
+}
+
+async function openChrome(environment) {
+  const profile = environment.CRUNCHYROLL_CHROME_DIR;
+  stopUnless(profile && path.isAbsolute(profile), 'SET_CHROME_PROFILE_DIRECTORY');
+  const [port, endpoint] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').trim().split(/\r?\n/);
+  stopUnless(/^\d+$/.test(port) && /^\/devtools\/browser\/[\w-]+$/.test(endpoint || ''), 'INVALID_CHROME_ENDPOINT');
+  const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${port}${endpoint}`, { timeout: 60000 });
+  const tabs = browser.contexts().flatMap(context => context.pages()).filter(page => new URL(page.url()).origin === origin);
+  stopUnless(tabs.length === 1, 'KEEP_ONE_CRUNCHYROLL_TAB');
+  tabs[0].setDefaultTimeout(12000);
+  return tabs[0];
+}
+
+function controller(page) {
+  const text = label => page.getByText(label, { exact: true }).filter({ visible: true });
+  const deleteProfile = text(/^delete profile$/i);
+  const field = page.getByLabel(/^profile name$/i).or(text(/^profile name$/i)
+    .locator('xpath=ancestor::*[.//input][1]').locator('input')).filter({ visible: true });
+  const done = text(/^done$/i);
+  const save = page.getByRole('button', { name: /^(save(?: changes| profile)?|create(?: profile)?|add profile)$/i });
+
+  async function guard() {
+    const url = new URL(page.url());
+    stopUnless(url.origin === origin && !/^\/(?:login|signin)(?:\/|$)/.test(url.pathname), 'SIGN_IN_REQUIRED');
+    stopUnless(!/^just a moment/i.test(await page.title()) &&
+      !await text(/^(verify you are human|performing security verification|automated browser detected)$/i).count(),
+    'VERIFICATION_REQUIRED');
+  }
+  async function open(route) {
+    await guard();
+    if (new URL(page.url()).pathname !== route) await page.goto(origin + route, { waitUntil: 'domcontentloaded' });
+    await guard();
+  }
+  async function accountEmail() {
+    await open('/account/email');
+    await page.getByText(/@[a-z\d.-]+\.[a-z]{2,}/i).filter({ visible: true }).first()
+      .waitFor({ timeout: 10000 }).catch(() => {});
+    await guard();
+    stopUnless(/^\/account\/email\/?$/.test(new URL(page.url()).pathname), 'OPEN_A_PROFILE_BEFORE_ACCOUNT_SETTINGS');
+    const main = page.getByRole('main').filter({ visible: true });
+    const content = await (await main.count() === 1 ? main : page.locator('body')).innerText();
+    const addresses = new Set(content.split(/[\s<>()\[\],:]+/)
+      .map(word => word.replace(/^["']+|["'.]+$/g, '').toLowerCase())
+      .filter(word => /^[a-z\d.!#$%&'+/=?^_`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(word)));
+    stopUnless(addresses.size === 1, 'ACCOUNT_EMAIL_NOT_VISIBLE_OR_AMBIGUOUS');
+    return [...addresses][0];
+  }
+  async function showManage() {
+    await open(manage);
+    await text(/^manage profiles$/i).waitFor();
+    await done.waitFor();
+  }
+  async function edit(route) {
+    await open(route);
+    await text(/^edit profile$/i).waitFor();
+    return (await field.inputValue()).trim();
+  }
+  async function readTile(name) {
+    await showManage();
+    const tile = text(name);
+    stopUnless(await tile.count() === 1, 'STOCK_PROFILE_NOT_FOUND_ON_SITE');
+    await tile.click();
+    await text(/^edit profile$/i).waitFor();
+    await guard();
+    const route = new URL(page.url()).pathname;
+    stopUnless(/^\/profiles\/manage\/[\w-]+$/.test(route) && (await field.inputValue()).trim() === name, 'EDIT_TARGET_MISMATCH');
+    return { route, primary: await deleteProfile.count() === 0 };
+  }
+
+  async function replace(job) {
+    let sentMutation = false;
+    let stage = 'VERIFY_ACCOUNT';
+    try {
+      stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
+      await showManage();
+      for (const name of job.names) stopUnless(await text(name).count() === 0, 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+      stage = 'READ_STOCK_PROFILES';
+      const targets = [];
+      for (const target of job.targets) targets.push({ ...target, ...await readTile(target.oldName) });
+      stopUnless(new Set(targets.map(target => target.route)).size === targets.length, 'EDIT_TARGETS_AMBIGUOUS');
+      if (job.all) {
+        stopUnless(targets.length === 5 && targets.filter(target => target.primary).length === 1, 'PRIMARY_PROFILE_AMBIGUOUS');
+        targets.sort((a, b) => Number(b.primary) - Number(a.primary));
+      }
+      const changes = [];
+      for (const [index, target] of targets.entries()) {
+        const name = job.names[index];
+        stage = 'OPEN_EDIT_PROFILE';
+        stopUnless(await edit(target.route) === target.oldName, 'EDIT_TARGET_CHANGED');
+        stopUnless(await deleteProfile.count() === Number(!target.primary), 'PROFILE_TYPE_CHANGED');
+        if (target.primary) {
+          stage = 'SAVE_PRIMARY_NAME';
+          await field.fill(name);
+          await guard();
+          sentMutation = true;
+          await save.click();
+          await showManage();
+          stopUnless(await edit(target.route) === name && await deleteProfile.count() === 0, 'PRIMARY_RENAME_NOT_VERIFIED');
+        } else {
+          stage = 'CONFIRM_DELETE';
+          await deleteProfile.click();
+          const dialog = text(/^delete this profile\?$/i);
+          await dialog.waitFor();
+          const confirm = page.getByRole('button', { name: /^delete$/i });
+          await confirm.click({ trial: true });
+          await guard();
+          sentMutation = true;
+          await confirm.click();
+          await dialog.waitFor({ state: 'hidden' });
+          await showManage();
+          stopUnless(await text(target.oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
+          stage = 'OPEN_ADD_PROFILE';
+          await done.click();
+          await text(/^who['’]s going on an adventure\?$/i).waitFor();
+          await text(/^add new(?: profile)?$/i).click();
+          await field.fill(name);
+          await guard();
+          stage = 'CREATE_PROFILE';
+          await save.click();
+          await text(name).waitFor();
+          const newProfile = await readTile(name);
+          stopUnless(!newProfile.primary && newProfile.route !== target.route, 'CREATION_NOT_VERIFIED');
+        }
+        changes.push({ profileId: target.profileId, name, primary: target.primary });
+      }
+      stage = 'VERIFY_FINAL_NAMES';
+      await showManage();
+      for (const name of job.names) stopUnless(await text(name).count() === 1, 'FINAL_NAMES_NOT_VERIFIED');
+      return { outcome: 'success', changes };
+    } catch (error) {
+      let reason = /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : stage + '_FAILED';
+      try { await guard(); } catch (guardError) { reason = guardError.message; }
+      return { outcome: sentMutation ? 'review' : 'stopped', reason };
+    }
+  }
+
+  return { accountEmail, replace };
+}
+
+async function run() {
+  const base = new URL(process.env.CRUNCHYROLL_BOT_URL || '');
+  const token = process.env.CRUNCHYROLL_WORKER_TOKEN || '';
+  stopUnless(base.protocol === 'https:' && token.length >= 32, 'SET_HTTPS_BOT_URL_AND_WORKER_TOKEN');
+  async function post(action, body) {
+    const response = await fetch(new URL('/api/cr-worker/' + action, base), {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!response.ok) throw Error('WORKER_HTTP_' + response.status);
+    return response.json();
+  }
+  const session = controller(await openChrome(process.env));
+  const email = await session.accountEmail();
+  console.log('BROWSER_WORKER_READY');
+  do {
+    const { job } = await post('claim', { email });
+    if (job) {
+      const result = await session.replace(job);
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const { status } = await post('result', { id: job.id, ...result });
+          console.log(job.id, status, result.reason || '');
+          break;
+        } catch (error) {
+          if (attempt === 3) {
+            console.error('RESULT_NOT_DELIVERED', job.id, result.outcome);
+            throw error;
+          }
+          await delay(1000 * attempt);
+        }
+      }
+      if (result.outcome === 'review') return;
+    }
+    if (!process.argv.includes('--once')) await delay(5000);
+  } while (!process.argv.includes('--once'));
+}
+
+if (require.main === module) {
+  run().then(() => process.exit(0), error => {
+    console.error('WORKER_STOPPED', /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : 'CHECK_CHROME_SESSION_AND_WORKER_SETTINGS');
+    process.exit(1);
+  });
+}
+
+module.exports = { controller };
