@@ -6,7 +6,7 @@ const reportData = require('./lib/reports');
 const domain = require('./lib/domain');
 const { syncTrackedMessages } = require('./lib/telegram-message-sync');
 const youtubeRequests = require('./lib/youtube-requests');
-const { paymentNumbers, paymentInstructions, sendPaymentCard, syncDueMessages, isMenuInput } = require('./lib/v1216-corrections');
+const { paymentNumbers, paymentInstructions, sendPaymentCard, sendPaymentDiff, sendPaymentWidget, syncDueMessages, isMenuInput } = require('./lib/v1216-corrections');
 const {activationHandoffHtml}=require('./lib/activation-handoff');
 
 function dateKey(value = new Date()) {
@@ -305,7 +305,9 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   });
 
   bot.command('activation', async ctx=>{if(ctx.chat?.type!=='private')return;const id=String(ctx.from.id),requestId=String(ctx.message?.text||'').trim().split(/\s+/)[1];const request=(data.youtubeRequests||[]).find(x=>x.id===requestId&&x.type==='individual'&&(String(x.resellerId||'')===id||String(x.customerId||'')===id));if(!request)return ctx.reply('Use /activation followed by your Individual request ID.');const html=activationHandoffHtml(request);try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}catch(_){return ctx.reply('Request: '+request.id+'\nStatus: '+request.status+'\nContact EH Gameshop Admin with your request ID. Do not send passwords or codes to this bot.');}});
-  bot.command('payment', async ctx => {if(ctx.chat?.type!=='private')return ctx.reply('Open a private chat with EH Gameshop and send /payment.');return sendPaymentCard(ctx);});
+  bot.command('payment', async ctx => {if(ctx.chat?.type!=='private')return ctx.reply('Open a private chat with EH Gameshop and send /payment.');if(isAdmin(ctx)&&String(ctx.message?.text||'').trim().split(/\s+/)[1]?.toLowerCase()==='diff')return sendPaymentDiff(ctx);return sendPaymentCard(ctx);});
+  bot.command('paymentcolors',async ctx=>{if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;return sendPaymentDiff(ctx);});
+  bot.command('paymentdemo',async ctx=>{if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;return sendPaymentWidget(ctx);});
   bot.command('reseller', async ctx => {
     flows.delete(ctx.from.id);
     const r = data.resellers[String(ctx.from.id)];
