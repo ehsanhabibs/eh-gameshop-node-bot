@@ -7,9 +7,9 @@ test('New IDs are compact, existing IDs and ledger references preserved, collisi
  const before=JSON.stringify(d);
  let n=0;assert.equal(shortId(d,'EHG','ABCD',4,()=>Math.floor(n++/4)%4),'EHG-CCCC');
  assert.equal(JSON.stringify(d),before);
- assert.match(newOrderId(d),/^EHG-[A-Z2-9]{4}$/);
- assert.match(newYoutubeRequestId(d),/^YTP-\d{4}$/);
- assert.ok(isYoutubeRequestId('YT-legacy'));assert.ok(isYoutubeRequestId('YTP-1234'));assert.equal(isYoutubeRequestId('EHG-1234'),false);
+ assert.match(newOrderId(d),/^EHG-\d{4}$/);
+ assert.match(newYoutubeRequestId(d),/^YT\d{4}$/);
+ assert.ok(isYoutubeRequestId('YT4837'));assert.ok(isYoutubeRequestId('YT-legacy'));assert.ok(isYoutubeRequestId('YTP-1234'));assert.equal(isYoutubeRequestId('EHG-1234'),false);
 });
 test('Command cleanup occurs after handler, skips ordinary delegated input, errors, and groups',async()=>{
  const calls=[],ctx={chat:{type:'private',id:1},from:{id:1},message:{text:'/payment',message_id:9},telegram:{deleteMessage:async(a,b)=>calls.push('delete:'+a+':'+b)}};
