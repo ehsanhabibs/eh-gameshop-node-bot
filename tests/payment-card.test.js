@@ -1,14 +1,16 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {paymentCard,sendPaymentCard,paymentNumbers}=require('../lib/v1216-corrections');
-test('payment card copies only each configured receiver number; no numbers in the diff block',()=>{
+test('stacked payment card highlights method headings and copies only each configured number',()=>{
  const numbers=paymentNumbers({BKASH_NUMBER:' 01700000000 ',NAGAD_NUMBER:'01800000000',ROCKET_NUMBER:'019000000000'});
  const card=paymentCard(numbers);
  const copy=[...card.html.matchAll(/<tg-button type="copy_text" text="([^"]+)">([^<]+)<\/tg-button>/g)].map(m=>[m[1],m[2]]);
  assert.deepEqual(copy,Object.values(numbers).map(n=>[n,n]));
  assert.deepEqual(card.keyboard.map(r=>r[0].copy_text.text),Object.values(numbers));
- const diff=card.html.match(/<pre><code class="language-diff">([\s\S]*?)<\/code><\/pre>/)[1];
- for(const n of Object.values(numbers))assert.ok(!diff.includes(n));
+ assert.doesNotMatch(card.html,/<table\b|<pre\b|language-diff|language-json/);
+ assert.deepEqual([...card.html.matchAll(/<mark>([^<]+)<\/mark>/g)].map(m=>m[1]),Object.keys(numbers));
+ assert.equal((card.html.match(/<tg-button-row>/g)||[]).length,3);
+ for(const n of Object.values(numbers))assert.ok(![...card.html.matchAll(/<mark>([^<]+)<\/mark>/g)].some(m=>m[1].includes(n)));
  assert.ok(!paymentCard({bKash:'01700000000'}).html.includes('Rocket'));
  assert.equal(paymentCard({}).keyboard.length,0);
  assert.ok(paymentCard({bKash:'<x>&"'}).html.includes('&lt;x&gt;&amp;&quot;'));
