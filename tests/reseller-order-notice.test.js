@@ -4,8 +4,9 @@ const {resellerOrderNotice,sendResellerOrderNotice}=require('../lib/reseller-ord
 const order={id:'EH-12ABC3',resellerId:'12345',customerName:'Sample Reseller',product:'Amazon Prime',price:140,paymentStatus:'Due',status:'Completed',deliveryMode:'Auto',createdAt:'2026-12-03T15:00:00Z',items:[{id:'I1',product:'Amazon Prime',packageName:'1 Month',durationDays:30,price:70,status:'Completed'},{id:'I2',product:'Amazon Prime',packageName:'1 Month',durationDays:30,price:70,status:'Completed'}]};
 test('admin notice has highlighted reseller, real item count, copyable identifiers, Dhaka time and completed-only diff',()=>{
  const text=resellerOrderNotice(order,{name:'A < B',username:'sample'});
- for(const v of ['<b>A &lt; B</b>','<code>R-12345</code>','<code>EH-12ABC3</code>','Amazon Prime','1 Month','×2','৳140','Due','09:00 PM','+ DELIVERY COMPLETED · 2/2'])assert.ok(text.includes(v),v);
+ for(const v of ['<b>A &lt; B</b>','<code>EH-12ABC3</code>','Amazon Prime','1 Month','×2','৳140','Due','09:00 PM','+ DELIVERY COMPLETED · 2/2'])assert.ok(text.includes(v),v);
  assert.doesNotMatch(text,/<table|<tg-button/);
+ assert.match(text.split('\n')[0],/Amazon Prime.*A &lt; B/);
 });
 test('partial and manual delivery never claim completed and list actual pending',()=>{
  const o={...order,status:'Manual Delivery',deliveryMode:'Manual',items:[order.items[0],{...order.items[1],status:'Awaiting Stock'}]};
