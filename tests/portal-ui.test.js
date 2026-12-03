@@ -83,7 +83,7 @@ test('Mini App navigation only references implemented handlers', () => {
 
 test('Admin Test Orders has a complete create, assign, deliver and delete interface',()=>{assert.match(html,/async function testOrdersAdmin\(/);assert.match(html,/tab\('🧪 Test Orders',testOrdersAdmin\)/);assert.match(html,/data-test-assign/);assert.match(html,/data-test-deliver/);assert.match(html,/data-test-delete/);assert.match(server,/app\.get\("\/api\/admin\/test-orders"/);assert.match(server,/app\.post\("\/api\/admin\/test-orders"/);assert.match(server,/app\.delete\("\/api\/admin\/test-orders\/:id"/);});
 test('Test activity is separated from live report totals and reseller payable due',()=>{assert.match(html,/TEST ACTIVITY \(SEPARATE · NOT LIVE SALES\)/);assert.match(html,/Test Activity:.*not payable; excluded from due/);assert.match(server,/testActivity:\{orders:testItems\.length/);assert.match(server,/testRows=rows\.filter\(x=>x\.isTest===true\)/);});
-test('Order identifiers use random EHG tokens rather than sequential numbering',()=>{const domain=fs.readFileSync(path.join(root,'lib','domain.js'),'utf8');assert.ok(domain.includes('crypto.randomInt(0,s.length)'));assert.ok(domain.includes('id=`EH-${pick(digits)}'));assert.doesNotMatch(domain,/EH-\$\{String\(data\.nextOrderId\+\+\)/);});
+test('Order identifiers use random EHG tokens rather than sequential numbering',()=>{const domain=fs.readFileSync(path.join(root,'lib','domain.js'),'utf8');const ids=fs.readFileSync(path.join(root,'lib','short-ids.js'),'utf8');assert.ok(domain.includes("require('./short-ids')"));assert.match(ids,/shortId\(data,'EHG'/);assert.doesNotMatch(domain,/EH-\$\{String\(data\.nextOrderId\+\+\)/);});
 
 test('Stock accounts support nested profile management in Bot and Mini App',()=>{
   assert.match(server,/stock_cat:/);
@@ -164,7 +164,10 @@ test('Reseller Mini App menu exposes requested Today, Purchase History, Purchase
 test('Reseller dashboard report and profile endpoints are scoped to the authenticated reseller',()=>{
  assert.match(server,/app\.get\('\/api\/reseller\/report'/);
  assert.match(server,/app\.get\('\/api\/reseller\/profile'/);
- assert.match(server,/String\(o\.resellerId\|\|''\)===id/);
+ assert.match(server,/const id=String\(u\.id\),orders=resellerFinance\.chargedOrders\(data,id\)/);
+ const f=fs.readFileSync(path.join(root,'lib','reseller-finance.js'),'utf8');
+ assert.match(f,/String\(o\.resellerId\|\|o\.sellerId\|\|''\)===rid/);
+ assert.match(f,/String\(o\.resellerId\|\|''\)===rid/);
  assert.match(server,/domain\.dueForReseller\(data,id\)/);
 });
 

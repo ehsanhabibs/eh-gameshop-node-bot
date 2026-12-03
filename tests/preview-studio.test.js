@@ -60,7 +60,7 @@ test('Reseller UI shows R-prefixed ID without a duplicate Telegram UID row',()=>
 
 test('Order IDs are shorter random EHG identifiers with uniqueness checks',()=>{
  assert.ok(domain.includes('crypto.randomInt(0,s.length)'));
- assert.ok(domain.includes('id=`EH-${pick(digits)}'));
+ assert.ok(domain.includes("require('./short-ids')"));
  assert.match(domain,/while\(\(data\.orders\|\|\[\]\)\.some/);
 });
 
@@ -249,7 +249,7 @@ test('Primary Stock Center category list uses inline Email, Password, Expiry and
  assert.match(compact,/data="stock_account:\$\{esc\(st\.id\)\}"/);
  assert.match(compact,/\$\{esc\(st\.password\|\|'—'\)\}/);
  assert.match(compact,/fmtDateNumeric\(st\.originalExpiry\)/);
- assert.match(compact,/<td align="right"><b><mark>\$\{esc\(expiry\)\}<\/mark><\/b><\/td>/);
+ assert.match(compact,/<td align="right"><b>\$\{esc\(expiry\)\}<\/b><\/td>/);
  assert.match(compact,/\$\{head\}<details><summary>\$\{freeLabel\}/);
  assert.doesNotMatch(compact,/data="stock_account:\$\{esc\(st\.id\)\}">VIEW/);
 });

@@ -21,7 +21,7 @@ function extract(name) {
 test('View Stock account row is a fixed 2-row x 2-column table with values only (no field labels)', () => {
   const start = index.indexOf('const free=Math.max(0,limit-assignedCount)');
   const block = index.slice(start, start + 1500);
-  assert.match(block, /<table compact><tr><td><code>\$\{esc\(st\.email\|\|'—'\)\}<\/code><\/td><td align="right">\$\{status\}<\/td><\/tr><tr><td><code>\$\{esc\(st\.password\|\|'—'\)\}<\/code><\/td><td align="right"><b><mark>\$\{esc\(expiry\)\}<\/mark><\/b><\/td><\/tr><\/table>/);
+  assert.match(block, /<table compact><tr><td><code>\$\{esc\(st\.email\|\|'—'\)\}<\/code><\/td><td align="right">\$\{status\}<\/td><\/tr><tr><td><code>\$\{esc\(st\.password\|\|'—'\)\}<\/code><\/td><td align="right"><b>\$\{esc\(expiry\)\}<\/b><\/td><\/tr><\/table>/);
   const summary = block.slice(0, block.indexOf('return `${head}'));
   for (const label of ['>EMAIL<', '>PASSWORD<', '>ACCOUNT STATUS<', '>EXPIRY DATE<']) assert.ok(!summary.includes(label), label);
 });
