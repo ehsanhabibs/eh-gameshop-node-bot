@@ -1,6 +1,5 @@
 'use strict';
-const { spawn } = require('node:child_process');
-const { existsSync } = require('node:fs');
+const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
 
@@ -17,19 +16,24 @@ function stop(code) {
 
 function start(command, args) {
   const child = spawn(command, args, { stdio: ['ignore', 'inherit', 'pipe'] });
-  let sandboxBlocked = false;
+  let detail;
   children.add(child);
   child.stderr.on('data', data => {
     process.stderr.write(data);
-    if (command === 'google-chrome-stable' && /No usable sandbox|Failed to move to new namespace|SUID sandbox helper/i.test(data.toString())) sandboxBlocked = true;
+    if (command !== 'google-chrome-stable') return;
+    const message = data.toString();
+    if (/no usable sandbox|new namespace|setuid sandbox|suid sandbox|zygote_host_impl_linux/i.test(message)) detail = 'SANDBOX';
+    else if (/cannot open display|missing x server|platform failed to initialize/i.test(message)) detail = 'DISPLAY';
+    else if (/crashpad|failed to create.*directory|processsingleton|profile.*in use|permission denied/i.test(message)) detail = 'PROFILE';
+    else if (/error while loading shared libraries|not found/i.test(message)) detail = 'DEPENDENCY';
   });
-  child.on('error', error => { console.error(command, error.code); });
-  child.on('close', code => {
+  child.on('error', error => { console.error(command, error.code); detail = error.code; });
+  child.on('close', (code, signal) => {
     children.delete(child);
     if (stopping) return;
     console.error(command, 'exited', code);
-    if (desktopStatus.endsWith('_FAILED') || desktopStatus === 'CHROME_SANDBOX_BLOCKED') return;
-    desktopStatus = sandboxBlocked ? 'CHROME_SANDBOX_BLOCKED' : command.toUpperCase().replaceAll('-', '_') + '_FAILED';
+    if (desktopStatus.includes('_FAILED')) return;
+    desktopStatus = `${command.toUpperCase().replaceAll('-', '_')}_FAILED_${detail || signal || code}`;
   });
   return child;
 }
@@ -39,8 +43,13 @@ async function main() {
   const chromeDir = '/data/chrome';
   startGateway({ chromeDir, health: () => !stopping, desktop: () => desktopStatus });
   start('Xvfb', [':99', '-screen', '0', '1024x768x24', '-nolisten', 'tcp']);
-  for (let i = 0; i < 80 && !existsSync('/tmp/.X11-unix/X99'); i++) await wait(100);
-  if (!existsSync('/tmp/.X11-unix/X99')) { desktopStatus = 'DISPLAY_FAILED'; return; }
+  const displayReady = () => spawnSync('xdpyinfo', [], { stdio: 'ignore', timeout: 500 }).status === 0;
+  let displayStarted = false;
+  for (let i = 0; i < 40; i++) {
+    if (displayReady()) { displayStarted = true; break; }
+    await wait(150);
+  }
+  if (!displayStarted) { desktopStatus = 'DISPLAY_FAILED'; return; }
   start('openbox', []);
   start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5901', '-forever', '-shared', '-nopw']);
   start('websockify', ['--web', '/usr/share/novnc', '127.0.0.1:6080', '127.0.0.1:5901']);
@@ -50,6 +59,7 @@ async function main() {
     '--start-maximized', 'https://www.crunchyroll.com/'
   ];
   if (process.env.CHROME_NO_SANDBOX === '1') chromeArgs.unshift('--no-sandbox');
+  if (process.env.CHROME_SANDBOX_MODE === 'userns') chromeArgs.unshift('--disable-setuid-sandbox');
   start('google-chrome-stable', chromeArgs);
   if (desktopStatus === 'STARTING') desktopStatus = 'DESKTOP_RUNNING';
 }
