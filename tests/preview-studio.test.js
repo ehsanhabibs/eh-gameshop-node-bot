@@ -249,7 +249,7 @@ test('Primary Stock Center category list uses inline Email, Password, Expiry and
  assert.match(compact,/data="stock_account:\$\{esc\(st\.id\)\}"/);
  assert.match(compact,/\$\{esc\(st\.password\|\|'—'\)\}/);
  assert.match(compact,/fmtDateNumeric\(st\.originalExpiry\)/);
- assert.match(compact,/<td align="right"><b>\$\{esc\(expiry\)\}/);
+ assert.match(compact,/<td align="right"><b><mark>\$\{esc\(expiry\)\}<\/mark><\/b><\/td>/);
  assert.match(compact,/\$\{head\}<details><summary>\$\{freeLabel\}/);
  assert.doesNotMatch(compact,/data="stock_account:\$\{esc\(st\.id\)\}">VIEW/);
 });
