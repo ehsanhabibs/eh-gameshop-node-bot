@@ -1,16 +1,19 @@
-FROM node:20-bookworm-slim
-
+FROM node:22-bookworm-slim
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 NODE_ENV=production
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl dbus-x11 gosu tini xvfb x11vnc x11-utils xauth openbox \
+      novnc websockify fonts-liberation \
+ && install -d /etc/apt/keyrings \
+ && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o /etc/apt/keyrings/google-chrome.asc \
+ && printf '%s\n' 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main' >/etc/apt/sources.list.d/google-chrome.list \
+ && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd -U -u 1234 -m desktop
 WORKDIR /app
-
-# GitHub repository root is the single source of truth.
-COPY package.json ./
-RUN npm install --omit=dev
-
-COPY . .
-
-# Stop deployment if the uploaded source is incomplete or tests fail.
-RUN npm run check && npm test
-
-ENV NODE_ENV=production
-
-CMD ["npm", "start"]
+COPY hosted-worker/package*.json ./
+RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+COPY hosted-worker/ /app/hosted-worker/
+COPY scripts/crunchyroll-worker.js /app/scripts/crunchyroll-worker.js
+ENV HOME=/data/home DISPLAY=:99 PORT=8080
+EXPOSE 8080
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/app/hosted-worker/entrypoint.sh"]

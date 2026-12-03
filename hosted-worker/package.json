@@ -1,0 +1,8 @@
+{
+  "name": "eh-gameshop-hosted-chrome",
+  "private": true,
+  "dependencies": {
+    "http-proxy": "1.18.1",
+    "playwright": "1.65.1"
+  }
+}
