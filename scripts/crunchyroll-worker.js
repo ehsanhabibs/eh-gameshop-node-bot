@@ -78,11 +78,16 @@ function controller(page) {
     return { route, primary: await deleteProfile.count() === 0 };
   }
 
-  async function replace(job) {
+  async function replace(job, report = async () => {}) {
+    const emit = async (code, target, name) => {
+      try { await report({ code, profileId: target?.profileId, name }); }
+      catch { console.error('PROGRESS_DELIVERY_FAILED', code); }
+    };
     let sentMutation = false;
     let stage = 'VERIFY_ACCOUNT';
     try {
       stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
+      await emit('account');
       await showManage();
       for (const name of job.names) stopUnless(await text(name).count() === 0, 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
       stage = 'READ_STOCK_PROFILES';
@@ -93,12 +98,14 @@ function controller(page) {
         stopUnless(targets.length === 5 && targets.filter(target => target.primary).length === 1, 'PRIMARY_PROFILE_AMBIGUOUS');
         targets.sort((a, b) => Number(b.primary) - Number(a.primary));
       }
+      await emit('roster');
       const changes = [];
       for (const [index, target] of targets.entries()) {
         const name = job.names[index];
         stage = 'OPEN_EDIT_PROFILE';
         stopUnless(await edit(target.route) === target.oldName, 'EDIT_TARGET_CHANGED');
         stopUnless(await deleteProfile.count() === Number(!target.primary), 'PROFILE_TYPE_CHANGED');
+        await emit('opened', target);
         if (target.primary) {
           stage = 'SAVE_PRIMARY_NAME';
           await field.fill(name);
@@ -107,6 +114,7 @@ function controller(page) {
           await save.click();
           await showManage();
           stopUnless(await edit(target.route) === name && await deleteProfile.count() === 0, 'PRIMARY_RENAME_NOT_VERIFIED');
+          await emit('renamed', target, name);
         } else {
           stage = 'CONFIRM_DELETE';
           await deleteProfile.click();
@@ -114,12 +122,15 @@ function controller(page) {
           await dialog.waitFor();
           const confirm = page.getByRole('button', { name: /^delete$/i });
           await confirm.click({ trial: true });
+          await emit('deleting', target);
           await guard();
           sentMutation = true;
           await confirm.click();
           await dialog.waitFor({ state: 'hidden' });
           await showManage();
           stopUnless(await text(target.oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
+          await emit('removed', target);
+          await emit('adding', target, name);
           stage = 'OPEN_ADD_PROFILE';
           await done.click();
           await text(/^who['’]s going on an adventure\?$/i).waitFor();
@@ -131,12 +142,14 @@ function controller(page) {
           await text(name).waitFor();
           const newProfile = await readTile(name);
           stopUnless(!newProfile.primary && newProfile.route !== target.route, 'CREATION_NOT_VERIFIED');
+          await emit('created', target, name);
         }
         changes.push({ profileId: target.profileId, name, primary: target.primary });
       }
       stage = 'VERIFY_FINAL_NAMES';
       await showManage();
       for (const name of job.names) stopUnless(await text(name).count() === 1, 'FINAL_NAMES_NOT_VERIFIED');
+      await emit('verified');
       return { outcome: 'success', changes };
     } catch (error) {
       let reason = /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : stage + '_FAILED';
@@ -167,7 +180,7 @@ async function run() {
   do {
     const { job } = await post('claim', { email });
     if (job) {
-      const result = await session.replace(job);
+      const result = await session.replace(job, step => post('progress', { id: job.id, ...step }));
       for (let attempt = 1; ; attempt++) {
         try {
           const { status } = await post('result', { id: job.id, ...result });

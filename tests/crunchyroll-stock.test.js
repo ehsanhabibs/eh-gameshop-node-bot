@@ -28,11 +28,11 @@ test('stock button and /rep share the current email and wait for verified worker
   try {
     const account = stock();
     const commands = new Map(), actions = new Map(), routes = new Map();
-    const data = {}, flow = new Map(), messages = [];
+    const data = {}, flow = new Map(), messages = [], timelineEdits = [];
     const bot = {
       command: (key, fn) => commands.set(key, fn),
       action: (key, fn) => actions.set(key, fn),
-      telegram: { sendMessage: async () => {} }
+      telegram: { sendMessage: async () => {}, editMessageText: async (_chat, msg, _inline, message) => timelineEdits.push([msg, message]) }
     };
     const handleText = mount({
       bot, app: { post: (route, ...fns) => routes.set(route, fns) }, data,
@@ -41,7 +41,7 @@ test('stock button and /rep share the current email and wait for verified worker
     });
     const ctx = {
       from: { id: 1 }, chat: { id: 1, type: 'private' }, message: {},
-      answerCbQuery: async () => {}, reply: async (...args) => messages.push(args)
+      callbackQuery: { message: { message_id: 42 } }, answerCbQuery: async () => {}, reply: async (...args) => messages.push(args)
     };
     async function action(callback) {
       const [regex, handler] = [...actions].find(([pattern]) => pattern.test(callback));
@@ -78,12 +78,24 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal((await call('claim', { email: account.email }, 'wrong-token')).code, 401);
     assert.equal((await call('claim', { email: 'previous@example.test' })).body.job, null);
 
-    const { job } = (await call('claim', { email: 'NEW@example.test' })).body;
+    ctx.message.text = '/crlink new@example.test';
+    await commands.get('crlink')(ctx);
+    const scoped = messages.at(-1)[0].match(/<code>(cr1\.[\w.-]+)<\/code>/)[1];
+    const { job } = (await call('claim', { email: 'NEW@example.test' }, scoped)).body;
     assert.equal(job.id, reservation);
     assert.equal((await call('claim', { email: account.email })).body.job, null);
+    const event = { id: job.id, code: 'opened', profileId: 'p1' };
+    assert.equal((await call('progress', event, scoped)).body.ok, true);
+    await call('progress', event, scoped);
+    assert.equal(data.crunchyrollProfileJobs[job.id].timeline.length, 2);
+    assert.equal((await call('progress', { ...event, profileId: 'other' }, scoped)).code, 400);
+    assert.equal((await call('progress', event, 'bad')).code, 401);
     await call('result', { id: job.id, outcome: 'success', changes: [
       { profileId: 'p1', name: 'Kiro', primary: false }
-    ] });
+    ] }, scoped);
+    assert.equal(timelineEdits.at(-1)[0], 42);
+    assert.match(timelineEdits.at(-1)[1], /Bela · এডিট পেজ খোলা হয়েছে/);
+    assert.match(timelineEdits.at(-1)[1], /Stock আপডেট হয়েছে/);
     assert.deepEqual(account.profiles[1], { id: 'p1', profile: 'Kiro', pin: '', reservedForItemId: null });
     assert.equal(data.crunchyrollProfileJobs[job.id].status, 'done');
   } finally {

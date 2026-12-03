@@ -4,7 +4,7 @@ Update the existing stock through **Update Email / ID** when the Crunchyroll log
 
 ## Enable the worker
 
-Set the same dedicated `CRUNCHYROLL_WORKER_TOKEN` on the Telegram host and in the Codespace. Use a random secret with at least 32 characters. Keep it out of Git and Telegram. In the Codespace, set `CRUNCHYROLL_BOT_URL` to the bot's HTTPS origin and `CRUNCHYROLL_CHROME_DIR` to the absolute path of the signed-in Chrome profile directory, such as `$HOME/.local/share/crunchyroll-account-2`.
+Set the server secret `CRUNCHYROLL_WORKER_TOKEN` on the Telegram host. Use a random secret of at least 32 characters and keep it out of Git and Telegram. In the private Telegram admin chat, send `/crlink account@example.com` to get a worker key scoped to that stock and its current email. Use that key as `CRUNCHYROLL_WORKER_TOKEN` in the Codespace. Set `CRUNCHYROLL_BOT_URL` to the bot's HTTPS origin and `CRUNCHYROLL_CHROME_DIR` to the absolute path of the signed-in Chrome profile directory, such as `$HOME/.local/share/crunchyroll-account-2`.
 
 In that Chrome, enable remote debugging at `chrome://inspect/#remote-debugging`. Keep one Crunchyroll tab open and enter a profile so Account Settings → Email is accessible. Keep the Chrome debugger local. Run this from the bot checkout in the Codespace and accept Chrome's permission prompt.
 
@@ -22,7 +22,7 @@ Use **Replace Profiles** on an active Crunchyroll stock card in the private admi
 /rep account@example.com all Raix Kiro Mika Sora Shio
 ```
 
-Numbers refer to the stock card's displayed slot numbers. Use `|` between multi-word names when selecting several slots. For `all`, the first new name goes to the primary profile and the other four follow the stock slot order. Confirm the preview to queue the job. A queued job can be cancelled from its Telegram message until the worker claims it.
+Numbers refer to the stock card's displayed slot numbers. Use `|` between multi-word names when selecting several slots. For `all`, the first new name goes to the primary profile and the other four follow the stock slot order. Confirm the preview to queue the job. The same Telegram message shows the steps as the worker opens, changes, and verifies profiles. A queued job can be cancelled from its Telegram message until the worker claims it.
 
 The worker checks the live account email and target names before changing profiles. Sync the displayed stock profile list before the first run if it still shows old names. Targeted slots with active assignments, reservations, or order history are excluded. A profile deletion removes its watch history and saved lists.
 
