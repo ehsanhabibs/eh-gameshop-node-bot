@@ -18,7 +18,12 @@ test('slots use the displayed stock order and preserve names containing spaces',
   assert.throws(() => buildPlan(account, '2 Alicia'), /distinct/);
   assert.throws(() => buildPlan(account, '2 New', [{ items: [{ stockId: account.id, stockProfileId: 'p1' }] }]), /history/);
   account.profiles[1].customerLinked = true;
-  assert.throws(() => buildPlan(account, '2 New'), /linked/);
+  assert.throws(() => buildPlan(account, '2 New'), /customer\/reseller linked/);
+  account.profiles[1].customerLinked = false;
+  account.profiles[1].reservedForItemId = 'crrep-test';
+  assert.throws(() => buildPlan(account, '2 New'), /reserved by a profile replacement job/);
+  account.profiles[1].reservedForItemId = 'order-item';
+  assert.throws(() => buildPlan(account, '2 New'), /reserved for an order/);
 });
 
 test('stock button and /rep share the current email and wait for verified worker results', async () => {
