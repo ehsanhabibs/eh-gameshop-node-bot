@@ -130,9 +130,13 @@ test('repeated-alert STOP/RESUME toggle: an unset value means ENABLED, so the fi
   assert.ok(index.includes('expiredRepeatReminderEnabled = data.settings.expiredRepeatReminderEnabled === false'));
 });
 
-test('REACTIVATE SLOT works on expired (not archived) accounts; VIEW / RENEW and EDIT / DELETE sit in separate rows; YouTube badges are centred', () => {
-  assert.ok(index.includes("${(st.lifecycleStatus==='Archived'||st.status==='Archived')?'':"));
-  assert.ok(!index.includes('Renew the account first'));
+test('REACTIVATE SLOT uses active-account and expired-profile eligibility; VIEW / RENEW and EDIT / DELETE sit in separate rows; YouTube badges are centred', () => {
+  assert.ok(index.includes("${domain.profileReleaseError(st,p)?'':"));
+  const domain = require('../lib/domain');
+  const now='2026-12-03T12:00:00Z', p={profile:'P1',customerExpiry:'2026-12-01',active:true};
+  assert.equal(domain.profileReleaseError({originalExpiry:'2026-12-31',lifecycleStatus:'Active'},p,now),'');
+  assert.ok(domain.profileReleaseError({originalExpiry:'2026-12-02',lifecycleStatus:'Expired'},p,now));
+  assert.ok(domain.profileReleaseError({originalExpiry:'2026-12-31',lifecycleStatus:'Archived'},p,now));
   assert.ok(index.includes('<td rowspan="2"><b>${esc(x.st.email||x.st.id)}</b><br/>${who}</td>'));
   assert.ok(!/VIEW<\/tg-button><br\/><tg-button[^>]*>RENEW/.test(index));
   assert.ok(index.includes('<td align="center">${youtubeStatusPill(it.status)}</td>'));

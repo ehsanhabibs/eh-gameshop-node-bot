@@ -131,7 +131,7 @@ test('Telegram delivery demo uses the same five stages without changing real ord
 
 
 test('Customer Mini App can view completed delivery details after the same five-stage loader',()=>{
- assert.match(index,/includeCustomerDelivery&&item\.status==='Completed'&&item\.accountEmail&&item\.accountPassword/);
+ assert.match(index,/includeCustomerDelivery&&!item\.profileReleasedAt&&item\.status==='Completed'&&item\.accountEmail&&item\.accountPassword/);
  assert.match(index,/clientSafeOrder\(o,admin,!admin&&!r\?\.active\)/);
  assert.match(index,/item\.profileName=profile\.profile/);
  assert.match(portal,/data-view-delivery/);
