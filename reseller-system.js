@@ -101,7 +101,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
       const action = String(ctx.callbackQuery.data);
       const active = flows.get(id);
       const isShopStep = (active?.mode === 'dueRequest' && active.step === 'method' && /^rs:paymethod:(bkash|nagad|rocket)$/.test(action)) || (['resellerShop','youtubeFamilyQty','youtubeFamilyEmails','youtubeIndividualEmail'].includes(active?.mode) && /^rs:(?:cat:\d+|product:\d+|qty:(?:plus|minus)|confirm|cancel|delivery:(?:auto|manual)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|vpnb:[^:]+)$/.test(action));
-      if (!isShopStep) flows.delete(id);
+      if (!isShopStep && !(active?.mode==='specialRate' && /^rs:ratepick:/.test(action))) flows.delete(id);
     }
     if (id && ctx.message?.text) {
       const input = String(ctx.message.text).trim();
@@ -192,7 +192,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const c=data.customers?.[id];if(!c)return ctx.reply('User must start the bot before being registered.');
     if(data.resellers[id]){flows.delete(ctx.from.id);return ctx.reply('This user is already registered as a reseller.');}
     const r=data.resellers[id]={id,name:name||c.name||id,username:username||c.username||'',tier:'Rate 1',active:true,creditAuthorized:false,createdAt:new Date().toISOString(),createdBy:String(ctx.from.id),specialPrices:{},lastSeen:c.lastSeen||c.joinedAt||null};
-    await persist();flows.delete(ctx.from.id);const sent=await sendResellerGreeting(ctx,id,r,'JOINED');return ctx.reply(`✅ <b>RESELLER REGISTERED</b>\nName: ${safe(r.name)}\nReseller ID: <code>R-${safe(id)}</code>\nNotification: ${sent?'Sent successfully':'Could not deliver. User must open the bot and press /start first.'}`,{parse_mode:'HTML'});
+    await persist();flows.delete(ctx.from.id);const sent=await sendResellerGreeting(ctx,id,r,'JOINED');return ctx.reply('✅ <b>RESELLER REGISTERED</b>\nName: <b>'+safe(r.name)+'</b>\nReseller ID: <code>R-'+safe(id)+'</code>\nCredit: OFF · set special rates before enabling credit.\nNotification: '+(sent?'Sent successfully':'Could not deliver. User must open the bot and press /start first.'),{parse_mode:'HTML',reply_markup:{inline_keyboard:[[styledCallback('💰 SET SPECIAL RATES','rs:rate:'+id+':0','primary')],[styledCallback('Reseller List / Status','rs:list','primary')]]}});
   }
 
   function startedCustomerRows() {
@@ -250,7 +250,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const r=data.resellers?.[String(id)];if(!r)return '<h2>RESELLER NOT FOUND</h2>';
     const c=data.customers?.[String(id)]||{},active=Boolean(r.active),credit=Boolean(r.creditAuthorized),due=domain.dueForReseller(data,id);
     const date=v=>v?formatDhaka(v):'Not available';
-    return `<table compact><tr><td align="center"><b>WELCOME</b></td></tr><tr><td align="center"><b>TO</b></td></tr></table><aside><b>✨ RESELLER NETWORK ✨</b></aside><table bordered compact><caption>RESELLER INFORMATION</caption><tr><th>NAME</th><td><b>${safe(r.name||c.name||id)}</b></td></tr><tr><th>USERNAME</th><td>${safe(r.username||c.username?'@'+(r.username||c.username):'Not set')}</td></tr><tr><th>RESELLER ID</th><td><code>R-${safe(id)}</code></td></tr><tr><th>ACCOUNT STATUS</th><td><tg-button type="disabled" style="${active?'success':'danger'}">${active?'ACTIVE':'INACTIVE'}</tg-button></td></tr><tr><th>CREDIT STATUS</th><td><tg-button type="disabled" style="${credit?'success':'danger'}">${credit?'CREDIT ON':'CREDIT OFF'}</tg-button></td></tr><tr><th>TIER</th><td>${safe(r.tier||'Rate 1')}</td></tr><tr><th>OUTSTANDING DUE</th><td>${money(due)}</td></tr><tr><th>JOINED</th><td>${safe(date(r.createdAt))}</td></tr><tr><th>LAST SEEN</th><td>${safe(date(c.lastSeen||r.lastSeen||c.joinedAt))}</td></tr></table><h3>RESELLER PRIORITY PRIVILEGES</h3><blockquote><b>⚡ Priority Order Processing</b></blockquote><blockquote><b>⏱ 30-Minute Delivery Guarantee</b></blockquote><blockquote><b>🏷 Special Reseller Pricing</b></blockquote><blockquote><b>💳 Credit Purchase Facility</b></blockquote><blockquote><b>📊 Personal Order History &amp; Reports</b></blockquote><tg-button-row><tg-button type="callback_data" style="link" data="rs:listpage:${page}">← BACK TO DIRECTORY</tg-button></tg-button-row>`;
+    return `<table compact><tr><td align="center"><b>WELCOME</b></td></tr><tr><td align="center"><b>TO</b></td></tr></table><aside><b>✨ RESELLER NETWORK ✨</b></aside><table bordered compact><caption>RESELLER INFORMATION</caption><tr><th>NAME</th><td><b>${safe(r.name||c.name||id)}</b></td></tr><tr><th>USERNAME</th><td>${safe(r.username||c.username?'@'+(r.username||c.username):'Not set')}</td></tr><tr><th>RESELLER ID</th><td><code>R-${safe(id)}</code></td></tr><tr><th>ACCOUNT STATUS</th><td><tg-button type="disabled" style="${active?'success':'danger'}">${active?'ACTIVE':'INACTIVE'}</tg-button></td></tr><tr><th>CREDIT STATUS</th><td><tg-button type="disabled" style="${credit?'success':'danger'}">${credit?'CREDIT ON':'CREDIT OFF'}</tg-button></td></tr><tr><th>TIER</th><td>${safe(r.tier||'Rate 1')}</td></tr><tr><th>OUTSTANDING DUE</th><td>${money(due)}</td></tr><tr><th>JOINED</th><td>${safe(date(r.createdAt))}</td></tr><tr><th>LAST SEEN</th><td>${safe(date(c.lastSeen||r.lastSeen||c.joinedAt))}</td></tr></table><h3>RESELLER PRIORITY PRIVILEGES</h3><blockquote><b>⚡ Priority Order Processing</b></blockquote><blockquote><b>⏱ 30-Minute Delivery Guarantee</b></blockquote><blockquote><b>🏷 Special Reseller Pricing</b></blockquote><blockquote><b>💳 Credit Purchase Facility</b></blockquote><blockquote><b>📊 Personal Order History &amp; Reports</b></blockquote><tg-button-row><tg-button type="callback_data" style="primary" data="rs:rate:${safe(id)}:0">💰 SPECIAL PRODUCT RATE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="link" data="rs:listpage:${page}">← BACK TO DIRECTORY</tg-button></tg-button-row>`;
   }
   async function sendRichDirectory(ctx,html,fallbackText) {
     try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
@@ -260,6 +260,44 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     try{return await ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:ctx.callbackQuery.message.message_id,rich_message:{html}});}
     catch(error){console.error('Reseller Rich Message edit failed:',error.message);return ctx.reply(fallbackText||'Could not update the reseller directory message.');}
   }
+
+  // Use the exact product-name keys shared by checkout and the existing Mini App pricing.
+  function rateProducts(){
+    const grouped=new Map();
+    for(const p of getCatalog()||[]){if(p.active===false||!String(p.name||'').trim())continue;
+      const key=String(p.name);const entry=grouped.get(key)||{name:key,price:Number(p.price||0),packages:[]};
+      const label=String(p.package||p.duration||'Standard');if(!entry.packages.includes(label))entry.packages.push(label);grouped.set(key,entry);
+    }
+    return [...grouped.values()];
+  }
+  async function rateResellerList(ctx,page=0){
+    const rows=resellerRows(),size=6;page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1)));
+    const keyboard=rows.slice(page*size,(page+1)*size).map(([id,r])=>[styledCallback(shortLabel(r.name||id,38)+' · '+(r.creditAuthorized?'Credit ON':'Credit OFF'),'rs:rate:'+id+':0','primary')]);
+    const nav=[];if(page>0)nav.push(styledCallback('‹ Previous','rs:rateusers:'+String(page-1),'primary'));if((page+1)*size<rows.length)nav.push(styledCallback('Next ›','rs:rateusers:'+String(page+1),'primary'));if(nav.length)keyboard.push(nav);
+    return ctx.reply('💰 <b>SPECIAL PRODUCT RATE</b>\nSelect a reseller · '+(page+1)+'/'+Math.max(1,Math.ceil(rows.length/size)),{parse_mode:'HTML',reply_markup:{inline_keyboard:keyboard}});
+  }
+  async function rateScreen(ctx,id,page=0){
+    const r=data.resellers?.[id];if(!r)return ctx.reply('Reseller not found.');
+    const products=rateProducts(),size=6;page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(products.length/size)-1)));
+    // Session token ties index-based product buttons to the exact catalogue snapshot.
+    const token=require('node:crypto').randomBytes(5).toString('hex');
+    const f={mode:'specialRate',step:'select',id,page,products,token};flows.set(ctx.from.id,f);
+    const keyboard=products.slice(page*size,(page+1)*size).map((p,i)=>[styledCallback(shortLabel(p.name+' · '+p.packages.join('/'),44)+' · '+money(tierPrice(r,p.name,p.price))+(Object.hasOwn(r.specialPrices||{},p.name)?' ★':''),'rs:ratepick:'+token+':'+(page*size+i),'primary')]);
+    const nav=[];if(page>0)nav.push(styledCallback('‹ Previous','rs:rate:'+id+':'+(page-1),'primary'));if((page+1)*size<products.length)nav.push(styledCallback('Next ›','rs:rate:'+id+':'+(page+1),'primary'));if(nav.length)keyboard.push(nav);
+    keyboard.push([styledCallback('← Reseller list','rs:rateusers:0','primary')]);
+    const msg='💰 <b>SPECIAL PRODUCT RATE</b>\n\n👤 <b>'+safe(r.name||id)+'</b>\n<code>R-'+safe(id)+'</code> · '+safe(r.tier||'Rate 1')+'\nCredit: '+(r.creditAuthorized?'ON':'OFF · set rates before enabling')+'\n\nChoose product / package. ★ = special rate.\nSame-name packages share the existing product rate.\nPage '+(page+1)+'/'+Math.max(1,Math.ceil(products.length/size));
+    return ctx.reply(msg,{parse_mode:'HTML',reply_markup:{inline_keyboard:keyboard}});
+  }
+  bot.action(/^rs:rateusers:(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await adminOnly(ctx)||ctx.chat?.type!=='private')return;return rateResellerList(ctx,Number(ctx.match[1]));});
+  bot.action(/^rs:rate:(\d+):(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await adminOnly(ctx)||ctx.chat?.type!=='private')return;return rateScreen(ctx,ctx.match[1],Number(ctx.match[2]));});
+  bot.action(/^rs:ratepick:([a-f0-9]{10}):(\d+)$/,async ctx=>{
+    await ctx.answerCbQuery();if(!await adminOnly(ctx)||ctx.chat?.type!=='private')return;
+    const f=flows.get(ctx.from.id),p=f?.products?.[Number(ctx.match[2])],r=data.resellers?.[f?.id];
+    if(f?.mode!=='specialRate'||f.token!==ctx.match[1]||!p||!r)return ctx.reply('Rate selection expired. Reopen Special Product Rate.');
+    f.step='price';f.product=p.name;
+    return ctx.reply('💰 <b>SET SPECIAL RATE</b>\n'+safe(r.name||f.id)+' · <b>'+safe(p.name)+'</b>\nPackage: '+safe(p.packages.join(' / '))+'\nCurrent: <b>'+money(tierPrice(r,p.name,p.price))+'</b>\n\nSend the new price (e.g. 50), or send RESET to remove the override.',{parse_mode:'HTML',reply_markup:{inline_keyboard:[[styledCallback('← Back to products','rs:rate:'+f.id+':'+f.page,'primary')]]}});
+  });
+
   function resellerPageFor(id) { const index=resellerRows().findIndex(([key])=>String(key)===String(id));return index<0?0:Math.floor(index/5); }
 
   bot.action(/^rs:preview:profile:(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await adminOnly(ctx))return;const page=Number(ctx.match[1])||0;const html=resellerDetailHtml(Object.keys(data.resellers||{})[0]||'0',page);return ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:ctx.callbackQuery.message.message_id,rich_message:{html}});});
@@ -470,7 +508,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
       return editRichDirectory(ctx,resellerDirectoryHtml(page),`RESELLER DIRECTORY\n${resellerRows().length} registered resellers. Rich Message view is unavailable.`);
     }
     if (action === 'assign') { flows.set(ctx.from.id, { mode: 'tier', step: 'id' }); return ctx.reply('Reseller Telegram ID পাঠাও:'); }
-    if (action === 'special') { flows.set(ctx.from.id, { mode: 'special', step: 'id' }); return ctx.reply('Reseller Telegram ID পাঠাও:'); }
+    if (action === 'special') { if(ctx.chat?.type!=='private')return; return rateResellerList(ctx); }
     if (action === 'search') { flows.set(ctx.from.id, { mode: 'search', step: 'query' }); return ctx.reply('Order ID, Ticket ID, Customer ID বা Account Email লিখে Search করো:'); }
     const r = data.resellers[String(ctx.from.id)];
     if (!r) return ctx.reply('Reseller profile পাওয়া যায়নি।');
@@ -537,10 +575,21 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':'
       if (f.step === 'id') { if (!data.resellers[input]) return ctx.reply('Reseller পাওয়া যায়নি। আগে Add Reseller করো:'); f.id = input; f.step = 'tier'; return ctx.reply('Tier লিখো: Rate 1, Rate 2 অথবা Rate 3'); }
       if (f.step === 'tier') { if (!['Rate 1', 'Rate 2', 'Rate 3'].includes(input)) return ctx.reply('শুধু Rate 1, Rate 2 অথবা Rate 3 লিখো:'); data.resellers[f.id].tier = input; persist(); flows.delete(ctx.from.id); return ctx.reply(`✅ ${f.id}-এর Tier ${input} করা হয়েছে।`); }
     }
-    if (f.mode === 'special') {
-      if (f.step === 'id') { if (!data.resellers[input]) return ctx.reply('Reseller পাওয়া যায়নি।'); f.id = input; f.step = 'product'; return ctx.reply('Product-এর নাম লিখো:'); }
-      if (f.step === 'product') { f.product = input; f.step = 'price'; return ctx.reply('Special Price লিখো (সংখ্যা):'); }
-      if (f.step === 'price') { const n = Number(input); if (!(n > 0)) return ctx.reply('সঠিক দাম লিখো:'); data.resellers[f.id].specialPrices ||= {}; data.resellers[f.id].specialPrices[f.product] = n; persist(); flows.delete(ctx.from.id); return ctx.reply(`✅ ${f.id}: ${f.product} = ${money(n)}`); }
+    if(f.mode==='specialRate'){
+      if(!await adminOnly(ctx)||ctx.chat?.type!=='private'){flows.delete(ctx.from.id);return;}
+      if(f.step!=='price')return ctx.reply('Select a product button first.');
+      if(f.saving)return ctx.reply('Rate is being saved.');
+      const r=data.resellers?.[f.id],p=rateProducts().find(x=>x.name===f.product);
+      if(!r||!p){flows.delete(ctx.from.id);return ctx.reply('Reseller or product is no longer available. Reopen Special Product Rate.');}
+      const reset=input.toUpperCase()==='RESET',n=Number(input);
+      if(!reset&&(!/^\d+(?:\.\d{1,2})?$/.test(input)||!Number.isFinite(n)||n<=0||n>1000000))return ctx.reply('Enter a positive price (maximum 2 decimal places), or RESET.');
+      const before=r.specialPrices||{},updated={...before};
+      if(reset)delete updated[p.name];else Object.defineProperty(updated,p.name,{value:n,writable:true,enumerable:true,configurable:true});
+      f.saving=true;r.specialPrices=updated;
+      try{await saveData({strict:true});}catch(e){if(r.specialPrices===updated)r.specialPrices=before;f.saving=false;return ctx.reply('Rate could not be saved. Please retry.');}
+      flows.delete(ctx.from.id);
+      await ctx.reply('✅ <b>RATE SAVED</b>\n'+safe(r.name||f.id)+' · '+safe(p.name)+'\nNew rate: <b>'+money(tierPrice(r,p.name,p.price))+'</b>\nFuture orders only. Existing orders and due unchanged.',{parse_mode:'HTML'});
+      return rateScreen(ctx,f.id,f.page);
     }
     if (f.mode === 'search') {
       const q = input.toLowerCase(); const visibleOrders = isAdmin(ctx) ? (data.orders || []) : resellerOrders(data,ctx.from.id); const orders = visibleOrders.filter(o => [o.orderCode, o.id, o.customerName, o.userId, o.accountEmail].some(v => String(v || '').toLowerCase().includes(q)));
