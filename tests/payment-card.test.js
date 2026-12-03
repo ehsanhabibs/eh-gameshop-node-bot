@@ -7,7 +7,16 @@ test('stacked payment card highlights method headings and copies only each confi
  const copy=[...card.html.matchAll(/<tg-button type="copy_text" text="([^"]+)">([^<]+)<\/tg-button>/g)].map(m=>[m[1],m[2]]);
  assert.deepEqual(copy,Object.values(numbers).map(n=>[n,n]));
  assert.deepEqual(card.keyboard.map(r=>r[0].copy_text.text),Object.values(numbers));
- assert.doesNotMatch(card.html,/<table\b|<pre\b|language-diff|language-json/);
+ assert.doesNotMatch(card.html,/<table\b|language-json/);
+ assert.ok(card.html.includes('Personal Number'));
+ assert.ok(card.html.includes('Transfer Method:</b> Send Money'));
+ assert.ok(card.fallback.includes('Personal Number'));
+ assert.ok(card.fallback.includes('Send Money'));
+ const diff=card.html.match(/<pre><code class="language-diff">([\s\S]*?)<\/code><\/pre>/)[1];
+ assert.ok(diff.includes('+ Use Send Money'));
+ assert.ok(diff.includes('+ Verify the receiver'));
+ assert.ok(diff.includes('+ Keep your Transaction ID'));
+ for(const n of Object.values(numbers))assert.ok(!diff.includes(n));
  assert.deepEqual([...card.html.matchAll(/<mark>([^<]+)<\/mark>/g)].map(m=>m[1]),Object.keys(numbers));
  assert.equal((card.html.match(/<tg-button-row>/g)||[]).length,3);
  for(const n of Object.values(numbers))assert.ok(![...card.html.matchAll(/<mark>([^<]+)<\/mark>/g)].some(m=>m[1].includes(n)));
