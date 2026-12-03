@@ -89,6 +89,10 @@ test('stock button and /rep share the current email and wait for verified worker
     const reservation = account.profiles[1].reservedForItemId;
     assert.match(reservation, /^crrep-/);
     assert.equal(account.profiles[1].profile, 'Bela');
+    ctx.message.text = '/repstatus new@example.test';
+    await commands.get('repstatus')(ctx);
+    assert.match(messages.at(-1)[0], /কিউতে/);
+    assert.match(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data, /^crrep:cancel:/);
     assert.equal((await call('claim', { email: account.email }, 'wrong-token')).code, 401);
     assert.equal((await call('claim', { email: 'previous@example.test' })).body.job, null);
 
@@ -98,6 +102,9 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal((await call('claim', { email: 'NEW@example.test' }, scoped)).body.job, null);
     const { job } = (await call('claim', { email: 'NEW@example.test', version: 2 }, scoped)).body;
     assert.equal(job.id, reservation);
+    await action('crrep:status:STK-0400');
+    assert.match(messages.at(-1)[0], /Chrome worker কাজ নিয়েছে/);
+    assert.equal(messages.at(-1)[1], undefined);
     assert.equal((await call('claim', { email: account.email })).body.job, null);
     const event = { id: job.id, code: 'opened', profileId: 'p1' };
     assert.equal((await call('progress', event, scoped)).body.ok, true);
@@ -140,6 +147,16 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(renamed.customerId, 'active-customer');
     assert.equal(renamed.pin, '1234');
     assert.equal(renamed.profile, 'Shio');
+
+    ctx.message.text = '/rep new@example.test 4 New Name';
+    await commands.get('rep')(ctx);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const held = account.profiles.find(p => p.id === 'p3');
+    const heldJob = held.reservedForItemId;
+    await action('crrep:status:STK-0400');
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    assert.equal(data.crunchyrollProfileJobs[heldJob].status, 'cancelled');
+    assert.equal(held.reservedForItemId, null);
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
