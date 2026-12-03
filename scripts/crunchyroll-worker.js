@@ -94,7 +94,10 @@ function controller(page) {
       stage = 'READ_STOCK_PROFILES';
       const targets = [];
       for (const [index, target] of job.targets.entries()) {
-        if (await text(target.oldName).count() === 0) {
+        if (target.liveName) {
+          stopUnless(target.liveName === target.oldName || await text(target.oldName).count() === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
+          targets.push({ ...target, ...await readTile(target.liveName) });
+        } else if (await text(target.oldName).count() === 0) {
           const name = job.names[index];
           stopUnless(!rename && !primaryFirst && await text(name).count() === 1, 'STOCK_NAME_MISMATCH');
           targets.push({ ...target, ...await readTile(name), adopted: true });
@@ -125,7 +128,8 @@ function controller(page) {
           changes.push({ profileId: target.profileId, name, primary: target.primary });
           continue;
         }
-        stopUnless(await edit(target.route) === target.oldName, 'EDIT_TARGET_CHANGED');
+        const oldName = target.liveName || target.oldName;
+        stopUnless(await edit(target.route) === oldName, 'EDIT_TARGET_CHANGED');
         stopUnless(await deleteProfile.count() === Number(!target.primary), 'PROFILE_TYPE_CHANGED');
         await emit('opened', target);
         if (target.primary || rename) {
@@ -150,7 +154,7 @@ function controller(page) {
           await confirm.click();
           await dialog.waitFor({ state: 'hidden' });
           await showManage();
-          stopUnless(await text(target.oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
+          stopUnless(await text(oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
           await emit('removed', target);
           await emit('adding', target, name);
           stage = 'OPEN_ADD_PROFILE';
@@ -200,7 +204,7 @@ async function run() {
   const email = await session.accountEmail();
   console.log('BROWSER_WORKER_READY');
   do {
-    const { job } = await post('claim', { email, version: 2 });
+    const { job } = await post('claim', { email, version: 3 });
     if (job) {
       const result = await session.replace(job, step => post('progress', { id: job.id, ...step }));
       for (let attempt = 1; ; attempt++) {

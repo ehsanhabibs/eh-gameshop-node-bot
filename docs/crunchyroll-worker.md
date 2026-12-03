@@ -21,6 +21,7 @@ Use **Replace Profiles** on an active Crunchyroll stock card in the private admi
 /rep account@example.com 2,3,4,5 Kiro Mika Sora Shio
 /rep account@example.com all Raix Kiro Mika Sora Shio
 /ren account@example.com 2 New Display Name
+/ren account@example.com 2 Current Crunchyroll Name -> New Display Name
 ```
 
 Numbers refer to the stock card's displayed slot numbers. Use `|` between multi-word names when selecting several slots. For `all`, the first new name goes to the primary profile and the other four follow the stock slot order. Confirm the preview to queue the job. The same Telegram message shows the steps as the worker opens, changes, and verifies profiles. A queued job can be cancelled from its Telegram message until the worker claims it.
@@ -28,3 +29,5 @@ Numbers refer to the stock card's displayed slot numbers. Use `|` between multi-
 The worker checks the live account email and target names before changing profiles. Sync the displayed stock profile list before the first run if it still shows old names. Replacement blocks reservations and linked customers or orders with active or unknown expiry. A verified replacement releases expired links and archives the previous Stock slot under its original ID, so historical orders keep their reference. A profile deletion removes its Crunchyroll watch history and saved lists. For explicitly numbered slots, a replacement can also reconcile an existing live profile with Stock when the old name is gone and the requested new name already exists. Rename changes the name in place and preserves the profile, PIN and customer link. The current worker script is required to claim these jobs.
 
 A verified result updates the same stock slots. A failed preflight releases the reservations. A failure after sending a change request marks the job for review and retains the reservations because the live account may have changed. Inspect Crunchyroll before releasing those reservations manually. Jobs in review are never replayed automatically.
+
+For a numbered slot whose Stock name differs from the live name, use `2 Current Crunchyroll Name -> New Name` with either action. The preview shows both names before the worker verifies the live target. Use the latest worker script.
