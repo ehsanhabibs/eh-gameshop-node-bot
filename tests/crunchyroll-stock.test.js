@@ -16,9 +16,9 @@ test('slots use the displayed stock order and preserve names containing spaces',
   assert.equal(buildPlan(account, 'all Raix Kiro Mika Sora Shio').targets.length, 5);
   assert.throws(() => buildPlan(account, '2,2 New Another'), /distinct/);
   assert.throws(() => buildPlan(account, '2 Alicia'), /distinct/);
-  assert.throws(() => buildPlan(account, '2 New', [{ items: [{ stockId: account.id, stockProfileId: 'p1' }] }]), /history/);
+  assert.throws(() => buildPlan(account, '2 New', [{ items: [{ stockId: account.id, stockProfileId: 'p1' }] }]), /order expiry/);
   account.profiles[1].customerLinked = true;
-  assert.throws(() => buildPlan(account, '2 New'), /customer\/reseller linked/);
+  assert.throws(() => buildPlan(account, '2 New'), /linked customer is active or expiry is unknown/);
   account.profiles[1].customerLinked = false;
   account.profiles[1].reservedForItemId = 'crrep-test';
   assert.throws(() => buildPlan(account, '2 New'), /reserved by a profile replacement job/);
@@ -72,6 +72,10 @@ test('stock button and /rep share the current email and wait for verified worker
     await commands.get('rep')(ctx);
     assert.match(messages.at(-1)[0], /current email/);
 
+    account.profiles[1].customerLinked = true;
+    account.profiles[1].customerId = 'expired-customer';
+    account.profiles[1].customerExpiry = '2000-01-01';
+    data.orders = [{ items: [{ stockId: account.id, stockProfileId: 'p1', profileName: 'Bela', customerExpiry: '2000-01-01' }] }];
     await action('crrep:stock:STK-0400');
     assert.equal(flow.get(1).stockId, account.id);
     await handleText(ctx, account, '2 Kiro');
@@ -86,7 +90,8 @@ test('stock button and /rep share the current email and wait for verified worker
     ctx.message.text = '/crlink new@example.test';
     await commands.get('crlink')(ctx);
     const scoped = messages.at(-1)[0].match(/<code>(cr1\.[\w.-]+)<\/code>/)[1];
-    const { job } = (await call('claim', { email: 'NEW@example.test' }, scoped)).body;
+    assert.equal((await call('claim', { email: 'NEW@example.test' }, scoped)).body.job, null);
+    const { job } = (await call('claim', { email: 'NEW@example.test', version: 2 }, scoped)).body;
     assert.equal(job.id, reservation);
     assert.equal((await call('claim', { email: account.email })).body.job, null);
     const event = { id: job.id, code: 'opened', profileId: 'p1' };
@@ -101,8 +106,32 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(timelineEdits.at(-1)[0], 42);
     assert.match(timelineEdits.at(-1)[1], /Bela · এডিট পেজ খোলা হয়েছে/);
     assert.match(timelineEdits.at(-1)[1], /Stock আপডেট হয়েছে/);
-    assert.deepEqual(account.profiles[1], { id: 'p1', profile: 'Kiro', pin: '', reservedForItemId: null });
+    assert.equal(account.profiles[1].profile, 'Kiro');
+    assert.notEqual(account.profiles[1].id, 'p1');
+    assert.equal(account.profiles[1].customerId, undefined);
+    assert.equal(account.profiles[1].pin, '');
+    assert.equal(account.profiles[2].id, 'p1');
+    assert.equal(account.profiles[2].active, false);
+    assert.equal(account.profiles[2].customerId, 'expired-customer');
+    assert.equal(data.orders[0].items[0].profileName, 'Bela');
+    assert.equal(data.orders[0].items[0].stockProfileId, 'p1');
     assert.equal(data.crunchyrollProfileJobs[job.id].status, 'done');
+
+    const linked = account.profiles.find(p => p.id === 'p2');
+    linked.customerId = 'active-customer';
+    linked.customerExpiry = '2099-01-01';
+    ctx.message.text = '/ren new@example.test 3 Shio';
+    await commands.get('ren')(ctx);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const rename = (await call('claim', { email: account.email, version: 2 }, scoped)).body.job;
+    assert.equal(rename.mode, 'rename');
+    await call('result', { id: rename.id, outcome: 'success', changes: [
+      { profileId: 'p2', name: 'Shio', primary: false }
+    ] }, scoped);
+    const renamed = account.profiles.find(p => p.id === 'p2');
+    assert.equal(renamed.customerId, 'active-customer');
+    assert.equal(renamed.pin, '1234');
+    assert.equal(renamed.profile, 'Shio');
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;

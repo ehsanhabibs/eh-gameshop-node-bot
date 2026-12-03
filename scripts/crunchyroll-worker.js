@@ -89,12 +89,26 @@ function controller(page) {
       stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
       await emit('account');
       await showManage();
-      for (const name of job.names) stopUnless(await text(name).count() === 0, 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+      const rename = job.mode === 'rename';
+      const primaryFirst = job.all && !rename;
       stage = 'READ_STOCK_PROFILES';
       const targets = [];
-      for (const target of job.targets) targets.push({ ...target, ...await readTile(target.oldName) });
+      for (const [index, target] of job.targets.entries()) {
+        if (await text(target.oldName).count() === 0) {
+          const name = job.names[index];
+          stopUnless(!rename && !primaryFirst && await text(name).count() === 1, 'STOCK_NAME_MISMATCH');
+          targets.push({ ...target, ...await readTile(name), adopted: true });
+        } else {
+          targets.push({ ...target, ...await readTile(target.oldName) });
+        }
+        await showManage();
+      }
+      for (const name of job.names) {
+        stopUnless(await text(name).count() === Number(targets.some((t, index) => t.adopted && job.names[index] === name)),
+          'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+      }
       stopUnless(new Set(targets.map(target => target.route)).size === targets.length, 'EDIT_TARGETS_AMBIGUOUS');
-      if (job.all) {
+      if (primaryFirst) {
         stopUnless(targets.length === 5 && targets.filter(target => target.primary).length === 1, 'PRIMARY_PROFILE_AMBIGUOUS');
         targets.sort((a, b) => Number(b.primary) - Number(a.primary));
       }
@@ -103,17 +117,25 @@ function controller(page) {
       for (const [index, target] of targets.entries()) {
         const name = job.names[index];
         stage = 'OPEN_EDIT_PROFILE';
+        if (target.adopted) {
+          await showManage();
+          stopUnless(await text(target.oldName).count() === 0, 'EDIT_TARGET_CHANGED');
+          stopUnless(await edit(target.route) === name, 'ADOPTED_NAME_CHANGED');
+          await emit('adopted', target, name);
+          changes.push({ profileId: target.profileId, name, primary: target.primary });
+          continue;
+        }
         stopUnless(await edit(target.route) === target.oldName, 'EDIT_TARGET_CHANGED');
         stopUnless(await deleteProfile.count() === Number(!target.primary), 'PROFILE_TYPE_CHANGED');
         await emit('opened', target);
-        if (target.primary) {
-          stage = 'SAVE_PRIMARY_NAME';
+        if (target.primary || rename) {
+          stage = 'SAVE_PROFILE_NAME';
           await field.fill(name);
           await guard();
           sentMutation = true;
           await save.click();
           await showManage();
-          stopUnless(await edit(target.route) === name && await deleteProfile.count() === 0, 'PRIMARY_RENAME_NOT_VERIFIED');
+          stopUnless(await edit(target.route) === name && await deleteProfile.count() === Number(!target.primary), 'RENAME_NOT_VERIFIED');
           await emit('renamed', target, name);
         } else {
           stage = 'CONFIRM_DELETE';
@@ -178,7 +200,7 @@ async function run() {
   const email = await session.accountEmail();
   console.log('BROWSER_WORKER_READY');
   do {
-    const { job } = await post('claim', { email });
+    const { job } = await post('claim', { email, version: 2 });
     if (job) {
       const result = await session.replace(job, step => post('progress', { id: job.id, ...step }));
       for (let attempt = 1; ; attempt++) {
