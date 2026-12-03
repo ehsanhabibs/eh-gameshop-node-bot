@@ -6,6 +6,7 @@ const reportData = require('./lib/reports');
 const {formatDhakaDateTime}=require('./Public/dhaka-time');
 const domain = require('./lib/domain');
 const resellerAdmin = require('./lib/reseller-admin-tools');
+const finance=require('./lib/reseller-finance');
 const { syncTrackedMessages } = require('./lib/telegram-message-sync');
 const youtubeRequests = require('./lib/youtube-requests');
 const { paymentNumbers, paymentInstructions, sendPaymentCard, sendPaymentDiff, sendPaymentWidget, syncDueMessages, isMenuInput } = require('./lib/v1216-corrections');
@@ -252,7 +253,8 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const r=data.resellers?.[String(id)];if(!r)return '<h2>RESELLER NOT FOUND</h2>';
     const c=data.customers?.[String(id)]||{},active=Boolean(r.active),credit=Boolean(r.creditAuthorized),due=domain.dueForReseller(data,id);
     const date=v=>v?formatDhaka(v):'Not available';
-    return `<table compact><tr><td align="center"><b>WELCOME</b></td></tr><tr><td align="center"><b>TO</b></td></tr></table><aside><b>✨ RESELLER NETWORK ✨</b></aside><table bordered compact><caption>RESELLER INFORMATION</caption><tr><th>NAME</th><td><b>${safe(r.name||c.name||id)}</b></td></tr><tr><th>USERNAME</th><td>${safe(r.username||c.username?'@'+(r.username||c.username):'Not set')}</td></tr><tr><th>RESELLER ID</th><td><code>R-${safe(id)}</code></td></tr><tr><th>ACCOUNT STATUS</th><td><tg-button type="disabled" style="${active?'success':'danger'}">${active?'ACTIVE':'INACTIVE'}</tg-button></td></tr><tr><th>CREDIT STATUS</th><td><tg-button type="disabled" style="${credit?'success':'danger'}">${credit?'CREDIT ON':'CREDIT OFF'}</tg-button></td></tr><tr><th>TIER</th><td>${safe(r.tier||'Rate 1')}</td></tr><tr><th>OUTSTANDING DUE</th><td>${money(due)}</td></tr><tr><th>JOINED</th><td>${safe(date(r.createdAt))}</td></tr><tr><th>LAST SEEN</th><td>${safe(date(c.lastSeen||r.lastSeen||c.joinedAt))}</td></tr></table><h3>RESELLER PRIORITY PRIVILEGES</h3><blockquote><b>⚡ Priority Order Processing</b></blockquote><blockquote><b>⏱ 30-Minute Delivery Guarantee</b></blockquote><blockquote><b>🏷 Special Reseller Pricing</b></blockquote><blockquote><b>💳 Credit Purchase Facility</b></blockquote><blockquote><b>📊 Personal Order History &amp; Reports</b></blockquote><tg-button-row><tg-button type="callback_data" style="primary" data="rs:rate:${safe(id)}:0">💰 SPECIAL PRODUCT RATE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="ra:open:${safe(id)}">💵 PRICE ADJUSTMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="link" data="rs:listpage:${page}">← BACK TO DIRECTORY</tg-button></tg-button-row>`;
+    const summary=finance.financialSummary(data,id);
+    return `<table compact><tr><td align="center"><b>WELCOME</b></td></tr><tr><td align="center"><b>TO</b></td></tr></table><aside><b>✨ RESELLER NETWORK ✨</b></aside><table bordered compact><caption>RESELLER INFORMATION</caption><tr><th>NAME</th><td><b>${safe(r.name||c.name||id)}</b></td></tr><tr><th>USERNAME</th><td>${safe(r.username||c.username?'@'+(r.username||c.username):'Not set')}</td></tr><tr><th>RESELLER ID</th><td><code>R-${safe(id)}</code></td></tr><tr><th>ACCOUNT STATUS</th><td><tg-button type="disabled" style="${active?'success':'danger'}">${active?'ACTIVE':'INACTIVE'}</tg-button></td></tr><tr><th>CREDIT STATUS</th><td><tg-button type="disabled" style="${credit?'success':'danger'}">${credit?'CREDIT ON':'CREDIT OFF'}</tg-button></td></tr><tr><th>TIER</th><td>${safe(r.tier||'Rate 1')}</td></tr><tr><th>OUTSTANDING DUE</th><td><b>${money(due)}</b></td></tr><tr><th>TODAY'S PURCHASE</th><td>${money(summary.daily.sales)}</td></tr><tr><th>TOTAL PURCHASE</th><td>${money(summary.lifetime.sales)}</td></tr><tr><th>JOINED</th><td>${safe(date(r.createdAt))}</td></tr><tr><th>LAST SEEN</th><td>${safe(date(c.lastSeen||r.lastSeen||c.joinedAt))}</td></tr></table><h3>RESELLER PRIORITY PRIVILEGES</h3><blockquote><b>⚡ Priority Order Processing</b></blockquote><blockquote><b>⏱ 30-Minute Delivery Guarantee</b></blockquote><blockquote><b>🏷 Special Reseller Pricing</b></blockquote><blockquote><b>💳 Credit Purchase Facility</b></blockquote><blockquote><b>📊 Personal Order History &amp; Reports</b></blockquote><tg-button-row><tg-button type="callback_data" style="primary" data="rs:rate:${safe(id)}:0">💰 SPECIAL PRODUCT RATE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="ra:open:${safe(id)}">💵 PRICE ADJUSTMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rf:remind:${safe(id)}">SEND DUE REMINDER</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="link" data="rs:listpage:${page}">← BACK TO DIRECTORY</tg-button></tg-button-row>`;
   }
   async function sendRichDirectory(ctx,html,fallbackText) {
     try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
@@ -345,6 +347,46 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     return ctx.reply('✅ <b>PRICE ADJUSTED</b>\nOrder: <code>'+safe(q.id)+'</code>\n'+money(q.oldTotal)+' → <b>'+money(q.newTotal)+'</b>\nDue reduced by '+money(q.reduction)+'\nOutstanding due: '+money(domain.dueForReseller(data,q.rid))+'\nAudit: <code>'+safe(result.entry.id)+'</code>\nReseller notice: '+(sent?'Sent':'Could not send')+'\nFuture rates unchanged.',adjustmentKeyboard([[styledCallback('Set future special rate','rs:rate:'+q.rid+':0','primary')],[styledCallback('← Reseller details','rs:detail:'+q.rid,'primary')]]));
   });
 
+
+  const reminderConfirmations=new Map();
+  const financeAdmin=async ctx=>ctx.chat?.type==='private'&&await adminOnly(ctx);
+  async function showResellerFinance(ctx,page=0){
+    const rows=finance.financialRows(data),size=5;
+    page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1)));
+    const list=rows.slice(page*size,(page+1)*size),lines=['📊 <b>RESELLER PURCHASE &amp; DUE</b>','Today · '+safe(dateKey()),'Total due: <b>'+money(rows.reduce((n,r)=>n+Math.max(0,r.due),0))+'</b>','Today’s purchases: <b>'+money(rows.reduce((n,r)=>n+r.daily.sales,0))+'</b>'];
+    const kb=[];
+    for(const r of list){
+      lines.push('','<b>'+safe(shortLabel(r.name,55))+'</b>','Today: '+money(r.daily.sales)+' · Lifetime: '+money(r.lifetime.sales),'Due: <b>'+money(r.due)+'</b>');
+      if(r.daily.products.length)lines.push(safe(r.daily.products.slice(0,6).map(p=>shortLabel(p.product,40)+' ×'+p.quantity+' · '+money(p.amount)).join('\n'))+(r.daily.products.length>6?'\nMore products in Mini App.':''));
+      if(r.active&&r.due>0&&!r.pendingPayment)kb.push([styledCallback('Remind '+shortLabel(r.name,32),'rf:remind:'+r.id,'primary')]);
+    }
+    lines.push('','Page '+(page+1)+' / '+Math.max(1,Math.ceil(rows.length/size)));
+    const nav=[];if(page>0)nav.push(styledCallback('‹ Previous','rf:list:'+(page-1),'primary'));if((page+1)*size<rows.length)nav.push(styledCallback('Next ›','rf:list:'+(page+1),'primary'));if(nav.length)kb.push(nav);
+    kb.push([styledCallback('REMIND ALL WITH DUE','rf:remind:all','danger')]);
+    return ctx.reply(lines.join('\n'),{parse_mode:'HTML',reply_markup:{inline_keyboard:kb}});
+  }
+  bot.action(/^rf:list:(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;return showResellerFinance(ctx,Number(ctx.match[1]));});
+  bot.action(/^rf:remind:(all|\d+)$/,async ctx=>{
+    await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
+    const target=ctx.match[1],rows=finance.reminderRecipients(data,target==='all'?null:target);
+    if(!rows.length)return ctx.reply('No eligible active resellers with outstanding due. Pending payment requests are skipped.');
+    const token=require('node:crypto').randomBytes(6).toString('hex');
+    reminderConfirmations.set(String(ctx.from.id),{token,target,ids:rows.map(r=>r.id),expires:Date.now()+5*60*1000});
+    return ctx.reply('💳 <b>CONFIRM DUE REMINDER</b>\nRecipients: '+rows.length+'\n'+(target==='all'?'All eligible active resellers':safe(rows[0].name))+'\nOnly the recipient’s own current due will be sent. Pending payment requests are skipped.',{parse_mode:'HTML',reply_markup:{inline_keyboard:[[styledCallback('SEND REMINDER','rf:send:'+token,'success')],[styledCallback('CANCEL','rf:cancel:'+token,'danger')]]}});
+  });
+  bot.action(/^rf:(send|cancel):([a-f0-9]{12})$/,async ctx=>{
+    await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
+    const key=String(ctx.from.id),f=reminderConfirmations.get(key);
+    if(!f||f.token!==ctx.match[2]||Date.now()>f.expires)return ctx.reply('Confirmation expired. Open a new reminder.');
+    reminderConfirmations.delete(key);if(ctx.match[1]==='cancel')return ctx.reply('Cancelled. No reminder sent.');
+    const rows=finance.reminderRecipients(data,f.target==='all'?null:f.target).filter(r=>f.ids.includes(r.id));let sent=0,failed=0;
+    for(const r of rows){try{
+      await bot.telegram.sendMessage(Number(r.id),'💳 <b>PAYMENT REMINDER</b>\n\nHi '+safe(shortLabel(r.name,80))+',\nOutstanding due: <b>'+money(r.due)+'</b>\n\nPlease use Send Money to a configured payment number, then submit your payment details for verification.',{parse_mode:'HTML',reply_markup:{inline_keyboard:[[styledCallback('REQUEST DUE CLEARANCE','rs:request','success')],[styledCallback('PAYMENT NUMBERS','rf:payment','primary')]]}});sent++;
+    }catch{failed++;}}
+    return ctx.reply('Reminder result: '+sent+' sent · '+failed+' failed · '+(f.ids.length-rows.length)+' skipped.');
+  });
+  bot.action('rf:payment',async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!data.resellers?.[String(ctx.from.id)]?.active)return;return sendPaymentCard(ctx);});
+
   function resellerPageFor(id,mode='recent') { const index=resellerRows(mode).findIndex(([key])=>String(key)===String(id));return index<0?0:Math.floor(index/5); }
 
   bot.action(/^rs:sort:(recent|newest|purchase)$/,async ctx=>{await ctx.answerCbQuery();if(!await adminOnly(ctx))return;directoryModes.set(String(ctx.from.id),ctx.match[1]);return editRichDirectory(ctx,resellerDirectoryHtml(0,ctx.match[1]),'Reopen reseller directory.');});
@@ -370,11 +412,11 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   });
   bot.hears('📊 PURCHASE REPORT',async ctx=>{
     const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');
-    const orders=resellerOrders(data,ctx.from.id),todayKey=dateKey(),monthKey=todayKey.slice(0,7),today=orders.filter(o=>dateKey(o.createdAt||o.date)===todayKey),month=orders.filter(o=>dateKey(o.createdAt||o.date).slice(0,7)===monthKey),dailyTotal=totals(today),monthlyTotal=totals(month);
+    const orders=finance.chargedOrders(data,ctx.from.id),todayKey=dateKey(),monthKey=todayKey.slice(0,7),today=orders.filter(o=>dateKey(o.createdAt||o.date)===todayKey),month=orders.filter(o=>dateKey(o.createdAt||o.date).slice(0,7)===monthKey),dailyTotal=totals(today),monthlyTotal=totals(month);
     const quote=(label,value)=>`<blockquote><b>${label}</b> · ${value}</blockquote>`;
     const dailyRows=productSales(today).map(x=>quote(safe(x.product),`${x.quantity} item(s) · ${money(x.amount)}`)).join('')||'<blockquote>No purchases today.</blockquote>';
     const monthlyRows=productSales(month).map(x=>quote(safe(x.product),`${x.quantity} item(s) · ${money(x.amount)}`)).join('')||'<blockquote>No purchases this month.</blockquote>';
-    const html=`<h2>📊 MY PURCHASE REPORT</h2><h3>TODAY · ${todayKey}</h3>${quote('ORDERS',dailyTotal.orders)}${quote('PURCHASE AMOUNT',money(dailyTotal.sales))}${quote('RECEIVED',money(dailyTotal.received))}${quote('OUTSTANDING DUE',money(dailyTotal.due))}<h3>TODAY'S PRODUCT BREAKDOWN</h3>${dailyRows}<h3>THIS MONTH · ${monthKey}</h3>${quote('ORDERS',monthlyTotal.orders)}${quote('PURCHASE AMOUNT',money(monthlyTotal.sales))}${quote('RECEIVED',money(monthlyTotal.received))}${quote('OUTSTANDING DUE',money(monthlyTotal.due))}<h3>MONTHLY PRODUCT BREAKDOWN</h3>${monthlyRows}<p align="right"><i>🕒 Last Updated: ${safe(formatDhakaReportStamp())}</i></p><tg-button-row><tg-button type="callback_data" data="rs:orders" style="primary">PURCHASE HISTORY</tg-button><tg-button type="callback_data" data="rs:menu" style="link">OPEN MENU</tg-button></tg-button-row>`;
+    const html=`<h2>📊 MY PURCHASE REPORT</h2><h3>TODAY · ${todayKey}</h3>${quote('ORDERS',today.length)}${quote('PURCHASE AMOUNT',money(dailyTotal.sales))}${quote('RECEIVED',money(dailyTotal.received))}${quote('CURRENT TOTAL DUE',money(domain.dueForReseller(data,ctx.from.id)))}<h3>TODAY'S PRODUCT BREAKDOWN</h3>${dailyRows}<h3>THIS MONTH · ${monthKey}</h3>${quote('ORDERS',month.length)}${quote('PURCHASE AMOUNT',money(monthlyTotal.sales))}${quote('RECEIVED',money(monthlyTotal.received))}<h3>MONTHLY PRODUCT BREAKDOWN</h3>${monthlyRows}<p align="right"><i>🕒 Last Updated: ${safe(formatDhakaReportStamp())}</i></p><tg-button-row><tg-button type="callback_data" data="rs:orders" style="primary">PURCHASE HISTORY</tg-button><tg-button type="callback_data" data="rs:menu" style="link">OPEN MENU</tg-button></tg-button-row>`;
     return sendResellerRich(ctx,html);
   });
   bot.hears('💳 ACCOUNT STATEMENT',async ctx=>{
@@ -411,7 +453,8 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
       [styledCallback('🆔 Add by Telegram UID', 'rs:adduid', 'success')],
       [styledCallback('📋 Reseller List / Status', 'rs:list', 'primary')],
       [styledCallback('🏷️ Assign Rate Tier', 'rs:assign', 'primary')],
-      [styledCallback('💰 Special Product Rate', 'rs:special', 'primary')]
+      [styledCallback('💰 Special Product Rate', 'rs:special', 'primary')],
+      [styledCallback('📊 Reseller Purchase & Due', 'rf:list:0', 'primary')]
     ]) });
   });
 
@@ -539,11 +582,11 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     if(action==='orders'){const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});const list=resellerOrders(data,ctx.from.id).slice().sort((a,b)=>new Date(b.createdAt||b.date||0)-new Date(a.createdAt||a.date||0)).slice(0,30),groups=new Map();for(const o of list){const day=dateKey(o.createdAt||o.date||new Date());if(!groups.has(day))groups.set(day,[]);groups.get(day).push(o);}const sections=[...groups.entries()].map(([day,orders])=>{const rows=orders.map(o=>{const st=String(o.status||'Pending'),style=st==='Completed'?'success':(['Cancelled','Rejected'].includes(st)?'danger':st==='Processing'?'primary':'disabled');return `<tr><td><tg-button type="callback_data" style="link" data="rs:order:${safe(o.id)}">${safe(o.id)}</tg-button></td><td>${safe(productLabel(o.product||o.items?.[0]?.product||'Order'))}</td><td><tg-button type="disabled" style="${style}">${safe(st.toUpperCase())}</tg-button></td><td>${money(o.price)}</td></tr>`;}).join('');return `<h3>📅 ${safe(day)}</h3><table bordered compact><tr><th>ORDER ID</th><th>PRODUCT</th><th>STATUS</th><th>TOTAL</th></tr>${rows}</table>`;}).join('');return editResellerRich(ctx,`<h2>📦 PURCHASE ORDER HISTORY</h2><p align="right"><i>Last Updated: ${safe(formatDhakaReportStamp())}</i></p>${sections||'<p>No orders yet.</p>'}<tg-button-row><tg-button type="callback_data" data="rs:menu" style="link">← BACK TO MENU</tg-button></tg-button-row>`);}
     if(action==='sales'){
       const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});
-      const orders=resellerOrders(data,ctx.from.id),todayKey=dateKey(),monthKey=todayKey.slice(0,7),today=orders.filter(o=>dateKey(o.createdAt||o.date)===todayKey),month=orders.filter(o=>dateKey(o.createdAt||o.date).slice(0,7)===monthKey),dailyTotal=totals(today),monthlyTotal=totals(month);
+      const orders=finance.chargedOrders(data,ctx.from.id),todayKey=dateKey(),monthKey=todayKey.slice(0,7),today=orders.filter(o=>dateKey(o.createdAt||o.date)===todayKey),month=orders.filter(o=>dateKey(o.createdAt||o.date).slice(0,7)===monthKey),dailyTotal=totals(today),monthlyTotal=totals(month);
       const quote=(label,value)=>`<blockquote><b>${label}</b> · ${value}</blockquote>`;
       const dailyRows=productSales(today).map(x=>quote(safe(x.product),`${x.quantity} item(s) · ${money(x.amount)}`)).join('')||'<blockquote>No purchases today.</blockquote>';
       const monthlyRows=productSales(month).map(x=>quote(safe(x.product),`${x.quantity} item(s) · ${money(x.amount)}`)).join('')||'<blockquote>No purchases this month.</blockquote>';
-      const html=`<h2>📊 MY PURCHASE REPORT</h2><h3>TODAY · ${todayKey}</h3>${quote('ORDERS',dailyTotal.orders)}${quote('PURCHASE AMOUNT',money(dailyTotal.sales))}${quote('RECEIVED',money(dailyTotal.received))}${quote('OUTSTANDING DUE',money(dailyTotal.due))}<h3>TODAY'S PRODUCT BREAKDOWN</h3>${dailyRows}<h3>THIS MONTH · ${monthKey}</h3>${quote('ORDERS',monthlyTotal.orders)}${quote('PURCHASE AMOUNT',money(monthlyTotal.sales))}${quote('RECEIVED',money(monthlyTotal.received))}${quote('OUTSTANDING DUE',money(monthlyTotal.due))}<h3>MONTHLY PRODUCT BREAKDOWN</h3>${monthlyRows}<p align="right"><i>🕒 Last Updated: ${safe(formatDhakaReportStamp())}</i></p><tg-button-row><tg-button type="callback_data" data="rs:orders" style="primary">PURCHASE HISTORY</tg-button><tg-button type="callback_data" data="rs:menu" style="link">← BACK TO MENU</tg-button></tg-button-row>`;
+      const html=`<h2>📊 MY PURCHASE REPORT</h2><h3>TODAY · ${todayKey}</h3>${quote('ORDERS',today.length)}${quote('PURCHASE AMOUNT',money(dailyTotal.sales))}${quote('RECEIVED',money(dailyTotal.received))}${quote('CURRENT TOTAL DUE',money(domain.dueForReseller(data,ctx.from.id)))}<h3>TODAY'S PRODUCT BREAKDOWN</h3>${dailyRows}<h3>THIS MONTH · ${monthKey}</h3>${quote('ORDERS',month.length)}${quote('PURCHASE AMOUNT',money(monthlyTotal.sales))}${quote('RECEIVED',money(monthlyTotal.received))}<h3>MONTHLY PRODUCT BREAKDOWN</h3>${monthlyRows}<p align="right"><i>🕒 Last Updated: ${safe(formatDhakaReportStamp())}</i></p><tg-button-row><tg-button type="callback_data" data="rs:orders" style="primary">PURCHASE HISTORY</tg-button><tg-button type="callback_data" data="rs:menu" style="link">← BACK TO MENU</tg-button></tg-button-row>`;
       return editResellerRich(ctx,html);
     }
     if(action==='statement'){const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});const due=domain.dueForReseller(data,ctx.from.id),ledger=(data.ledger||[]).filter(x=>String(x.resellerId)===String(ctx.from.id)&&!x.isTest).slice().reverse().slice(0,12);const rows=ledger.map(x=>`<tr><td>${safe(x.type||'Entry')}</td><td>${money(x.debit||0)}</td><td>${money(x.credit||0)}</td><td>${safe(dateKey(x.createdAt||new Date()))}</td></tr>`).join('');return editResellerRich(ctx,`<h2>💳 ACCOUNT STATEMENT</h2><table bordered compact><tr><th>OUTSTANDING DUE</th><td><b>${money(due)}</b></td></tr><tr><th>LEDGER ENTRIES</th><td>${ledger.length}</td></tr></table><table bordered compact><tr><th>TYPE</th><th>DEBIT</th><th>CREDIT</th><th>DATE</th></tr>${rows||'<tr><td colspan="4">No ledger entries.</td></tr>'}</table><tg-button-row>${due>0?'<tg-button type="callback_data" data="rs:request" style="success">REQUEST DUE CLEARANCE</tg-button>':''}<tg-button type="callback_data" data="rs:menu" style="link">← MENU</tg-button></tg-button-row>`);}
@@ -562,8 +605,8 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     if (!r) return ctx.reply('Reseller profile পাওয়া যায়নি।');
     const orders = resellerOrders(data, ctx.from.id);
     const today = orders.filter(o => dateKey(o.createdAt || o.date) === dateKey());
-    const t = totals(orders);
-    if (action === 'due') return ctx.reply(`💳 <b>TOTAL DUE</b>\nTotal Sales: ${money(t.sales)}\nTotal Received: ${money(t.received)}\n<b>Total Due: ${money(t.due)}</b>`, { parse_mode: 'HTML' });
+    const t = finance.financialSummary(data,ctx.from.id);
+    if (action === 'due') return ctx.reply(`💳 <b>TOTAL DUE</b>\nTotal Sales: ${money(t.lifetime.sales)}\nTotal Payments Received: ${money(t.received)}\n<b>Total Due: ${money(t.due)}</b>`, { parse_mode: 'HTML' });
     if (action === 'today') {
       const todayTotals=totals(today);const items=productSales(today).map(x=>`${safe(x.product)} — ${x.quantity} / ${money(x.amount)}`).join('\n')||'No sales';
       if(renderPreview&&sendPreviewMessage){const out=renderPreview('report',{date:`Today · ${dateKey()}`,orders:today.length,sales:money(todayTotals.sales),received:money(todayTotals.received),due:money(todayTotals.due),products:items,lastUpdated:formatDhakaReportStamp()});return sendPreviewMessage(ctx.chat.id,out);}

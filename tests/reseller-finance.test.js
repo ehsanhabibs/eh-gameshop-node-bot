@@ -1,0 +1,14 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {chargedOrders,financialSummary,financialRows,reminderRecipients}=require('../lib/reseller-finance');
+const now=new Date('2026-12-03T18:42:00Z');
+const sample=()=>({resellers:{'1':{name:'One',active:true},'2':{name:'Two',active:true}},orders:[{id:'EH-1',resellerId:'1',price:70,createdAt:'2026-12-03T18:20:00Z',items:[{product:'Prime',price:70}],status:'Completed'},{id:'test',resellerId:'1',price:999,isTest:true}],youtubeRequests:[{id:'YT-1',resellerId:'1',price:50,unitPrice:50,createdAt:'2026-12-03T18:30:00Z',items:[{}]},{id:'YT-unpaid',resellerId:'1',price:500,items:[{}]}],ledger:[{type:'SALE_DUE',resellerId:'1',orderId:'EH-1',debit:70},{type:'SALE_DUE',resellerId:'1',orderId:'YT-1',debit:50},{type:'PARTIAL_SETTLEMENT',resellerId:'1',credit:20},{type:'SALE_DUE',resellerId:'1',debit:999,isTest:true}]});
+test('Charged YouTube purchases included exactly once; due uses ledger payments; Dhaka midnight daily reset',()=>{
+ const d=sample(),r=financialSummary(d,'1',now);
+ assert.equal(chargedOrders(d,'1').length,2);assert.equal(r.today,'2026-12-04');assert.equal(r.daily.sales,120);assert.equal(r.lifetime.sales,120);assert.equal(r.due,100);assert.equal(r.received,20);assert.equal(r.daily.products.find(p=>p.product==='YouTube Premium').amount,50);
+ assert.equal(financialSummary(d,'1',new Date('2026-12-04T18:01:00Z')).daily.sales,0);
+ assert.equal(financialRows(d,now)[0].id,'1');
+});
+test('Reminder recipients exclude inactive, zero due and pending payment',()=>{
+ const d=sample();assert.deepEqual(reminderRecipients(d).map(x=>x.id),['1']);d.dueClearanceRequests=[{resellerId:'1',status:'Pending'}];assert.equal(reminderRecipients(d).length,0);d.dueClearanceRequests=[];d.resellers['1'].active=false;assert.equal(reminderRecipients(d).length,0);
+});
