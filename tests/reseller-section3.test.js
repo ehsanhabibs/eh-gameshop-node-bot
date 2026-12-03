@@ -6,7 +6,7 @@ const domain=require('../lib/domain');
 test('reseller multi-product cart creates parent and item IDs with one ledger debit and 30-minute SLA',()=>{
  const data={nextOrderId:12,resellers:{'12345':{id:'12345',active:true,creditAuthorized:true}},orders:[],ledger:[]};
  const order=domain.createResellerCartOrder(data,{resellerId:'12345',customerId:'67890',customerName:'Test Customer',lines:[{product:'Amazon Prime',quantity:2,priceEach:80,packageName:'1 Month',durationDays:30},{product:'VPN',quantity:1,priceEach:10,packageName:'7 Days',durationDays:7}]});
- assert.match(order.id,/^EH-[0-9]{2}[A-Z]{3}[0-9]$/);assert.equal(order.items.length,3);assert.equal(new Set(order.items.map(x=>x.id)).size,3);assert.equal(order.price,170);assert.equal(data.ledger.length,1);assert.equal(data.ledger[0].debit,170);assert.equal(order.slaMinutes,30);assert.ok(new Date(order.deliveryDueAt).getTime()-new Date(order.createdAt).getTime()>=29*60*1000);
+ assert.match(order.id,/^EHG-[A-Z2-9]{4}$/);assert.equal(order.items.length,3);assert.equal(new Set(order.items.map(x=>x.id)).size,3);assert.equal(order.price,170);assert.equal(data.ledger.length,1);assert.equal(data.ledger[0].debit,170);assert.equal(order.slaMinutes,30);assert.ok(new Date(order.deliveryDueAt).getTime()-new Date(order.createdAt).getTime()>=29*60*1000);
 });
 
 test('reseller multi-product cart blocks credit unless Admin authorized',()=>{
