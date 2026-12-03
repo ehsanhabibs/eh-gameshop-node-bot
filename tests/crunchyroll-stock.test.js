@@ -157,6 +157,26 @@ test('stock button and /rep share the current email and wait for verified worker
     await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
     assert.equal(data.crunchyrollProfileJobs[heldJob].status, 'cancelled');
     assert.equal(held.reservedForItemId, null);
+
+    ctx.message.text = '/rep new@example.test 4 Drew -> High Card';
+    await commands.get('rep')(ctx);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const retry = (await call('claim', { email: account.email, version: 3 }, scoped)).body.job;
+    await call('result', { id: retry.id, outcome: 'review', reason: 'REMOVAL_NOT_VERIFIED' }, scoped);
+    assert.equal(held.reservedForItemId, retry.id);
+    await action('crrep:status:STK-0400');
+    assert.match(messages.at(-1)[0], /Drew → High Card/);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const recovered = (await call('claim', { email: account.email, version: 3 }, scoped)).body.job;
+    assert.equal(recovered.id, retry.id);
+    assert.equal(recovered.mode, 'rename');
+    assert.equal(recovered.targets[0].liveName, 'Drew');
+    assert.equal(data.crunchyrollProfileJobs[retry.id].attempts[0].reason, 'REMOVAL_NOT_VERIFIED');
+    await call('result', { id: retry.id, outcome: 'success', changes: [
+      { profileId: 'p3', name: 'High Card', primary: false }
+    ] }, scoped);
+    assert.equal(account.profiles.find(p => p.id === 'p3').profile, 'High Card');
+    assert.equal(account.profiles.find(p => p.id === 'p3').reservedForItemId, null);
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
