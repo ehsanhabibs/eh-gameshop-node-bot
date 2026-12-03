@@ -1,0 +1,24 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {resellerOrderNotice,sendResellerOrderNotice}=require('../lib/reseller-order-notice');
+const order={id:'EH-12ABC3',resellerId:'12345',customerName:'Sample Reseller',product:'Amazon Prime',price:140,paymentStatus:'Due',status:'Completed',deliveryMode:'Auto',createdAt:'2026-12-03T15:00:00Z',items:[{id:'I1',product:'Amazon Prime',packageName:'1 Month',durationDays:30,price:70,status:'Completed'},{id:'I2',product:'Amazon Prime',packageName:'1 Month',durationDays:30,price:70,status:'Completed'}]};
+test('admin notice has highlighted reseller, real item count, copyable identifiers, Dhaka time and completed-only diff',()=>{
+ const text=resellerOrderNotice(order,{name:'A < B',username:'sample'});
+ for(const v of ['<b>A &lt; B</b>','<code>R-12345</code>','<code>EH-12ABC3</code>','Amazon Prime','1 Month','×2','৳140','Due','09:00 PM','+ DELIVERY COMPLETED · 2/2'])assert.ok(text.includes(v),v);
+ assert.doesNotMatch(text,/<table|<tg-button/);
+});
+test('partial and manual delivery never claim completed and list actual pending',()=>{
+ const o={...order,status:'Manual Delivery',deliveryMode:'Manual',items:[order.items[0],{...order.items[1],status:'Awaiting Stock'}]};
+ const text=resellerOrderNotice(o,{},[{itemId:'I2',delivered:false}]);
+ assert.ok(text.includes('Delivered: <b>1/2</b>'));assert.ok(text.includes('Pending: <b>1</b>'));assert.ok(text.includes('Failed attempts: 1'));assert.doesNotMatch(text,/DELIVERY COMPLETED/);
+});
+test('YouTube request remains actionable via standard message and shows email status',async()=>{
+ const req={id:'YT-123-test',resellerId:'12345',customerName:'Sample',type:'family',status:'Pending Review',price:50,unitPrice:50,createdAt:order.createdAt,items:[{email:'sample@example.com',status:'Pending Review'}]};
+ const calls=[],kb=[[{text:'OPEN REQUEST',callback_data:'ytadm:notice:'+req.id}]];
+ await sendResellerOrderNotice({sendMessage:async(...args)=>calls.push(args)},42,req,{},[],kb);
+ assert.equal(calls[0][0],42);assert.ok(calls[0][1].includes('Family Invite'));assert.ok(calls[0][1].includes('<code>sample@example.com</code>'));assert.equal(calls[0][2].parse_mode,'HTML');assert.deepEqual(calls[0][2].reply_markup.inline_keyboard,kb);
+});
+test('maximum 20 separate order groups fit message limits and do not expose credentials',()=>{
+ const o={...order,items:Array.from({length:20},(_,i)=>({product:'P'+i+'x'.repeat(100),packageName:'a'.repeat(100),price:123,status:'Awaiting Stock',durationDays:30,accountPassword:'private-password'})),status:'Awaiting Stock'};
+ const text=resellerOrderNotice(o,{name:'A'.repeat(200)});assert.ok(text.replace(/<[^>]*>/g,'').length<4096);assert.ok(!text.includes('private-password'));
+});
