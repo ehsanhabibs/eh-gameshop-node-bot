@@ -87,11 +87,12 @@ test('Persistent Telegram keyboards use native semantic button styles and upperc
  assert.match(reseller,/text:'🆘 SUPPORT',style:'danger'/);
 });
 
-test('Mini App Order Search replaces one preview in-place below the results',()=>{
+test('Mini App Order Search opens a dedicated in-place detail screen and returns to results',()=>{
  assert.match(portal,/data-order-detail/);
  assert.match(portal,/orderSearchPreview/);
- assert.match(portal,/renderResults\(items,role,expandedIndex===i\?null:i,true\)/);
- assert.match(portal,/window\.scrollTo\(\{top:document\.body\.scrollHeight,behavior:'smooth'\}\)/);
+ assert.match(portal,/panel\('Order Details',renderDetail\(items\[i\],role\)\)/);
+ assert.match(portal,/\$\('closeOrderPreview'\)\.onclick=\(\)=>goBack\(\)/);
+ assert.doesNotMatch(portal,/window\.scrollTo\(\{top:document\.body\.scrollHeight/);
 });
 
 test('Mini App Stock Account Details supports Previous and Next in-place navigation',()=>{

@@ -171,11 +171,14 @@ test('Name-only customer-linked stock profiles are excluded from availability an
  assert.match(index,/!p\.customerId&&!p\.customerLinked/);
 });
 
-test('Mini App Back navigation re-renders screens and restores active tab instead of restoring dead HTML only',()=>{
+test('Mini App Back navigation retains real DOM nodes and refreshes changed stock lists',()=>{
  assert.match(portal,/let currentScreenRestore=null,pendingTabRestore=null/);
- assert.match(portal,/async function goBack\(\)/);
- assert.match(portal,/if\(typeof prev\.restore==='function'\)\{await prev\.restore\(\)\}/);
- assert.match(portal,/restore:currentScreenRestore,scrollY:window\.scrollY/);
+ assert.match(portal,/async function goBack\(fromPop=false\)/);
+ assert.match(portal,/nodes:\[\.\.\.\$\('content'\)\.childNodes\]/);
+ assert.match(portal,/replaceChildren\(\.\.\.prev\.nodes\)/);
+ assert.match(portal,/if\(prev\.refresh&&typeof prev\.restore==='function'\)/);
+ assert.match(portal,/setActiveTab\(prev\.activeTab\)/);
+ assert.match(portal,/scrollTo\(\{top:prev\.scrollY,behavior:'instant'\}\)/);
 });
 
 test('Stock Profile form submissions refresh in place without adding navigation history or jumping to top',()=>{
@@ -194,12 +197,15 @@ test('Stock Profile management uses compact rows with Name, PIN, Expiry, semanti
  assert.match(portal,/data-delete-slot=/);
 });
 
-test('Mini App product selection opens a package/plan detail table with an Order Now action',()=>{
- assert.match(portal,/function productDetails\(productId,items\)/);
- assert.match(portal,/<table class="product-detail-table">/);
- assert.match(portal,/<th>PACKAGE \/ PLAN<\/th><th>DURATION<\/th><th>DETAILS<\/th><th>PRICE<\/th><th>ACTION<\/th>/);
- assert.match(portal,/data-order-plan=/);
- assert.match(portal,/Order Now/);
+test('Mini App product selection opens responsive package cards with duration, details, price and Order Now',()=>{
+ const details=portal.slice(portal.indexOf('function productDetails('),portal.indexOf('async function resellerPurchase('));
+ assert.match(details,/class="plan-list"/);
+ assert.match(details,/class="plan-card"/);
+ assert.match(details,/p\.durationDays/);
+ assert.match(details,/p\.description/);
+ assert.match(details,/class="plan-price"/);
+ assert.match(details,/data-order-plan=/);
+ assert.match(details,/Order Now/);
  assert.match(portal,/data-product-details=/);
 });
 
