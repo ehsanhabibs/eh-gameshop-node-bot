@@ -1,5 +1,6 @@
 'use strict';
 const { spawn, spawnSync } = require('node:child_process');
+const { accessSync, constants } = require('node:fs');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
 
@@ -22,9 +23,12 @@ function start(command, args) {
     process.stderr.write(data);
     if (command !== 'google-chrome-stable') return;
     const message = data.toString();
-    if (/no usable sandbox|new namespace|setuid sandbox|suid sandbox|zygote_host_impl_linux/i.test(message)) detail = 'SANDBOX';
-    else if (/cannot open display|missing x server|platform failed to initialize/i.test(message)) detail = 'DISPLAY';
-    else if (/crashpad|failed to create.*directory|processsingleton|profile.*in use|permission denied/i.test(message)) detail = 'PROFILE';
+    if (/no usable sandbox|new namespace|setuid sandbox|suid sandbox|zygote_host_impl_linux/i.test(message)) { detail = 'SANDBOX'; return; }
+    if (detail) return;
+    if (/cannot open display|missing x server|platform failed to initialize/i.test(message)) detail = 'DISPLAY';
+    else if (/crashpad_handler.*database is required/i.test(message)) detail = 'CRASHPAD_DATABASE';
+    else if (/processsingleton|profile.*in use/i.test(message)) detail = 'PROFILE_LOCK';
+    else if (/permission denied|failed to create.*directory/i.test(message)) detail = 'PERMISSION';
     else if (/error while loading shared libraries|not found/i.test(message)) detail = 'DEPENDENCY';
   });
   child.on('error', error => { console.error(command, error.code); detail = error.code; });
@@ -42,6 +46,15 @@ async function main() {
   if (!process.env.CRUNCHYROLL_STOCK_ID) throw Error('Missing CRUNCHYROLL_STOCK_ID');
   const chromeDir = '/data/chrome';
   startGateway({ chromeDir, health: () => !stopping, desktop: () => desktopStatus });
+  try {
+    for (const dir of [chromeDir, process.env.HOME, process.env.XDG_CONFIG_HOME]) {
+      accessSync(dir, constants.R_OK | constants.W_OK | constants.X_OK);
+    }
+  } catch (error) {
+    console.error('Chrome profile storage unavailable', error.code);
+    desktopStatus = 'PROFILE_STORAGE_FAILED';
+    return;
+  }
   start('Xvfb', [':99', '-screen', '0', '1024x768x24', '-nolisten', 'tcp']);
   const displayReady = () => spawnSync('xdpyinfo', [], { stdio: 'ignore', timeout: 500 }).status === 0;
   let displayStarted = false;
