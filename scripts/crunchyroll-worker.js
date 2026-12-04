@@ -46,8 +46,10 @@ function controller(page) {
     .locator('xpath=ancestor::*[.//input][1]').locator('input')).filter({ visible: true });
   const done = text(/^done$/i);
   const save = page.getByRole('button', { name: /^(save(?: changes| profile)?|create(?: profile)?|add profile)$/i });
-  const pinPrompt = page.getByText(/enter (?:your )?(?:profile )?pin/i).filter({ visible: true });
-  const profileGate = text(/^who['’]s going on an adventure\?$/i).or(pinPrompt);
+  const pinPrompt = page.getByText(/\b(?:enter|type)\b[^\n]{0,45}\bpin\b/i).filter({ visible: true })
+    .or(page.getByRole('dialog').filter({ hasText: /\bpin\b/i, visible: true }));
+  const profilePicker = text(/^who['’]s going on an adventure\?$/i);
+  const profileGate = profilePicker.or(pinPrompt);
   const needsProfile = async () => /^\/account\/email\/?$/.test(new URL(page.url()).pathname)
     ? await profileGate.count() > 0 : await pinPrompt.count() > 0;
   const waitForProfile = () => profileGate.first().waitFor({ state: 'hidden', timeout: 0 });
@@ -81,6 +83,34 @@ function controller(page) {
       .filter(word => /^[a-z\d.!#$%&'+/=?^_`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(word)));
     stopUnless(addresses.size === 1, 'ACCOUNT_EMAIL_NOT_VISIBLE_OR_AMBIGUOUS');
     return [...addresses][0];
+  }
+
+  async function selectUnlockedProfile(names) {
+    await guard();
+    if (await pinPrompt.count() || !await profilePicker.count()) return false;
+    for (const name of names) {
+      const label = text(name);
+      if (await label.count() !== 1) continue;
+      const locked = await label.evaluate(element => {
+        const tile = element.closest('button, a, [role="button"], [tabindex]') || element.parentElement;
+        if (!tile) return true;
+        const lock = '[aria-label*="locked" i], [aria-label*="profile pin" i], [title*="locked" i], [data-testid*="lock-icon" i]';
+        return tile.matches(lock) || Boolean(tile.querySelector(lock));
+      });
+      if (locked) continue;
+      if (await pinPrompt.count()) return false;
+      await label.click({ timeout: 4000 }).catch(() => {});
+      for (let i = 0; i < 20; i++) {
+        if (await pinPrompt.count()) return false;
+        if (!await profilePicker.count()) {
+          await delay(500);
+          return !await profileGate.count();
+        }
+        await delay(200);
+      }
+      return false;
+    }
+    return false;
   }
   async function showManage() {
     await open(manage);
@@ -246,7 +276,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, replace, needsProfile, waitForProfile, waitForSignIn };
+  return { accountEmail, replace, needsProfile, waitForProfile, waitForSignIn, selectUnlockedProfile };
 }
 
 function scopedEmail(token) {
@@ -290,8 +320,10 @@ async function run() {
   }
   const session = controller(await openChrome(process.env));
   const once = process.argv.includes('--once');
+  const autoSelect = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT && !once);
   async function confirmAccount() {
     let waiting;
+    let attemptedSelection = false;
     for (;;) {
       try {
         const email = await session.accountEmail();
@@ -300,10 +332,17 @@ async function run() {
         return email;
       } catch (error) {
         if (once || !['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED'].includes(error.message)) throw error;
-        if (waiting !== error.message) console.log(error.message === 'SIGN_IN_REQUIRED' ?
-          'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : 'WAITING_FOR_CRUNCHYROLL_PROFILE');
-        waiting = error.message;
-        if (waiting === 'SIGN_IN_REQUIRED') await session.waitForSignIn();
+        const signIn = error.message === 'SIGN_IN_REQUIRED';
+        if (!signIn && autoSelect && !attemptedSelection) {
+          attemptedSelection = true;
+          const { names } = await post('profile-options', {});
+          if (Array.isArray(names) && await session.selectUnlockedProfile(names)) continue;
+        }
+        const status = signIn ? 'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : autoSelect ?
+          'WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE' : 'WAITING_FOR_CRUNCHYROLL_PROFILE';
+        if (waiting !== status) console.log(status);
+        waiting = status;
+        if (signIn) await session.waitForSignIn();
         else await session.waitForProfile();
         await delay(500);
       }

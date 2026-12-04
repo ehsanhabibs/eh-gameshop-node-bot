@@ -154,7 +154,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (!stoppingWorker) {
         if (line.startsWith('WAITING_FOR_CRUNCHYROLL_')) chromeEmail = '';
-        if (['BROWSER_WORKER_READY', 'WAITING_FOR_CRUNCHYROLL_PROFILE', 'WAITING_FOR_CRUNCHYROLL_SIGN_IN'].includes(line)) status = line;
+        if (line === 'BROWSER_WORKER_READY' || /^WAITING_FOR_CRUNCHYROLL_[A-Z_]+$/.test(line)) status = line;
         else if (/^WORKER_STOPPED [A-Z0-9_]+$/.test(line)) status = line;
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
       }
@@ -171,8 +171,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       worker = null;
       if (stoppingWorker) { stoppingWorker = false; status = 'STOPPED'; return; }
       if (/^WORKER_STOPPED WORKER_(?:HTTP_5\d\d|NETWORK_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
-      else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'WAITING_FOR_CRUNCHYROLL_PROFILE',
-        'WAITING_FOR_CRUNCHYROLL_SIGN_IN'].includes(status)) status = 'WORKER_STOPPED';
+      else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME'].includes(status) ||
+        status.startsWith('WAITING_FOR_CRUNCHYROLL_')) status = 'WORKER_STOPPED';
     });
   }
 
@@ -182,6 +182,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       STOPPED: paused ? 'Runner থেমেছে। এখান থেকে অন্য অ্যাকাউন্টে যেতে পারো।' : '',
       SWITCHING_ACCOUNT: 'নতুন অ্যাকাউন্টের Chrome খোলা হচ্ছে।',
       WAITING_FOR_CRUNCHYROLL_PROFILE: 'Crunchyroll লগইন আছে। Chrome ডেস্কটপে একটি প্রোফাইল বেছে নাও। PIN চাইলে সেখানে দাও। তারপর runner নিজেই কিউ দেখবে।',
+      WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE: 'বটের Stock তালিকায় মেলে এমন PIN-ছাড়া প্রোফাইল খুলতে পারেনি। একটি PIN-ছাড়া প্রোফাইল থাকলে পরেরবার runner নিজেই সেটি খুলতে পারবে।',
       WAITING_FOR_CRUNCHYROLL_SIGN_IN: 'এই Stock-এর Chrome-এ Crunchyroll লগইন বাকি। Chrome ডেস্কটপ খুলে এই Stock-এর ইমেইল দিয়ে লগইন করো।',
       'WORKER_STOPPED CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY': 'Chrome-এ অন্য Crunchyroll অ্যাকাউন্ট খোলা। এই Stock-এর ইমেইল দিয়ে Crunchyroll-এ ঢুকে Start runner চাপো।',
       'WORKER_STOPPED KEEP_ONE_CRUNCHYROLL_TAB': 'Chrome ডেস্কটপে একটি Crunchyroll ট্যাব খোলা রাখো।',
