@@ -1,7 +1,6 @@
 // Runs beside the signed-in Chrome session, separate from the Telegram server.
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require(process.argv[2] || 'playwright');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -12,6 +11,7 @@ function stopUnless(condition, code) {
 }
 
 async function openChrome(environment) {
+  const { chromium } = require(process.argv[2] || 'playwright');
   const profile = environment.CRUNCHYROLL_CHROME_DIR;
   stopUnless(profile && path.isAbsolute(profile), 'SET_CHROME_PROFILE_DIRECTORY');
   const hostedPort = environment.CRUNCHYROLL_CHROME_DEBUG_PORT;
@@ -258,6 +258,11 @@ function scopedEmail(token) {
   return identity.slice(separator + 1).trim().toLowerCase();
 }
 
+function maskEmail(email) {
+  const match = email?.match(/^([a-z\d._+-]+)@([a-z\d.-]+)$/i);
+  return match ? match[1].slice(0, 2) + '***@' + match[2] : '';
+}
+
 async function run() {
   const base = new URL(process.env.CRUNCHYROLL_BOT_URL || '');
   const token = process.env.CRUNCHYROLL_WORKER_TOKEN || '';
@@ -290,6 +295,7 @@ async function run() {
     for (;;) {
       try {
         const email = await session.accountEmail();
+        if (process.connected) process.send({ type: 'account', email: maskEmail(email) });
         stopUnless(!expectedEmail || email === expectedEmail, 'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
         return email;
       } catch (error) {
@@ -340,4 +346,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { controller, scopedEmail };
+module.exports = { controller, scopedEmail, maskEmail };

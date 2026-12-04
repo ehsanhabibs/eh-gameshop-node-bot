@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { join } = require('node:path');
 const { createProxyServer } = require('http-proxy');
+const { scopedEmail, maskEmail } = require('../scripts/crunchyroll-worker');
 
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
 const cookieName = '__Host-crdesktop';
@@ -73,6 +74,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let switching = false;
   let lastQueueCheck = 0;
   let queueHadJob = false;
+  let chromeEmail = '';
   let restart;
   let pendingLogin = 0;
 
@@ -138,6 +140,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     status = 'CONNECTING_TO_CHROME';
     lastQueueCheck = 0;
     queueHadJob = false;
+    chromeEmail = '';
     worker = spawn(process.execPath, ['/app/scripts/crunchyroll-worker.js'], {
       env: { ...process.env, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
         CRUNCHYROLL_CHROME_DEBUG_PORT: String(chromeDebugPort), CRUNCHYROLL_BOT_URL: botUrl },
@@ -150,6 +153,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return;
       }
       if (!stoppingWorker) {
+        if (line.startsWith('WAITING_FOR_CRUNCHYROLL_')) chromeEmail = '';
         if (['BROWSER_WORKER_READY', 'WAITING_FOR_CRUNCHYROLL_PROFILE', 'WAITING_FOR_CRUNCHYROLL_SIGN_IN'].includes(line)) status = line;
         else if (/^WORKER_STOPPED [A-Z0-9_]+$/.test(line)) status = line;
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
@@ -158,6 +162,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     };
     createInterface({ input: worker.stdout }).on('line', output);
     createInterface({ input: worker.stderr }).on('line', output);
+    worker.on('message', message => {
+      if (message?.type === 'account' && typeof message.email === 'string' &&
+          /^[a-z\d._+-]{1,2}\*\*\*@[a-z\d.-]+$/i.test(message.email)) chromeEmail = message.email;
+    });
     worker.once('error', () => { if (!stoppingWorker) status = 'WORKER_START_FAILED'; });
     worker.once('close', () => {
       worker = null;
@@ -168,14 +176,14 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     });
   }
 
-  function statusInfo() {
+  function statusInfo(key) {
     const info = {
       STOPPING_AFTER_CURRENT_JOB: 'চলতি কাজ শেষ হলে runner থামবে।',
       STOPPED: paused ? 'Runner থেমেছে। এখান থেকে অন্য অ্যাকাউন্টে যেতে পারো।' : '',
       SWITCHING_ACCOUNT: 'নতুন অ্যাকাউন্টের Chrome খোলা হচ্ছে।',
-      WAITING_FOR_CRUNCHYROLL_PROFILE: 'Chrome ডেস্কটপে একটি প্রোফাইলে ঢোকো। PIN চাইলে সেখানে দাও।',
-      WAITING_FOR_CRUNCHYROLL_SIGN_IN: 'Chrome ডেস্কটপে Crunchyroll-এ লগইন করো।',
-      'WORKER_STOPPED CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY': 'Chrome-এ যে Crunchyroll অ্যাকাউন্ট খোলা, সেটি এই Stock-এর key-এর সঙ্গে মেলেনি।',
+      WAITING_FOR_CRUNCHYROLL_PROFILE: 'Crunchyroll লগইন আছে। Chrome ডেস্কটপে একটি প্রোফাইল বেছে নাও। PIN চাইলে সেখানে দাও। তারপর runner নিজেই কিউ দেখবে।',
+      WAITING_FOR_CRUNCHYROLL_SIGN_IN: 'এই Stock-এর Chrome-এ Crunchyroll লগইন বাকি। Chrome ডেস্কটপ খুলে এই Stock-এর ইমেইল দিয়ে লগইন করো।',
+      'WORKER_STOPPED CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY': 'Chrome-এ অন্য Crunchyroll অ্যাকাউন্ট খোলা। এই Stock-এর ইমেইল দিয়ে Crunchyroll-এ ঢুকে Start runner চাপো।',
       'WORKER_STOPPED KEEP_ONE_CRUNCHYROLL_TAB': 'Chrome ডেস্কটপে একটি Crunchyroll ট্যাব খোলা রাখো।',
       'WORKER_STOPPED VERIFICATION_REQUIRED': 'Chrome ডেস্কটপে Crunchyroll-এর যাচাই অপেক্ষায় আছে।',
       'WORKER_STOPPED WORKER_HTTP_401': 'Telegram বট এই key গ্রহণ করছে না। নতুন key দিয়ে ড্যাশবোর্ডে ঢোকো।',
@@ -186,7 +194,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       detail = 'Telegram কিউ শেষ দেখা হয়েছে ' + seconds + ' সেকেন্ড আগে। ' +
         (queueHadJob ? 'একটি কাজ নেওয়া হয়েছে।' : 'এই Stock-এর জন্য অপেক্ষায় থাকা কাজ পাওয়া যায়নি।');
     }
-    return { status, detail, stockId, desktop: desktop(),
+    return { status, detail, stockId, chromeEmail, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       canStart: !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
       canStop: !paused && !switching, canSwitch: Boolean(restartDesktop && paused && !worker && !switching) };
   }
@@ -198,14 +206,14 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   function switchingPage(res, nextStock) {
     return html(res, 202, '<h1>Chrome runner</h1><p><code>' + nextStock + '</code> খোলা হচ্ছে।</p>' +
       '<p>Chrome প্রস্তুত হলে ড্যাশবোর্ড নিজে খুলবে।</p><p><a href="/">ড্যাশবোর্ড খোলো</a></p>' +
-      '<script>setInterval(async()=>{try{const r=await fetch("/status");' +
-      'if(r.ok&&(await r.json()).stockId===' + JSON.stringify(nextStock) + ')location.replace("/")' +
+      '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
+      'if(s.stockId===' + JSON.stringify(nextStock) + '&&s.desktop!=="STARTING")location.replace("/")' +
       '}catch{}},3000)</script>');
   }
 
   function login(res, status = 200, message = '') {
     html(res, status, '<h1>Chrome runner</h1><p>Telegram-এর প্রাইভেট বট চ্যাটে <code>/crlink</code> দিয়ে পাওয়া অ্যাকাউন্টের key এখানে দাও।</p>' +
-      (message ? '<p>' + message + '</p>' : '') +
+      (message ? '<p role="alert">' + message + '</p>' : '') +
       '<form method="post" action="/login"><label>Worker key<input name="key" type="password" autocomplete="off" required maxlength="512"></label><p><button>ডেস্কটপ খোলার অনুমতি দাও</button></p></form>');
   }
 
@@ -234,7 +242,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         pendingLogin++;
         try {
           const key = ((await body(req)).get('key') || '').trim();
-          if (!await keyWorks(key, stockId)) return login(res, 401, 'এই Stock-এর Worker key মেলেনি।');
+          const keyStock = stockForKey(key);
+          if (!keyStock || !await keyWorks(key, keyStock)) return login(res, 401, 'Worker key মেলেনি। Telegram থেকে cr1. দিয়ে শুরু হওয়া পুরো key-টা কপি করো।');
+          if (keyStock !== stockId) return login(res, 409, `এই key ${keyStock}-এর। Railway-তে এখন ${stockId} চালু। ` +
+            `${stockId}-এর key দিয়ে ঢুকে Stop runner চাপো। তারপর Switch account-এ ${keyStock}-এর key দাও। ` +
+            'আগের ড্যাশবোর্ডে লগইন থাকলে সেখান থেকেই শুরু করো।');
           const id = saveSession(key);
           rememberKey(key);
           sessionCookie(res, id);
@@ -250,7 +262,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (route === '/status' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        return res.end(JSON.stringify(statusInfo()));
+        return res.end(JSON.stringify(statusInfo(session.key)));
       }
       if (route === '/start' && req.method === 'POST') {
         if (!statusInfo().canStart) return redirect(res);
@@ -284,10 +296,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return;
       }
       if (route === '/' && req.method === 'GET') {
-        const info = statusInfo();
+        const info = statusInfo(session.key);
         return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code id="worker-status">' + status + '</code></p>' +
           '<p id="worker-detail" role="status">' + info.detail + '</p>' +
-          '<p>Stock <code>' + stockId + '</code></p>' +
+          '<p>Railway-তে চালু Stock <code>' + stockId + '</code></p>' +
+          '<p>এই Stock-এর ইমেইল <code>' + info.stockEmail + '</code></p>' +
+          '<p>Chrome-এ যাচাই করা ইমেইল <code id="chrome-account">' + (info.chromeEmail || 'যাচাই বাকি') + '</code></p>' +
           '<p>ডেস্কটপ <code id="desktop-status">' + info.desktop + '</code></p>' +
           '<p><a href="' + desktopPath.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">Chrome ডেস্কটপ খোলো</a></p>' +
           '<form id="start-worker" method="post" action="/start"' + (info.canStart ? '' : ' hidden') + '><button>Start runner</button></form>' +
@@ -297,6 +311,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           '<button>Switch account</button></form>' +
           '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
           'document.getElementById("worker-status").textContent=s.status;document.getElementById("worker-detail").textContent=s.detail;' +
+          'document.getElementById("chrome-account").textContent=s.chromeEmail||"যাচাই বাকি";' +
           'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=!s.canStart;' +
           'document.getElementById("stop-worker").hidden=!s.canStop;document.getElementById("switch-account").hidden=!s.canSwitch;' +
           '}catch{}},3000)</script>');
