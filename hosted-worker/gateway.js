@@ -73,6 +73,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let paused = fs.existsSync(pausedFile);
   let stoppingWorker = false;
   let switching = false;
+  let shuttingDown = false;
   let lastQueueCheck = 0;
   let queueHadJob = false;
   let chromeEmail = '';
@@ -130,7 +131,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function launch(key) {
-    if (worker || stoppingWorker || paused || switching) return;
+    if (worker || stoppingWorker || paused || switching || shuttingDown) return;
     clearTimeout(restart);
     if (desktop() === 'STARTING') {
       status = 'CONNECTING_TO_CHROME';
@@ -253,6 +254,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         res.writeHead(state === 'DESKTOP_RUNNING' ? 200 : 503);
         return res.end(state);
       }
+      if (shuttingDown && req.method === 'POST') return html(res, 503, '<p>Chrome রিস্টার্ট হচ্ছে। একটু পরে ড্যাশবোর্ড খোলো।</p>');
       if (req.method === 'POST' && req.headers.origin && req.headers.origin !== 'https://' + req.headers.host) {
         return html(res, 403, '<h1>Chrome runner</h1><p>এই পেজ থেকে ফর্ম জমা দেওয়া যায়নি। ড্যাশবোর্ড আবার খুলে চেষ্টা করো।</p><a href="/">ড্যাশবোর্ড খোলো</a>');
       }
@@ -390,6 +392,16 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }
   });
   server.on('close', () => { clearTimeout(restart); worker?.kill('SIGTERM'); proxy.close(); });
+  server.drainWorker = () => {
+    shuttingDown = true;
+    clearTimeout(restart);
+    if (!worker?.connected) return Promise.resolve();
+    stoppingWorker = true;
+    return new Promise(resolve => {
+      worker.once('close', resolve);
+      worker.send('drain', error => { if (error) resolve(); });
+    });
+  };
   return server;
 }
 

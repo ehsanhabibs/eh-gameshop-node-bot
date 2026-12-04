@@ -13,7 +13,8 @@ WORKDIR /app
 COPY hosted-worker/package*.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
 COPY hosted-worker/ /app/hosted-worker/
+RUN node /app/hosted-worker/fix-novnc-touch.js /usr/share/novnc/core/input/gesturehandler.js
 COPY scripts/crunchyroll-worker.js /app/scripts/crunchyroll-worker.js
 ENV HOME=/data/home DISPLAY=:99 PORT=8080
 EXPOSE 8080
-ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/app/hosted-worker/entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/hosted-worker/entrypoint.sh"]

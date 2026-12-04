@@ -1,7 +1,8 @@
 'use strict';
 const { spawn, spawnSync } = require('node:child_process');
-const { accessSync, constants, lstatSync, readlinkSync, unlinkSync } = require('node:fs');
-const { hostname } = require('node:os');
+const { accessSync, constants, existsSync, lstatSync, mkdtempSync, readlinkSync, unlinkSync } = require('node:fs');
+const { once } = require('node:events');
+const { hostname, tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
@@ -11,6 +12,8 @@ const children = new Set();
 let stopping = false;
 let desktopStatus = 'STARTING';
 let debugStartup = 'NOT_ANNOUNCED';
+let chromeProcess;
+let gateway;
 
 function releaseStaleChromeLock(directory) {
   const lockPath = join(directory, 'SingletonLock');
@@ -35,8 +38,30 @@ function releaseStaleChromeLock(directory) {
 function stop(code) {
   if (stopping) return;
   stopping = true;
-  for (const child of children) child.kill('SIGTERM');
-  setTimeout(() => process.exit(code), 2500).unref();
+  void (async () => {
+    await Promise.race([gateway?.drainWorker(), wait(7000, undefined, { ref: false })]);
+    if (chromeProcess && children.has(chromeProcess)) {
+      const exited = once(chromeProcess, 'close');
+      await requestChromeClose().catch(() => {});
+      await Promise.race([exited, wait(6000, undefined, { ref: false })]);
+    }
+  })().catch(error => console.error('Desktop shutdown:', error.code || error.name)).finally(() => {
+    for (const child of children) child.kill('SIGTERM');
+    setTimeout(() => process.exit(code), 1500).unref();
+  });
+}
+
+async function requestChromeClose() {
+  const endpoint = '127.0.0.1:' + chromeDebugPort;
+  const response = await fetch(`http://${endpoint}/json/version`, { signal: AbortSignal.timeout(750) });
+  if (!response.ok) return;
+  const { webSocketDebuggerUrl } = await response.json();
+  if (!webSocketDebuggerUrl?.startsWith(`ws://${endpoint}/devtools/browser/`)) return;
+  const socket = new WebSocket(webSocketDebuggerUrl);
+  socket.addEventListener('open', () => socket.send(JSON.stringify({ id: 1, method: 'Browser.close' })), { once: true });
+  const timeout = AbortSignal.timeout(1500);
+  try { await once(socket, 'close', { signal: timeout }); }
+  finally { if (socket.readyState < WebSocket.CLOSING) socket.close(); }
 }
 
 function start(command, args) {
@@ -76,7 +101,7 @@ function start(command, args) {
 async function main() {
   if (!process.env.CRUNCHYROLL_STOCK_ID) throw Error('Missing CRUNCHYROLL_STOCK_ID');
   const chromeDir = process.env.CRUNCHYROLL_CHROME_DIR;
-  startGateway({ chromeDir, chromeDebugPort, health: () => !stopping,
+  gateway = startGateway({ chromeDir, chromeDebugPort, health: () => !stopping,
     desktop: () => desktopStatus, restartDesktop: () => stop(1) });
   try {
     for (const dir of [chromeDir, process.env.HOME, process.env.XDG_CONFIG_HOME]) {
@@ -88,10 +113,18 @@ async function main() {
     desktopStatus = 'PROFILE_STORAGE_FAILED';
     return;
   }
+  const busSocket = join(mkdtempSync(join(tmpdir(), 'cr-desktop-bus-')), 'session');
+  const busAddress = 'unix:path=' + busSocket;
+  start('dbus-daemon', ['--session', '--nofork', '--nopidfile', '--address=' + busAddress]);
+  for (let i = 0; i < 40 && !existsSync(busSocket) && !stopping; i++) await wait(100);
+  if (stopping) return;
+  if (!existsSync(busSocket)) { desktopStatus = 'DESKTOP_BUS_FAILED'; return; }
+  process.env.DBUS_SESSION_BUS_ADDRESS = busAddress;
   start('Xvfb', [':99', '-screen', '0', '1024x768x24', '-nolisten', 'tcp']);
   const displayReady = () => spawnSync('xdpyinfo', [], { stdio: 'ignore', timeout: 500 }).status === 0;
   let displayStarted = false;
   for (let i = 0; i < 40; i++) {
+    if (stopping) return;
     if (displayReady()) { displayStarted = true; break; }
     await wait(150);
   }
@@ -103,13 +136,15 @@ async function main() {
     '--user-data-dir=' + chromeDir, '--disk-cache-size=33554432',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + chromeDebugPort,
     '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-    '--start-maximized', 'https://www.crunchyroll.com/'
+    '--start-maximized'
   ];
+  if (existsSync(join(chromeDir, 'Default', 'Sessions'))) chromeArgs.push('--restore-last-session');
+  else chromeArgs.push('https://www.crunchyroll.com/');
   if (process.env.CHROME_NO_SANDBOX === '1') chromeArgs.unshift('--no-sandbox');
   if (process.env.CHROME_SANDBOX_MODE === 'userns') chromeArgs.unshift('--disable-setuid-sandbox');
-  start('google-chrome-stable', chromeArgs);
+  chromeProcess = start('google-chrome-stable', chromeArgs);
   let probe = 'NO_RESPONSE';
-  for (let i = 0; i < 60 && desktopStatus === 'STARTING'; i++) {
+  for (let i = 0; i < 60 && !stopping && desktopStatus === 'STARTING'; i++) {
     try {
       const url = `http://127.0.0.1:${chromeDebugPort}/json/version`;
       const response = await fetch(url, { signal: AbortSignal.timeout(1000) });

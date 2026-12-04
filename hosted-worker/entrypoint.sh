@@ -24,4 +24,4 @@ export HOME="$account_dir/home" CRUNCHYROLL_CHROME_DIR="$account_dir/chrome"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
 install -d -m 0700 -o desktop -g desktop "$HOME" "$CRUNCHYROLL_CHROME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
 install -d -m 1777 -o root -g root /tmp/.X11-unix
-exec gosu desktop dbus-run-session -- node /app/hosted-worker/start.js
+exec gosu desktop node /app/hosted-worker/start.js

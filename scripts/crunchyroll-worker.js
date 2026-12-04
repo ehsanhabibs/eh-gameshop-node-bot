@@ -34,6 +34,18 @@ async function openChrome(environment) {
       await delay(500);
       tabs = crunchyrollTabs();
     }
+    const [context, otherContext] = browser.contexts();
+    if (!tabs.length && context && !otherContext) {
+      const pages = context.pages();
+      const authTabs = pages.filter(page => /(?:^|\.)crunchyroll\.com$/.test(new URL(page.url()).hostname));
+      if (authTabs.length === 1) tabs = authTabs;
+      else if (!authTabs.length) {
+        const initial = pages.find(page => /^(?:about:blank|chrome:\/\/newtab\/?|chrome:\/\/new-tab-page\/?)$/.test(page.url()));
+        const page = initial || await context.newPage();
+        await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded', timeout: 20000 });
+        tabs = [page];
+      }
+    }
   }
   stopUnless(tabs.length === 1, 'KEEP_ONE_CRUNCHYROLL_TAB');
   tabs[0].setDefaultTimeout(12000);
@@ -53,6 +65,7 @@ function controller(page) {
     .or(page.getByRole('dialog').filter({ hasText: /\bpin\b/i, visible: true }));
   const profilePicker = text(/^who['’]s going on an adventure\?$/i);
   const profileGate = profilePicker.or(pinPrompt);
+  const needsSignIn = () => !signedInUrl(new URL(page.url()));
   const needsProfile = async () => /^\/account\/email\/?$/.test(new URL(page.url()).pathname)
     ? await profileGate.count() > 0 : await pinPrompt.count() > 0;
   const waitForProfile = () => profileGate.first().waitFor({ state: 'hidden', timeout: 0 });
@@ -60,8 +73,7 @@ function controller(page) {
 
   async function guard() {
     stopUnless(!tabCrashed, 'CHROME_TAB_CRASHED');
-    const url = new URL(page.url());
-    stopUnless(signedInUrl(url), 'SIGN_IN_REQUIRED');
+    stopUnless(!needsSignIn(), 'SIGN_IN_REQUIRED');
     stopUnless(!/^just a moment/i.test(await page.title()) &&
       !await text(/^(verify you are human|performing security verification|automated browser detected)$/i).count(),
     'VERIFICATION_REQUIRED');
@@ -356,7 +368,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, replace, needsProfile, waitForProfile, waitForSignIn, selectUnlockedProfile,
+  return { accountEmail, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
     selectPinnedProfile, hasCrashed: () => tabCrashed };
 }
 
@@ -462,7 +474,7 @@ async function run() {
   }
   async function checkAccount(email) {
     try {
-      if (!session.hasCrashed() && email && !await session.needsProfile()) return { email, verified: false };
+      if (!session.hasCrashed() && email && !session.needsSignIn() && !await session.needsProfile()) return { email, verified: false };
       if (!session.hasCrashed()) return { email: await confirmAccount(), verified: true };
     } catch (error) {
       if (!session.hasCrashed() && !chromeCrash(error)) throw error;
