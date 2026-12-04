@@ -36,8 +36,11 @@ test('slots use the displayed stock order and preserve names containing spaces',
 
 test('stock button and /rep share the current email and wait for verified worker results', async () => {
   const previousToken = process.env.CRUNCHYROLL_WORKER_TOKEN;
+  const previousPinBridge = process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
   const token = 'example-test-token-not-for-production';
+  const bridge = 'example-pin-bridge-test-not-for-production';
   process.env.CRUNCHYROLL_WORKER_TOKEN = token;
+  process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE = bridge;
   try {
     const account = stock();
     const commands = new Map(), actions = new Map(), routes = new Map();
@@ -61,9 +64,9 @@ test('stock button and /rep share the current email and wait for verified worker
       ctx.match = callback.match(regex);
       return handler(ctx);
     }
-    async function call(name, body, authorization = token) {
+    async function call(name, body, authorization = token, pinAccess = '') {
       const [auth, function_] = routes.get('/api/cr-worker/' + name);
-      const req = { body, get: () => 'Bearer ' + authorization };
+      const req = { body, get: (header) => header === 'Authorization' ? 'Bearer ' + authorization : pinAccess };
       const response = {};
       const res = {
         json(body_) { response.body = body_; return res; },
@@ -109,6 +112,13 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.deepEqual(profileOptions.body, { names: ['Chris', 'Alicia'] });
     assert.equal((await call('profile-options', {}, token)).code, 403);
     assert.equal((await call('profile-options', {}, 'wrong-token')).code, 401);
+    const pinOptions = (await call('profile-options', {}, scoped, bridge)).body;
+    assert.deepEqual(pinOptions.roster, ['Alicia', 'Bela', 'Chris', 'Drew', 'Elin']);
+    assert.deepEqual(pinOptions.pinned, ['Bela', 'Drew', 'Elin']);
+    assert.equal((await call('profile-pin', { profile: 'Bela' }, scoped)).code, 403);
+    assert.equal((await call('profile-pin', { profile: 'Bela' }, token, bridge)).code, 403);
+    assert.equal((await call('profile-pin', { profile: 'Unknown' }, scoped, bridge)).code, 404);
+    assert.deepEqual((await call('profile-pin', { profile: 'Bela' }, scoped, bridge)).body, { pin: '1234' });
     account.profiles[0].customerLinked = false;
     account.profiles[0].pin = '1234';
     account.profiles[2].pin = '1234';
@@ -244,5 +254,7 @@ test('stock button and /rep share the current email and wait for verified worker
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
+    if (previousPinBridge === undefined) delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+    else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE = previousPinBridge;
   }
 });
