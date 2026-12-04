@@ -300,6 +300,13 @@ test('stock button and /rep share the current email and wait for verified worker
     const oldPin = account.profiles.find(p => p.id === profileId).pin;
     await call('progress', { id: interrupted.id, code: 'renamed', name: 'Nova', profileId }, scoped);
     await call('result', { id: interrupted.id, outcome: 'review', reason: 'CHROME_TAB_CRASHED' }, scoped);
+    const gated = (await call('profile-options', {}, scoped, bridge)).body;
+    const oldName = interrupted.targets[0].oldName;
+    assert.deepEqual(gated.renameReview, { from: oldName, previous: oldName, to: 'Nova' });
+    assert(gated.roster.includes(oldName));
+    assert(!gated.roster.includes('Nova'));
+    assert.equal((await call('profile-options', {}, scoped)).body.renameReview, undefined);
+
     await action('crrep:status:STK-0400');
     assert.match(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].text, /Stock/);
     await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
@@ -310,6 +317,7 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal((await call('review-result', renameResult, scoped)).body.status, 'done');
     assert.equal(account.profiles.find(p => p.id === profileId).pin, oldPin);
     assert.equal(account.profiles.find(p => p.id === profileId).profile, 'Nova');
+    assert.equal((await call('profile-options', {}, scoped, bridge)).body.renameReview, undefined);
     assert.throws(() => buildPlan(account, '2', data.orders, 'remove'), /linked customer is active/);
     account.profiles.find(p => p.id === profileId).customerExpiry = '2000-01-01';
     assert.equal(buildPlan(account, '2', data.orders, 'remove').targets[0].oldName, 'Nova');
