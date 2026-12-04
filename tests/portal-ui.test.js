@@ -139,12 +139,18 @@ test('Stock input state can be cancelled with /cancel and global menu selection'
  assert.match(server,/isMenuInput\(input,menuLabels,screenMenuLabels\)\) stockFlows\.delete\(id\)/);
 });
 
-test('Main Mini App Order Search follows the dedicated page list/detail/copy experience',()=>{
- assert.match(html,/order-search-hero/);
- assert.match(html,/data-order-detail/);
- assert.match(html,/renderDetail=/);
- assert.match(html,/COPY ORDER ID/);
- assert.match(html,/order-search-item/);
+test('Main Mini App Order Search shares the dedicated page and same-origin Telegram session',()=>{
+ assert.match(html,/id="sharedOrderWorkspace"/);
+ assert.match(html,/src="\/order-search\.html\?embed=1"/);
+ const shared=fs.readFileSync(path.join(root,'Public','order-search.html'),'utf8');
+ assert.match(shared,/window\.parent\.location\.origin===location\.origin/);
+ assert.match(shared,/window\.parent\.Telegram\?\.WebApp/);
+ assert.match(shared,/function detail\(i\)/);
+ assert.match(shared,/Copy order reference/);
+ assert.match(shared,/x-telegram-init-data/);
+ assert.match(shared,/data:image\/svg\+xml/);
+ assert.match(shared,/Newest first/);
+ assert.match(shared,/Oldest first/);
 });
 
 
