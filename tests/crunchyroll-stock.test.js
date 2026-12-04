@@ -326,7 +326,10 @@ test('stock button and /rep share the current email and wait for verified worker
     await commands.get('prrmv')(ctx);
     assert.match(messages.at(-1)[0], /স্লট 2 · Nova/);
     await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    assert.equal((await call('queue', { version: 7 }, scoped)).body.pending, true);
+    assert.equal((await call('queue', { version: 7 })).code, 403);
     const firstClaim = (await call('claim', renameClaim, scoped)).body.job;
+    assert.equal((await call('queue', { version: 7 }, scoped)).body.pending, false);
     const waiting = { id: firstClaim.id, claimId: firstClaim.claimId, outcome: 'waiting', reason: 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED' };
     assert.equal((await call('result', waiting, scoped)).body.status, 'queued');
     assert.equal((await call('result', waiting, scoped)).body.status, 'queued');
@@ -338,13 +341,18 @@ test('stock button and /rep share the current email and wait for verified worker
     await call('progress', { id: rejected.id, code: 'deleting', profileId }, scoped);
     assert.equal((await call('result', { ...waiting, claimId: rejected.claimId }, scoped)).code, 400);
     const deleteScreenshot = Buffer.from([255, 216, 255, 224, 255, 217]).toString('base64');
-    const failedDelete = { id: rejected.id, outcome: 'review', reason: 'SITE_DELETE_REJECTED', deleteScreenshot };
+    const failedDelete = { id: rejected.id, outcome: 'review', reason: 'SITE_DELETE_REJECTED', deleteScreenshot, deleteMessage: 'Unable to delete. Try again.' };
     await call('result', failedDelete, scoped);
     await call('result', failedDelete, scoped);
     assert.equal(photos.length, 1);
     assert.equal(photos[0][0], ctx.chat.id);
     assert.equal(photos[0][1].source.toString('base64'), deleteScreenshot);
     assert.equal(data.crunchyrollProfileJobs[rejected.id].deleteScreenshot, undefined);
+    assert.deepEqual(data.crunchyrollProfileJobs[rejected.id].deleteFeedback,
+      { message: 'Unable to delete. Try again.', photo: 'sent' });
+    await action('crrep:status:STK-0400');
+    assert.match(messages.at(-1)[0], /Unable to delete/);
+    assert.match(messages.at(-1)[0], /ছবি এই চ্যাটে পাঠানো হয়েছে/);
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
