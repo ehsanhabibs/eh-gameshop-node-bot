@@ -1074,7 +1074,7 @@ function portalCatalog(){
     ["Spotify","Music","1 Month",30,"Spotify","/assets/spotify.svg","Music streaming subscription"],
     ["Free Fire Top-up","Gaming","Top-up",0,"Free Fire","/assets/freefire.svg","Fast and reliable game top-up"]
   ];
-  return defaults.map(([name,category,pkg,durationDays,key,logo,description])=>({id:key.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name,category,package:pkg,durationDays,price:Number(stockPrices[name]||stockPrices[key]||0),logo,description,active:true}));
+  return defaults.map(([name,category,pkg,durationDays,key,logo,description])=>({id:key.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name,category,package:pkg,durationDays,price:direct.netflix(name)?150:Number(stockPrices[name]||stockPrices[key]||0),logo,description,active:true}));
 }
 app.get('/api/portal/settings',(_req,res)=>res.json({ok:true,settings:portalSettings()}));
 app.get('/api/catalog',(_req,res)=>res.json({ok:true,items:portalCatalog()}));
@@ -1388,17 +1388,17 @@ bot.action('sb:list',async ctx=>{await ctx.answerCbQuery();return sandboxOrderLi
 bot.action(/^sb:restore:([A-Za-z0-9-]+)$/,async ctx=>{
  await ctx.answerCbQuery();if(!sandboxAccess(ctx))return;
  try{const o=sandbox.restorable(data,ctx.match[1]),token=crypto.randomBytes(6).toString('hex');sandboxRestoreSessions.set(String(ctx.from.id),{id:o.id,token,expires:Date.now()+300000});
- return ctx.reply('Restore '+o.id+'? Stock will be released only if it still belongs to this sandbox order. Test due will be removed. Stop using the delivered credentials before confirming.',{reply_markup:{inline_keyboard:[[{text:'CONFIRM RESTORE',callback_data:'sb:confirm:'+token,style:'danger'}],[{text:'CANCEL',callback_data:'sb:list'}]]}});
+ return ctx.reply('Restore '+o.id+'? Stock will be released only if it still belongs to this sandbox order. Test due will be removed. Only confirm after stopping access, and if any activation code or link has not been redeemed. Manual deliveries without stock will be cleared from test records only; external credentials cannot be revoked.',{reply_markup:{inline_keyboard:[[{text:'CONFIRM RESTORE',callback_data:'sb:confirm:'+token,style:'danger'}],[{text:'CANCEL',callback_data:'sb:list'}]]}});
  }catch(e){return ctx.reply(e.message);}
 });
 bot.action(/^sb:confirm:([a-f0-9]{12})$/,async ctx=>{
  await ctx.answerCbQuery();if(!sandboxAccess(ctx))return;
  const key=String(ctx.from.id),f=sandboxRestoreSessions.get(key);if(!f||f.token!==ctx.match[1]||f.expires<Date.now())return ctx.reply('Confirmation expired. Open /sandbox again.');
  sandboxRestoreSessions.delete(key);let result;
- try{result=sandbox.restore(data,f.id,ctx.from.id,dhakaToday(),domain.slotLimit);await saveData({strict:true});}
+ try{result=sandbox.restore(data,f.id,ctx.from.id,dhakaToday(),domain.slotLimit);await saveData({strict:true});result.unlock();}
  catch(e){result?.rollback();return ctx.reply('Restore failed: '+e.message);}
  let removed=0;for(const ref of result.refs){try{if(String(ref.chatId)===sandbox.UID||ADMIN_IDS.has(String(ref.chatId))){await bot.telegram.deleteMessage(Number(ref.chatId),Number(ref.messageId));removed++;}}catch{}}
- return ctx.reply('✅ '+f.id+' restored. Test due: ৳'+sandbox.due(data,sandbox.UID)+'. Delivery messages removed: '+removed+'. Expired stock remains unavailable. Previously copied credentials cannot be revoked.');
+ return ctx.reply('✅ '+f.id+' restored. Test due: ৳'+sandbox.due(data,sandbox.UID)+'. Delivery messages removed: '+removed+'. Expired stock remains unavailable. Manual credentials are not added to stock. Previously copied credentials cannot be revoked.');
 });
 
 bot.action(/^delivery_more:([A-Za-z0-9-]+):([A-Za-z0-9-]+)$/,(async ctx=>{const o=(data.orders||[]).find(x=>x.id===ctx.match[1]);const item=o?.items?.find(x=>x.id===ctx.match[2]);if(!o||!item)return ctx.answerCbQuery("Order details are unavailable.",{show_alert:true});const recipient=String(item.customerId||o.customerId||o.resellerId||"");if(String(ctx.from.id)!==recipient&&!isAdmin(ctx))return ctx.answerCbQuery("This delivery belongs to another account.",{show_alert:true});await ctx.answerCbQuery();return ctx.reply(`📦 <b>ADDITIONAL ORDER DETAILS</b>\nOrder: <code>${esc(o.id)}</code>\nItem: <code>${esc(item.id)}</code>\nProduct: ${esc(item.product||o.product)}\nQuantity: ${Number(item.quantity||1)}\nOrder Time: ${esc(dhakaTime(o.createdAt))}\nDelivery Time: ${esc(item.deliveredAt?dhakaTime(item.deliveredAt):"Pending")}`,{parse_mode:"HTML"});}));
@@ -1421,7 +1421,7 @@ async function runTicketHoldChecks(){const now=Date.now();for(const t of data.ti
 
 async function startApplication() {
   await connectMongoAndLoad();
-  if((data.products||[]).length&&!(data.products||[]).some(p=>direct.netflix(p.name))){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});await saveData();}
+  if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));
   bot.launch().catch(e => console.error("Telegram bot launch failed:", e.message));
   if(process.env.WEB_APP_URL){try{const miniAppUrl=new URL(process.env.WEB_APP_URL);miniAppUrl.searchParams.set("v",APP_VERSION);await bot.telegram.setChatMenuButton({menu_button:{type:"web_app",text:"Open EH Gameshop",web_app:{url:miniAppUrl.toString()}}});console.log("Telegram Mini App menu button configured:",miniAppUrl.toString());}catch(e){console.error("Mini App menu button setup failed:",e.message);}}
