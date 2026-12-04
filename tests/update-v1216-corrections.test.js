@@ -19,8 +19,8 @@ function extract(name) {
 }
 
 test('View Stock account row is a fixed 2-row x 2-column table with values only (no field labels)', () => {
-  const start = index.indexOf('const free=Math.max(0,limit-assignedCount)');
-  const block = index.slice(start, start + 1500);
+  const block = extract('stockCompactPreviewHtml');
+  assert.ok(block.includes('stockView.sortedAccounts(stocks,product,dhakaToday())'));
   assert.match(block, /<table compact><tr><td><code>\$\{esc\(st\.email\|\|'—'\)\}<\/code><\/td><td align="right">\$\{status\}<\/td><\/tr><tr><td><code>\$\{esc\(st\.password\|\|'—'\)\}<\/code><\/td><td align="right"><b>\$\{esc\(expiry\)\}<\/b><\/td><\/tr><\/table>/);
   const summary = block.slice(0, block.indexOf('return `${head}'));
   for (const label of ['>EMAIL<', '>PASSWORD<', '>ACCOUNT STATUS<', '>EXPIRY DATE<']) assert.ok(!summary.includes(label), label);
@@ -37,7 +37,7 @@ test('email and password are tap-to-copy code spans with their full value; no co
 
 test('free-slot count replaces the PROFILES label: shown only when the account is not expired and has free slots', () => {
   const stockBlock = index.slice(index.indexOf('function stockCompactPreviewHtml'), index.indexOf('async function editStockRichScreen'));
-  assert.ok(stockBlock.includes("const free=Math.max(0,limit-assignedCount),freeLabel=!expired&&free>0?`${free}/${limit}`:'\\u200b'"));
+  assert.ok(stockBlock.includes("const cap=stockView.capacity(st,dhakaToday()),free=cap.ready+cap.empty,freeLabel=cap.usable&&free>0?`${free}/${limit}`:'\\u200b'"));
   assert.ok(!stockBlock.includes('PROFILES ·'));
   assert.ok(stockBlock.includes('stock_profile_status_noop">ACTIVE'), 'free profile slot = green action-style button without action');
 });
@@ -89,8 +89,8 @@ test('Reseller Management menu uses function-based colours: add = green, lists/a
 });
 
 test('account table sits OUTSIDE <summary> (Telegram renders a table inside <summary> as an empty row)', () => {
-  const start = index.indexOf('const free=Math.max(0,limit-assignedCount)');
-  const block = index.slice(start, start + 1500);
+  const block = extract('stockCompactPreviewHtml');
+  assert.ok(block.includes('stockView.sortedAccounts(stocks,product,dhakaToday())'));
   assert.match(block, /return `\$\{head\}<details><summary>\$\{freeLabel\}<\/summary>/);
   assert.ok(!/<summary>\$\{head\}/.test(block));
 });
