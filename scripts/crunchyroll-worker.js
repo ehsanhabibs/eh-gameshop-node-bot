@@ -1,6 +1,7 @@
 // Runs beside the signed-in Chrome session, separate from the Telegram server.
 const fs = require('node:fs');
 const path = require('node:path');
+const { browserStorage } = require('../hosted-worker/chrome-storage');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -324,17 +325,25 @@ function controller(page) {
           stopUnless(await edit(target.route) === name && await deleteProfile.count() === Number(!target.primary), 'RENAME_NOT_VERIFIED');
           await emit('renamed', target, name);
         } else {
-          stage = 'CONFIRM_DELETE';
+          stage = 'OPEN_DELETE_DIALOG';
           await deleteProfile.click();
           const dialog = text(/^delete this profile\?$/i);
+          stage = 'FIND_DELETE_DIALOG';
           await dialog.waitFor();
-          const confirm = page.getByRole('button', { name: /^delete$/i });
-          await confirm.click({ trial: true });
+          const roleDialog = page.getByRole('dialog').filter({ has: dialog, visible: true });
+          const dialogCount = await roleDialog.count();
+          stopUnless(dialogCount <= 1, 'DELETE_DIALOG_AMBIGUOUS');
+          const confirm = (dialogCount === 1 ? roleDialog : page).getByRole('button', { name: /^delete$/i });
+          stage = 'CHECK_DELETE_BUTTON';
+          await confirm.click({ trial: true, timeout: 8000 });
           await emit('deleting', target);
           await guard();
+          stage = 'SEND_DELETE_CONFIRMATION';
           sentMutation = true;
-          await confirm.click();
+          await confirm.click({ timeout: 8000 });
+          stage = 'WAIT_DELETE_DIALOG_CLOSE';
           await dialog.waitFor({ state: 'hidden' });
+          stage = 'VERIFY_PROFILE_REMOVAL';
           await showManage();
           stopUnless(await text(oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
           await emit('removed', target);
@@ -484,7 +493,18 @@ async function run() {
   }
   let email;
   let ready = false;
+  let waitingForStorage = false;
+  const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
   do {
+    if (volume === '/data' && browserStorage(volume)?.low) {
+      if (once) throw Error('CHROME_STORAGE_LOW');
+      if (!waitingForStorage) console.log('WAITING_FOR_CHROME_STORAGE');
+      waitingForStorage = true;
+      ready = false;
+      await delay(10000);
+      continue;
+    }
+    waitingForStorage = false;
     const account = await checkAccount(email);
     email = account.email;
     if (account.verified) ready = false;

@@ -6,6 +6,7 @@ const { hostname, tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
+const { browserStorage, clearBrowserCaches } = require('./chrome-storage');
 
 const chromeDebugPort = 9222;
 const children = new Set();
@@ -101,7 +102,7 @@ function start(command, args) {
 async function main() {
   if (!process.env.CRUNCHYROLL_STOCK_ID) throw Error('Missing CRUNCHYROLL_STOCK_ID');
   const chromeDir = process.env.CRUNCHYROLL_CHROME_DIR;
-  gateway = startGateway({ chromeDir, chromeDebugPort, health: () => !stopping,
+  gateway = startGateway({ chromeDir, chromeDebugPort, health: () => !stopping, storage: () => browserStorage('/data'),
     desktop: () => desktopStatus, restartDesktop: () => stop(1) });
   try {
     for (const dir of [chromeDir, process.env.HOME, process.env.XDG_CONFIG_HOME]) {
@@ -113,6 +114,8 @@ async function main() {
     desktopStatus = 'PROFILE_STORAGE_FAILED';
     return;
   }
+  try { clearBrowserCaches('/data'); }
+  catch (error) { console.error('Chrome cache cleanup:', error.code || error.name); }
   const busSocket = join(mkdtempSync(join(tmpdir(), 'cr-desktop-bus-')), 'session');
   const busAddress = 'unix:path=' + busSocket;
   start('dbus-daemon', ['--session', '--nofork', '--nopidfile', '--address=' + busAddress]);
@@ -132,8 +135,9 @@ async function main() {
   start('openbox', []);
   start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5901', '-forever', '-shared', '-nopw']);
   start('websockify', ['--web', '/usr/share/novnc', '127.0.0.1:6080', '127.0.0.1:5901']);
+  process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'cr-browser-cache-'));
   const chromeArgs = [
-    '--user-data-dir=' + chromeDir, '--disk-cache-size=33554432',
+    '--user-data-dir=' + chromeDir, '--disk-cache-dir=' + join(process.env.XDG_CACHE_HOME, 'http'), '--disk-cache-size=33554432',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + chromeDebugPort,
     '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--start-maximized'

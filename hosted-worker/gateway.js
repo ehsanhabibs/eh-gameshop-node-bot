@@ -50,7 +50,7 @@ async function body(req) {
   return new URLSearchParams(data);
 }
 
-function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', restartDesktop,
+function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', storage = () => null, restartDesktop,
   port = Number(process.env.PORT || 8080) }) {
   const stockId = process.env.CRUNCHYROLL_STOCK_ID;
   const home = process.env.HOME;
@@ -157,11 +157,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (!stoppingWorker) {
         if (line.startsWith('WAITING_FOR_CRUNCHYROLL_')) chromeEmail = '';
         if (line === 'BROWSER_WORKER_READY' || /^WAITING_FOR_CRUNCHYROLL_[A-Z_]+$/.test(line)) status = line;
+        else if (line === 'WAITING_FOR_CHROME_STORAGE') status = line;
         else if (/^WORKER_STOPPED [A-Z0-9_]+$/.test(line)) status = line;
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
         else if (line === 'RECOVERING_CHROME_TAB' && status !== 'CHROME_PROFILE_REVIEW') status = line;
       }
-      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|WORKER_STOPPED|RECOVERING_CHROME_TAB|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
     };
     createInterface({ input: worker.stdout }).on('line', output);
     createInterface({ input: worker.stderr }).on('line', output);
@@ -185,7 +186,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         } catch (error) { console.error('Could not restart Chrome:', error.code); }
       }
       if (/^WORKER_STOPPED WORKER_(?:HTTP_5\d\d|NETWORK_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
-      else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME'].includes(status) ||
+      else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'WAITING_FOR_CHROME_STORAGE'].includes(status) ||
         status.startsWith('WAITING_FOR_CRUNCHYROLL_')) status = 'WORKER_STOPPED';
     });
   }
@@ -201,6 +202,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       WAITING_FOR_CRUNCHYROLL_CORRECT_PIN: 'Crunchyroll চেষ্টা করা প্রোফাইলগুলোর সেভ করা PIN গ্রহণ করেনি। Stock-এ সঠিক PIN আপডেট করো।',
       WAITING_FOR_CRUNCHYROLL_PIN_FORM: 'Crunchyroll-এর PIN স্ক্রিনে ঢোকা যাচাই হয়নি। Chrome ডেস্কটপে দেখে নাও।',
       RECOVERING_CHROME_TAB: 'Crunchyroll পেজ ক্র্যাশ করেছে। Chrome নতুন করে পেজ খুলছে।',
+      WAITING_FOR_CHROME_STORAGE: 'Chrome-এর স্টোরেজে জায়গা কম। জায়গা না হওয়া পর্যন্ত কিউয়ের কাজ নেওয়া বন্ধ আছে।',
       CHROME_PROFILE_REVIEW: 'কাজের ফল যাচাই বাকি। Telegram-এ কাজের অবস্থা দেখে Crunchyroll-এর সাথে মিলিয়ে নাও।',
       WAITING_FOR_CRUNCHYROLL_SIGN_IN: 'এই Stock-এর Chrome-এ Crunchyroll লগইন বাকি। Chrome ডেস্কটপ খুলে এই Stock-এর ইমেইল দিয়ে লগইন করো।',
       'WORKER_STOPPED CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY': 'Chrome-এ অন্য Crunchyroll অ্যাকাউন্ট খোলা। এই Stock-এর ইমেইল দিয়ে Crunchyroll-এ ঢুকে Start runner চাপো।',
@@ -214,7 +216,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       detail = 'Telegram কিউ শেষ দেখা হয়েছে ' + seconds + ' সেকেন্ড আগে। ' +
         (queueHadJob ? 'একটি কাজ নেওয়া হয়েছে।' : 'এই Stock-এর জন্য অপেক্ষায় থাকা কাজ পাওয়া যায়নি।');
     }
-    return { status, detail, stockId, chromeEmail, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
+    const space = storage();
+    const storageText = space ? space.freeMiB + ' / ' + space.totalMiB + ' MiB খালি' : 'যাচাই হয়নি';
+    return { status, detail, stockId, chromeEmail, storageText, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       canStart: !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
       canStop: !paused && !switching, canSwitch: Boolean(restartDesktop && paused && !worker && !switching) };
   }
@@ -251,6 +255,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (route === '/ready' && req.method === 'GET') {
         const state = desktop();
+        const space = storage();
+        res.setHeader('X-Runner-Storage', !space ? 'unknown' : space.low ? 'low' : 'normal');
         res.writeHead(state === 'DESKTOP_RUNNING' ? 200 : 503);
         return res.end(state);
       }
@@ -324,6 +330,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           '<p>এই Stock-এর ইমেইল <code>' + info.stockEmail + '</code></p>' +
           '<p>Chrome-এ যাচাই করা ইমেইল <code id="chrome-account">' + (info.chromeEmail || 'যাচাই বাকি') + '</code></p>' +
           '<p>ডেস্কটপ <code id="desktop-status">' + info.desktop + '</code></p>' +
+          '<p>Chrome স্টোরেজ <code id="chrome-storage">' + info.storageText + '</code></p>' +
           '<p><a href="' + desktopPath.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">Chrome ডেস্কটপ খোলো</a></p>' +
           '<form id="start-worker" method="post" action="/start"' + (info.canStart ? '' : ' hidden') + '><button>Start runner</button></form>' +
           '<form id="stop-worker" method="post" action="/stop"' + (info.canStop ? '' : ' hidden') + '><button>Stop runner</button></form>' +
@@ -333,6 +340,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
           'document.getElementById("worker-status").textContent=s.status;document.getElementById("worker-detail").textContent=s.detail;' +
           'document.getElementById("chrome-account").textContent=s.chromeEmail||"যাচাই বাকি";' +
+          'document.getElementById("chrome-storage").textContent=s.storageText;' +
           'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=!s.canStart;' +
           'document.getElementById("stop-worker").hidden=!s.canStop;document.getElementById("switch-account").hidden=!s.canSwitch;' +
           '}catch{}},3000)</script>');
