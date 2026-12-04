@@ -317,7 +317,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (comparison && req.method === 'POST' && route === '/chrome-comparison/open') {
         if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown) return redirect(res);
         if (!await comparison.start()) {
-          return html(res, 503, '<h1>Chrome .88 টেস্ট খোলা যায়নি</h1><p>একটু পরে ড্যাশবোর্ড থেকে আবার চেষ্টা করো।</p><a href="/">ড্যাশবোর্ডে ফেরো</a>');
+          const failure = comparison.failure?.();
+          const code = typeof failure === 'string' && /^[A-Z][A-Z0-9_]{0,48}$/.test(failure) ? failure : 'COMPARISON_START_FAILED';
+          return html(res, 503, '<h1>Chrome .88 টেস্ট খোলা যায়নি</h1><p>স্টার্টের কোড <code>' + code +
+            '</code></p><a href="/">ড্যাশবোর্ডে ফেরো</a>');
+
         }
         return redirect(res, comparisonViewer);
       }
