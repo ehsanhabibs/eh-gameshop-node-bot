@@ -295,6 +295,14 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(present.profile().reservedForItemId, null);
     assert.equal(data.crunchyrollProfileJobs[present.id].status, 'cancelled');
     assert.equal(buildPlan(account, '3', data.orders, 'remove').targets[0].oldName, 'High Card');
+    const unclear = await checkFailedDelete(3, 'uncertain');
+    assert.equal(unclear.profile().reservedForItemId, unclear.id);
+    await action('crrep:status:STK-0400');
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[1][0].callback_data);
+    assert.equal(unclear.profile().reservedForItemId, null);
+    assert.equal(unclear.profile().profile, 'High Card');
+    assert.equal(data.crunchyrollProfileJobs[unclear.id].status, 'cancelled');
+
     const missing = await checkFailedDelete(3, 'missing');
     assert.equal(missing.profile().active !== false, true);
     assert.equal(missing.profile().reservedForItemId, missing.id);
@@ -334,6 +342,8 @@ test('stock button and /rep share the current email and wait for verified worker
     await commands.get('ren')(ctx);
     await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
     const earlyClaim = { email: account.email, version: 8 };
+    assert.equal((await call('queue', { version: 8, after: Date.now() + 1000 }, scoped)).body.pending, false);
+    assert.equal((await call('queue', { version: 8, after: Date.now() - 60000 }, scoped)).body.pending, true);
     const earlyRename = (await call('claim', earlyClaim, scoped)).body.job;
     const earlyTarget = earlyRename.targets[0];
     await call('progress', { id: earlyRename.id, claimId: earlyRename.claimId, code: 'opened', profileId: earlyTarget.profileId }, scoped);
