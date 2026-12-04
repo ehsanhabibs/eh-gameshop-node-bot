@@ -44,11 +44,11 @@ test('stock button and /rep share the current email and wait for verified worker
   try {
     const account = stock();
     const commands = new Map(), actions = new Map(), routes = new Map();
-    const data = {}, flow = new Map(), messages = [], timelineEdits = [];
+    const data = {}, flow = new Map(), messages = [], timelineEdits = [], photos = [];
     const bot = {
       command: (key, fn) => commands.set(key, fn),
       action: (key, fn) => actions.set(key, fn),
-      telegram: { sendMessage: async () => {}, editMessageText: async (_chat, msg, _inline, message) => timelineEdits.push([msg, message]) }
+      telegram: { sendPhoto: async (...args) => photos.push(args), sendMessage: async () => {}, editMessageText: async (_chat, msg, _inline, message) => timelineEdits.push([msg, message]) }
     };
     const handleText = mount({
       bot, app: { post: (route, ...fns) => routes.set(route, fns) }, data,
@@ -290,6 +290,40 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(missing.profile().active, false);
     assert.equal(missing.profile().reservedForItemId, null);
     assert.equal(data.crunchyrollProfileJobs[missing.id].status, 'done');
+
+    ctx.message.text = '/ren new@example.test 2 Nova';
+    await commands.get('ren')(ctx);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const renameClaim = { email: account.email, version: 7 };
+    const interrupted = (await call('claim', renameClaim, scoped)).body.job;
+    const { profileId } = interrupted.targets[0];
+    const oldPin = account.profiles.find(p => p.id === profileId).pin;
+    await call('progress', { id: interrupted.id, code: 'renamed', name: 'Nova', profileId }, scoped);
+    await call('result', { id: interrupted.id, outcome: 'review', reason: 'CHROME_TAB_CRASHED' }, scoped);
+    await action('crrep:status:STK-0400');
+    assert.match(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].text, /Stock/);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    assert.equal((await call('claim', { ...renameClaim, version: 6 }, scoped)).body.job, null);
+    const interruptedCheck = (await call('claim', renameClaim, scoped)).body.job;
+    assert.equal(interruptedCheck.reviewMode, 'rename');
+    const renameResult = { id: interrupted.id, checkId: interruptedCheck.checkId, outcome: 'renameVerified', primary: false };
+    assert.equal((await call('review-result', renameResult, scoped)).body.status, 'done');
+    assert.equal(account.profiles.find(p => p.id === profileId).pin, oldPin);
+    assert.equal(buildPlan(account, '2', data.orders, 'remove').targets[0].oldName, 'Nova');
+
+    ctx.message.text = '/prrmv STK-0400 2';
+    await commands.get('prrmv')(ctx);
+    assert.match(messages.at(-1)[0], /স্লট 2 · Nova/);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const rejected = (await call('claim', renameClaim, scoped)).body.job;
+    const deleteScreenshot = Buffer.from([255, 216, 255, 224, 255, 217]).toString('base64');
+    const failedDelete = { id: rejected.id, outcome: 'review', reason: 'SITE_DELETE_REJECTED', deleteScreenshot };
+    await call('result', failedDelete, scoped);
+    await call('result', failedDelete, scoped);
+    assert.equal(photos.length, 1);
+    assert.equal(photos[0][0], ctx.chat.id);
+    assert.equal(photos[0][1].source.toString('base64'), deleteScreenshot);
+    assert.equal(data.crunchyrollProfileJobs[rejected.id].deleteScreenshot, undefined);
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
