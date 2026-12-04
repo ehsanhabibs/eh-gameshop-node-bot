@@ -369,14 +369,22 @@ function controller(page) {
   }
 
   async function signIn(credentials) {
-    if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
-    const user = page.locator('input[type="email"], input[autocomplete="username"], input[name="email"]').filter({ visible: true });
-    const password = page.locator('input[type="password"]').filter({ visible: true });
-    await password.waitFor({ timeout: 6000 }).catch(() => {});
-    stopUnless(knownLogin(new URL(page.url())) && await user.count() === 1 && await password.count() === 1 &&
-      !/^just a moment/i.test(await page.title()) &&
-      !await page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"]').filter({ visible: true }).count(),
-    'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+    const userSelector = 'input[type="email"], input[autocomplete="username"], input[name="email"]';
+    let user = page.locator(userSelector).filter({ visible: true });
+    let password = page.locator('input[type="password"]').filter({ visible: true });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
+      await password.waitFor({ timeout: 6000 }).catch(() => {});
+      const challenge = /^just a moment/i.test(await page.title()) ||
+        await page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"]').filter({ visible: true }).count();
+      if (challenge) throw Error('VERIFICATION_REQUIRED');
+      if (knownLogin(new URL(page.url())) && await user.count() === 1 && await password.count() === 1) break;
+      if (attempt === 1) throw Error('MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+      await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
+      await delay(750);
+    }
+    stopUnless(knownLogin(new URL(page.url())) && await user.count() === 1 && await password.count() === 1,
+      'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
     const submit = page.getByRole('button', { name: /^(?:log|sign) in$/i }).filter({ visible: true });
     stopUnless(await submit.count() === 1, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
     const safeForm = await password.evaluate(input => {

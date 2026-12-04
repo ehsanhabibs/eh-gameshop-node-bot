@@ -235,7 +235,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const storageText = space ? space.freeMiB + ' / ' + space.totalMiB + ' MiB খালি' : 'যাচাই হয়নি';
     return { status, detail, stockId, chromeEmail, storageText, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       canStart: !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
-      canStop: !paused && !switching };
+      canStop: !paused && !switching && Boolean(worker) && !stoppingWorker };
   }
 
   function sessionCookie(res, id) {
