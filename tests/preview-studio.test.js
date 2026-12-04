@@ -239,7 +239,9 @@ test('Stock Account Profile Management separates Edit and Delete actions into al
  const block=index.slice(index.indexOf('function stockAccountRichHtml'),index.indexOf('async function sendStockAccountRich'));
  assert.match(block,/rowspan="2"/);
  assert.match(block,/<table bordered compact><tr><th>SL \/ PROFILE<\/th>/);
- assert.ok(block.includes('<td>${edit}</td></tr><tr><td>${remove}</td></tr>'));
+ assert.ok(block.includes('<td>${edit}</td></tr><tr><td>${remove||\'—\'}</td></tr>'));
+ assert.ok(block.includes('${profileRows}</table>${expiredActions?'));
+ assert.ok(block.includes("'<tg-button-row>'+remove+'</tg-button-row>'"));
 });
 
 
