@@ -179,7 +179,7 @@ function controller(page) {
     return 'form';
   }
 
-  async function selectPinnedProfile({ roster, pinned }, primaryPin, fetchPin) {
+  async function selectPinnedProfile({ roster, pinned, names, renameReview }, primaryPin, fetchPin) {
     async function returnToPicker() {
       await guard();
       if (await pinPrompt.count()) await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded' });
@@ -189,7 +189,20 @@ function controller(page) {
     }
     if (!Array.isArray(roster) || !roster.length || roster.length > 5 || new Set(roster).size !== roster.length ||
         !await returnToPicker()) return 'unmatched';
-    for (const name of roster) if (typeof name !== 'string' || !name || await text(name).count() !== 1) return 'unmatched';
+    const from = renameReview?.from;
+    const to = renameReview?.to;
+    const previous = renameReview?.previous;
+    const useRename = typeof from === 'string' && roster.includes(from) && typeof to === 'string' && to &&
+      !roster.includes(to) && typeof previous === 'string' && previous &&
+      await text(from).count() === 0 && await text(previous).count() === 0;
+    const liveName = name => useRename && name === from ? to : name;
+    for (const name of roster) {
+      if (typeof name !== 'string' || !name || await text(liveName(name)).count() !== 1) return 'unmatched';
+    }
+    if (useRename && names?.includes(from)) {
+      if (await selectUnlockedProfile([to])) return 'selected';
+      if (!await returnToPicker()) return 'unmatched';
+    }
     let primary;
     if (/^\d{4}$/.test(primaryPin)) {
       const manageButton = text(/^manage profiles$/i);
@@ -197,7 +210,7 @@ function controller(page) {
         await manageButton.click();
         await showManage();
         for (const name of roster) {
-          const candidate = await readTile(name);
+          const candidate = await readTile(liveName(name));
           if (candidate.primary) { primary = name; break; }
         }
         await showManage();
@@ -208,10 +221,11 @@ function controller(page) {
     const candidates = [...new Set([primary, ...pinned].filter(name => roster.includes(name)))];
     let rejected = false;
     for (const profile of candidates) {
-      if (!await returnToPicker() || await text(profile).count() !== 1) return rejected ? 'rejected' : 'unmatched';
+      const tile = text(liveName(profile));
+      if (!await returnToPicker() || await tile.count() !== 1) return rejected ? 'rejected' : 'unmatched';
       const pin = profile === primary ? primaryPin : await fetchPin(profile);
       if (!/^\d{4}$/.test(pin)) continue;
-      await text(profile).click();
+      await tile.click();
       let result = 'form';
       for (let i = 0; i < 20; i++) {
         if (await pinPrompt.count()) { result = await enterProfilePin(pin); break; }
