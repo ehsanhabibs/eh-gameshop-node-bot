@@ -140,7 +140,7 @@ async function main() {
     '--user-data-dir=' + chromeDir, '--disk-cache-dir=' + join(process.env.XDG_CACHE_HOME, 'http'), '--disk-cache-size=33554432',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + chromeDebugPort,
     '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-    '--start-maximized'
+    '--start-maximized', '--hide-crash-restore-bubble'
   ];
   if (existsSync(join(chromeDir, 'Default', 'Sessions'))) chromeArgs.push('--restore-last-session');
   else chromeArgs.push('https://www.crunchyroll.com/');

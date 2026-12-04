@@ -224,6 +224,33 @@ function controller(page) {
     return rejected ? 'rejected' : 'unmatched';
   }
 
+  async function dismissCookieNotice() {
+    const policy = page.getByText(/^our site uses cookies and other technologies to run this site/i).filter({ visible: true });
+    const notice = policy.locator('xpath=ancestor::*[.//button[normalize-space()="OK"]][1]');
+    const ok = notice.getByRole('button', { name: /^ok$/i });
+    if (await policy.count() === 1 && await ok.count() === 1) await ok.click({ timeout: 4000 });
+  }
+
+  async function checkDeletion(job) {
+    try {
+      stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
+      await showManage();
+      const target = job.targets[0];
+      const oldName = target.liveName || target.oldName;
+      const count = await text(oldName).count();
+      stopUnless(count <= 1, 'DUPLICATE_OLD_PROFILE_NAME');
+      const replacement = job.names[0];
+      stopUnless(!replacement || replacement === oldName || !await text(replacement).count(), 'REPLACEMENT_NAME_ALREADY_EXISTS');
+      if (count === 0) return { outcome: 'missing' };
+      const profile = await readTile(oldName);
+      stopUnless(!profile.primary, 'PRIMARY_PROFILE_NOT_DELETABLE');
+      return { outcome: 'present' };
+    } catch (error) {
+      const reason = /^[A-Z][A-Z0-9_]{0,55}$/.test(error.message) ? error.message : 'CHECK_MANAGE_PROFILES_FAILED';
+      return { outcome: 'uncertain', reason };
+    }
+  }
+
   async function createProfile(name, beforeSubmit) {
     await done.click();
     await text(/^who['’]s going on an adventure\?$/i).waitFor();
@@ -334,6 +361,8 @@ function controller(page) {
           const dialogCount = await roleDialog.count();
           stopUnless(dialogCount <= 1, 'DELETE_DIALOG_AMBIGUOUS');
           const confirm = (dialogCount === 1 ? roleDialog : page).getByRole('button', { name: /^delete$/i });
+          stage = 'DISMISS_COOKIE_NOTICE';
+          await dismissCookieNotice();
           stage = 'CHECK_DELETE_BUTTON';
           await confirm.click({ trial: true, timeout: 8000 });
           await emit('deleting', target);
@@ -377,7 +406,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
+  return { accountEmail, checkDeletion, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
     selectPinnedProfile, hasCrashed: () => tabCrashed };
 }
 
@@ -509,10 +538,19 @@ async function run() {
     email = account.email;
     if (account.verified) ready = false;
     claimOrJobInProgress = true;
-    const { job } = await post('claim', { email, version: 5 });
+    const { job } = await post('claim', { email, version: 6 });
     if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
     console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
     if (job) {
+      if (job.mode === 'review-check') {
+        const result = await session.checkDeletion(job);
+        await post('review-result', { id: job.id, checkId: job.checkId, ...result });
+        console.log('DELETION_REVIEW_CHECKED', result.outcome, result.reason || '');
+        ready = false;
+        claimOrJobInProgress = false;
+        if (!once && !draining) await delay(5000);
+        continue;
+      }
       const report = step => post('progress', { id: job.id, ...step });
       let result = await session.replace(job, report);
       let repaired = false;
@@ -547,14 +585,14 @@ async function run() {
         if (!repaired || session.hasCrashed()) {
           try { await recoverTab(); }
           catch (error) {
-            if (!needsReview) console.error('WORKER_STOPPED', error.message);
+            console.error('WORKER_STOPPED', error.message);
             return;
           }
         }
-        if (needsReview || session.hasCrashed()) return;
+        if (session.hasCrashed()) return;
         email = undefined;
       }
-      if (needsReview) return;
+      if (needsReview) ready = false;
     }
     claimOrJobInProgress = false;
     if (!once && !draining) await delay(5000);
