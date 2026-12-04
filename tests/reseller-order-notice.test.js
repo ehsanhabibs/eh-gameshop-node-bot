@@ -29,3 +29,11 @@ test('ordinary single-product alert is compact and uses one grey diff status blo
  assert.ok(text.split('\n').length<=12);assert.equal((text.match(/<pre>/g)||[]).length,1);
  assert.ok(text.includes('Auto'));assert.ok(text.includes('Due'));
 });
+
+test('manual Netflix notification has one mode and short progress lines',()=>{
+ const o={...order,product:'Netflix',price:150,status:'Manual Delivery',deliveryMode:'Manual',items:[{product:'Netflix',packageName:'1 Month',price:150,status:'Manual Delivery'}]};
+ const text=resellerOrderNotice(o);
+ assert.equal((text.match(/Manual/g)||[]).length,1);
+ assert.ok(text.includes('Mode: Manual\n  0/1 delivered'));
+ assert.doesNotMatch(text,/Pending: 1|Manual Delivery/);
+});

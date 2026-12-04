@@ -12,3 +12,14 @@ test('Netflix link replacement preserves expiry and order price',()=>{
  const o={id:'EHG-1234',price:150},i={product:'Netflix',durationDays:30};d.complete(o,i,d.credentials('link',{link:'https://example.com/one'}),'2026-12-04');const expiry=i.customerExpiry;
  d.complete(o,i,d.credentials('link',{link:'https://example.com/two'}),'2026-12-10');assert.equal(i.customerExpiry,expiry);assert.equal(o.price,150);assert.equal(d.render(o,i).options.reply_markup.inline_keyboard[0][0].copy_text.text,'https://example.com/two');assert.throws(()=>d.credentials('link',{link:'http://example.com'}));
 });
+
+test('long Netflix link gets an exact link-only copy code block and day-first date',()=>{
+ const link='https://example.com/demo?token='+'x'.repeat(300)+'&next=1';
+ const o={id:'EHG-1368'},i={product:'Netflix',durationDays:30,customerExpiry:'2027-01-03',directDelivery:{type:'link',link}};
+ const view=d.render(o,i);
+ assert.ok(view.text.includes('Valid until:</b> 03 Jan 2027'));
+ assert.equal(view.options.reply_markup.inline_keyboard.length,0);
+ const body=view.text.match(/<pre><code class="language-text">([\s\S]*?)<\/code><\/pre>/)[1];
+ assert.equal(body,link.replace('&','&amp;'));
+ assert.doesNotMatch(view.text,/Long-press|2027-01-03/);
+});

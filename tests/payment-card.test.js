@@ -31,8 +31,10 @@ test('payment card displays plain method headings and copies only each configure
  const shared=paymentCard({bKash:'01700000000',Nagad:'01700000000',Rocket:'01700000000'});
  assert.equal(shared.keyboard.length,1);
  assert.equal((shared.html.match(/type="copy_text"/g)||[]).length,1);
- assert.ok(shared.html.includes('🩷 bKash　🟠 Nagad　🟣 Rocket'));
- assert.ok(shared.html.includes('Same receiver number for all listed methods'));
+ assert.ok(shared.html.includes('<table><tr><td align="left"><b>🩷 bKash</b></td><td align="center"><b>🟠 Nagad</b></td><td align="right"><b>🟣 Rocket</b></td></tr></table>'));
+ assert.doesNotMatch(shared.html,/Same receiver number|Tap your preferred receiver number|<table bordered|<mark>|type="disabled"/);
+ assert.ok(shared.html.includes('ᴛʏᴘᴇ<br/><br/><b>Personal Number</b>'));
+ assert.ok(shared.html.includes('ᴍᴇᴛʜᴏᴅ<br/><br/><b>Send Money</b>'));
  assert.equal(shared.keyboard[0][0].copy_text.text,'01700000000');
  assert.ok(!paymentCard({bKash:'01700000000'}).html.includes('Rocket'));
  assert.equal(paymentCard({}).keyboard.length,0);

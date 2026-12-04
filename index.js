@@ -1371,7 +1371,7 @@ bot.on('text',async(ctx,next)=>{
  for(const ref of prior){try{await bot.telegram.deleteMessage(Number(ref.chatId),Number(ref.messageId));}catch{}i.telegramMessages=(i.telegramMessages||[]).filter(x=>!(String(x.chatId)===String(ref.chatId)&&Number(x.messageId)===Number(ref.messageId)));}
  await saveData();try{await syncOrderTelegramMessages(o);}catch{}
  try{await bot.telegram.deleteMessage(ctx.chat.id,ctx.message.message_id);}catch{}
- return ctx.reply('✅ '+(replacement?'Replacement delivered':'Delivery completed')+' · '+i.id+' · Valid until '+expiry+'. Order price unchanged.');
+ return ctx.reply('✅ '+(replacement?'Replacement delivered':'Delivery completed')+' · '+i.id+' · Valid until '+fmtDate(expiry)+'. Order price unchanged.');
  }catch(e){if(i.status==='Processing')i.status=i.directDelivery?'Completed':'Manual Delivery';return ctx.reply('Delivery could not be completed. Review order before retrying.');}
  finally{directLocks.delete(i.id);}
 });
@@ -1388,7 +1388,7 @@ bot.action('sb:list',async ctx=>{await ctx.answerCbQuery();return sandboxOrderLi
 bot.action(/^sb:restore:([A-Za-z0-9-]+)$/,async ctx=>{
  await ctx.answerCbQuery();if(!sandboxAccess(ctx))return;
  try{const o=sandbox.restorable(data,ctx.match[1]),token=crypto.randomBytes(6).toString('hex');sandboxRestoreSessions.set(String(ctx.from.id),{id:o.id,token,expires:Date.now()+300000});
- return ctx.reply('Restore '+o.id+'? Stock will be released only if it still belongs to this sandbox order. Test due will be removed. Only confirm after stopping access, and if any activation code or link has not been redeemed. Manual deliveries without stock will be cleared from test records only; external credentials cannot be revoked.',{reply_markup:{inline_keyboard:[[{text:'CONFIRM RESTORE',callback_data:'sb:confirm:'+token,style:'danger'}],[{text:'CANCEL',callback_data:'sb:list'}]]}});
+ return ctx.reply('Restore '+o.id+'? Stock will be released only if it still belongs to this sandbox order. Test due will be removed. For stocked items, confirm only after stopping access and if any activation code is unused. Manual deliveries without stock are cleared from test records only; no link or credential is added to stock and external access is not revoked.',{reply_markup:{inline_keyboard:[[{text:'CONFIRM RESTORE',callback_data:'sb:confirm:'+token,style:'danger'}],[{text:'CANCEL',callback_data:'sb:list'}]]}});
  }catch(e){return ctx.reply(e.message);}
 });
 bot.action(/^sb:confirm:([a-f0-9]{12})$/,async ctx=>{
