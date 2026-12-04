@@ -264,15 +264,16 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(account.profiles.find(p => p.id === 'p4').active, false);
     assert.equal(data.orders[1].items[0].stockProfileId, 'p4');
 
-    async function checkFailedDelete(slot, outcome) {
+    async function checkFailedDelete(slot, outcome, crashedAfterOpen = false) {
       ctx.message.text = `/prrmv new@example.test ${slot}`;
       await commands.get('prrmv')(ctx);
       await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
       const claim = { email: account.email, version: 6 };
       const job = (await call('claim', claim, scoped)).body.job;
       const { profileId } = job.targets[0];
-      await call('progress', { id: job.id, code: 'deleting', profileId }, scoped);
-      await call('result', { id: job.id, outcome: 'review', reason: 'CONFIRM_DELETE_FAILED' }, scoped);
+      await call('progress', { id: job.id, code: crashedAfterOpen ? 'opened' : 'deleting', profileId }, scoped);
+      await call('result', { id: job.id, outcome: 'review',
+        reason: crashedAfterOpen ? 'CHROME_TAB_CRASHED' : 'CONFIRM_DELETE_FAILED' }, scoped);
       assert.throws(() => buildPlan(account, String(slot), data.orders, 'remove'), /reserved/);
       ctx.message.text = '/repstatus STK-0400';
       await commands.get('repstatus')(ctx);
@@ -289,7 +290,7 @@ test('stock button and /rep share the current email and wait for verified worker
       return { id: job.id, profile: () => account.profiles.find(p => p.id === profileId) };
     }
 
-    const present = await checkFailedDelete(3, 'present');
+    const present = await checkFailedDelete(3, 'present', true);
     assert.equal(present.profile().profile, 'High Card');
     assert.equal(present.profile().reservedForItemId, null);
     assert.equal(data.crunchyrollProfileJobs[present.id].status, 'cancelled');
@@ -302,6 +303,51 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(missing.profile().active, false);
     assert.equal(missing.profile().reservedForItemId, null);
     assert.equal(data.crunchyrollProfileJobs[missing.id].status, 'done');
+
+    async function startTimeoutTest(mutationPossible) {
+      ctx.message.text = '/prrmv STK-0400 3';
+      await commands.get('prrmv')(ctx);
+      await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+      const job = (await call('claim', { email: account.email, version: 8 }, scoped)).body.job;
+      const { profileId } = job.targets[0];
+      const progress = { id: job.id, claimId: job.claimId, code: 'deleting', profileId };
+      assert.equal((await call('progress', { ...progress, claimId: 'old-claim' }, scoped)).code, 409);
+      if (mutationPossible) assert.equal((await call('progress', progress, scoped)).body.ok, true);
+      data.crunchyrollProfileJobs[job.id].lastProgressAt = Date.now() - 11 * 60 * 1000;
+      await action('crrep:status:STK-0400');
+      assert.equal((await call('progress', progress, scoped)).code, 404);
+      return { job: data.crunchyrollProfileJobs[job.id], profile: () => account.profiles.find(p => p.id === profileId) };
+    }
+
+    const noMutation = await startTimeoutTest(false);
+    assert.equal(noMutation.job.status, 'stopped');
+    assert.equal(noMutation.profile().reservedForItemId, null);
+    const mightHaveChanged = await startTimeoutTest(true);
+    assert.equal(mightHaveChanged.job.status, 'review');
+    assert.equal(mightHaveChanged.profile().reservedForItemId, mightHaveChanged.job.id);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const timeoutCheck = (await call('claim', { email: account.email, version: 8 }, scoped)).body.job;
+    assert.equal((await call('review-result', { id: timeoutCheck.id, checkId: timeoutCheck.checkId, outcome: 'present' }, scoped)).body.status, 'present');
+    assert.equal(mightHaveChanged.profile().reservedForItemId, null);
+
+    ctx.message.text = '/ren new@example.test 2 Nova';
+    await commands.get('ren')(ctx);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const earlyClaim = { email: account.email, version: 8 };
+    const earlyRename = (await call('claim', earlyClaim, scoped)).body.job;
+    const earlyTarget = earlyRename.targets[0];
+    await call('progress', { id: earlyRename.id, claimId: earlyRename.claimId, code: 'opened', profileId: earlyTarget.profileId }, scoped);
+    await call('result', { id: earlyRename.id, claimId: earlyRename.claimId, outcome: 'review', reason: 'CHROME_TAB_CRASHED' }, scoped);
+    await action('crrep:status:STK-0400');
+    assert.match(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].text, /Chrome-এ যাচাই করো/);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    assert.equal((await call('claim', { ...earlyClaim, version: 7 }, scoped)).body.job, null);
+    const earlyCheck = (await call('claim', earlyClaim, scoped)).body.job;
+    assert.equal(earlyCheck.reviewMode, 'rename-unconfirmed');
+    const earlyResult = { id: earlyRename.id, checkId: earlyCheck.checkId };
+    assert.equal((await call('review-result', { ...earlyResult, outcome: 'missing' }, scoped)).code, 400);
+    assert.equal((await call('review-result', { ...earlyResult, outcome: 'present' }, scoped)).body.status, 'present');
+    assert.equal(account.profiles.find(p => p.id === earlyTarget.profileId).profile, earlyTarget.oldName);
 
     ctx.message.text = '/ren new@example.test 2 Nova';
     await commands.get('ren')(ctx);
