@@ -5,6 +5,7 @@ const { chromium } = require(process.argv[2] || 'playwright');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const signedInUrl = url => url.origin === origin && !/^\/(?:login|signin)(?:\/|$)/.test(url.pathname);
 
 function stopUnless(condition, code) {
   if (!condition) throw Error(code);
@@ -50,10 +51,11 @@ function controller(page) {
   const needsProfile = async () => /^\/account\/email\/?$/.test(new URL(page.url()).pathname)
     ? await profileGate.count() > 0 : await pinPrompt.count() > 0;
   const waitForProfile = () => profileGate.first().waitFor({ state: 'hidden', timeout: 0 });
+  const waitForSignIn = () => page.waitForURL(signedInUrl, { timeout: 0 });
 
   async function guard() {
     const url = new URL(page.url());
-    stopUnless(url.origin === origin && !/^\/(?:login|signin)(?:\/|$)/.test(url.pathname), 'SIGN_IN_REQUIRED');
+    stopUnless(signedInUrl(url), 'SIGN_IN_REQUIRED');
     stopUnless(!/^just a moment/i.test(await page.title()) &&
       !await text(/^(verify you are human|performing security verification|automated browser detected)$/i).count(),
     'VERIFICATION_REQUIRED');
@@ -244,44 +246,62 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, replace, needsProfile, waitForProfile };
+  return { accountEmail, replace, needsProfile, waitForProfile, waitForSignIn };
+}
+
+function scopedEmail(token) {
+  const segment = token.match(/^cr1\.([\w-]+)\.[\w-]{43}$/)?.[1];
+  if (!segment) return null;
+  const identity = Buffer.from(segment, 'base64url').toString('utf8');
+  const separator = identity.indexOf(':');
+  stopUnless(separator >= 0 && separator < identity.length - 1, 'INVALID_WORKER_KEY');
+  return identity.slice(separator + 1).trim().toLowerCase();
 }
 
 async function run() {
   const base = new URL(process.env.CRUNCHYROLL_BOT_URL || '');
   const token = process.env.CRUNCHYROLL_WORKER_TOKEN || '';
   stopUnless(base.protocol === 'https:' && token.length >= 32, 'SET_HTTPS_BOT_URL_AND_WORKER_TOKEN');
+  const expectedEmail = scopedEmail(token);
   async function post(action, body) {
-    const response = await fetch(new URL('/api/cr-worker/' + action, base), {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
+    let response;
+    try {
+      response = await fetch(new URL('/api/cr-worker/' + action, base), {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    } catch { throw Error('WORKER_NETWORK_FAILED'); }
     if (!response.ok) throw Error('WORKER_HTTP_' + response.status);
     return response.json();
   }
   const session = controller(await openChrome(process.env));
   const once = process.argv.includes('--once');
   async function confirmAccount() {
-    let waiting = false;
+    let waiting;
     for (;;) {
       try {
         const email = await session.accountEmail();
-        console.log('BROWSER_WORKER_READY');
+        stopUnless(!expectedEmail || email === expectedEmail, 'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
         return email;
       } catch (error) {
-        if (once || error.message !== 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED') throw error;
-        if (!waiting) console.log('WAITING_FOR_CRUNCHYROLL_PROFILE');
-        waiting = true;
-        await session.waitForProfile();
+        if (once || !['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED'].includes(error.message)) throw error;
+        if (waiting !== error.message) console.log(error.message === 'SIGN_IN_REQUIRED' ?
+          'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : 'WAITING_FOR_CRUNCHYROLL_PROFILE');
+        waiting = error.message;
+        if (waiting === 'SIGN_IN_REQUIRED') await session.waitForSignIn();
+        else await session.waitForProfile();
         await delay(500);
       }
     }
   }
   let email = await confirmAccount();
+  let ready = false;
   do {
-    if (await session.needsProfile()) email = await confirmAccount();
+    if (await session.needsProfile()) { ready = false; email = await confirmAccount(); }
     const { job } = await post('claim', { email, version: 5 });
+    if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
+    console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
     if (job) {
       const result = await session.replace(job, step => post('progress', { id: job.id, ...step }));
       for (let attempt = 1; ; attempt++) {
@@ -310,4 +330,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { controller };
+module.exports = { controller, scopedEmail };

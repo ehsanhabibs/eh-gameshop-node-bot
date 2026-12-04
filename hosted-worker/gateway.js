@@ -4,6 +4,8 @@ const http = require('node:http');
 const fs = require('node:fs');
 const { randomBytes } = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { createInterface } = require('node:readline');
+const { join } = require('node:path');
 const { createProxyServer } = require('http-proxy');
 
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
@@ -46,7 +48,8 @@ async function body(req) {
 function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', port = Number(process.env.PORT || 8080) }) {
   const stockId = process.env.CRUNCHYROLL_STOCK_ID;
   const keyFile = process.env.HOME + '/crunchyroll-worker-key';
-  const sessions = new Map();
+  const sessionDir = join(process.env.HOME, 'dashboard-sessions');
+  fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
   const proxy = createProxyServer({ target: 'http://127.0.0.1:6080', ws: true });
   proxy.on('error', (_error, _req, out) => {
     if (typeof out.writeHead === 'function') {
@@ -56,14 +59,38 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   });
   let worker;
   let status = 'STOPPED';
+  let lastQueueCheck = 0;
+  let queueHadJob = false;
   let restart;
   let pendingLogin = 0;
 
   function readSession(req) {
     const cookie = (req.headers.cookie || '').match(new RegExp('(?:^|;\\s*)' + cookieName + '=([a-f0-9]{64})'))?.[1];
-    const session = cookie && sessions.get(cookie);
-    if (!session || session.expires <= Date.now()) return null;
-    return session;
+    if (!cookie) return null;
+    try {
+      const session = JSON.parse(fs.readFileSync(join(sessionDir, cookie), 'utf8'));
+      return session.expires > Date.now() && typeof session.key === 'string' ? session : null;
+    } catch { return null; }
+  }
+
+  function saveSession(key) {
+    const now = Date.now();
+    for (const file of fs.readdirSync(sessionDir)) {
+      if (!/^[a-f0-9]{64}$/.test(file)) continue;
+      const filename = join(sessionDir, file);
+      if (fs.statSync(filename).mtimeMs + cookieLifetime * 1000 <= now) fs.unlinkSync(filename);
+    }
+    const id = randomBytes(32).toString('hex');
+    fs.writeFileSync(join(sessionDir, id), JSON.stringify({ key, expires: now + cookieLifetime * 1000 }),
+      { flag: 'wx', mode: 0o600 });
+    return id;
+  }
+
+  function rememberKey(key) {
+    const temp = keyFile + '.tmp';
+    fs.writeFileSync(temp, key, { mode: 0o600 });
+    fs.renameSync(temp, keyFile);
+    launch(key);
   }
 
   function launch(key) {
@@ -76,28 +103,51 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }
     if (desktop() !== 'DESKTOP_RUNNING') { status = 'CHROME_DESKTOP_UNAVAILABLE'; return; }
     status = 'CONNECTING_TO_CHROME';
+    lastQueueCheck = 0;
+    queueHadJob = false;
     worker = spawn(process.execPath, ['/app/scripts/crunchyroll-worker.js'], {
       env: { ...process.env, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
         CRUNCHYROLL_CHROME_DEBUG_PORT: String(chromeDebugPort), CRUNCHYROLL_BOT_URL: botUrl },
       stdio: ['ignore', 'pipe', 'pipe']
     });
-    const output = value => {
-      const lines = value.toString().split('\n');
-      for (const line of lines) {
-        if (line === 'BROWSER_WORKER_READY' || line === 'WAITING_FOR_CRUNCHYROLL_PROFILE') status = line;
-        else if (/^WORKER_STOPPED [A-Z0-9_]+$/.test(line)) status = line;
-        else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
-        if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_PROFILE|WORKER_STOPPED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+    const output = line => {
+      if (line === 'QUEUE_CHECK_OK' || line === 'QUEUE_JOB_CLAIMED') {
+        lastQueueCheck = Date.now();
+        queueHadJob = line === 'QUEUE_JOB_CLAIMED';
+        return;
       }
+      if (['BROWSER_WORKER_READY', 'WAITING_FOR_CRUNCHYROLL_PROFILE', 'WAITING_FOR_CRUNCHYROLL_SIGN_IN'].includes(line)) status = line;
+      else if (/^WORKER_STOPPED [A-Z0-9_]+$/.test(line)) status = line;
+      else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
+      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|WORKER_STOPPED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
     };
-    worker.stdout.on('data', output);
-    worker.stderr.on('data', output);
+    createInterface({ input: worker.stdout }).on('line', output);
+    createInterface({ input: worker.stderr }).on('line', output);
     worker.once('error', () => { status = 'WORKER_START_FAILED'; });
     worker.once('close', () => {
       worker = null;
-      if (/^WORKER_STOPPED WORKER_HTTP_5\d\d$/.test(status)) restart = setTimeout(() => launch(key), 30000);
-      else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'WAITING_FOR_CRUNCHYROLL_PROFILE'].includes(status)) status = 'WORKER_STOPPED';
+      if (/^WORKER_STOPPED WORKER_(?:HTTP_5\d\d|NETWORK_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
+      else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'WAITING_FOR_CRUNCHYROLL_PROFILE',
+        'WAITING_FOR_CRUNCHYROLL_SIGN_IN'].includes(status)) status = 'WORKER_STOPPED';
     });
+  }
+
+  function statusInfo() {
+    const info = {
+      WAITING_FOR_CRUNCHYROLL_PROFILE: 'Chrome ডেস্কটপে একটি প্রোফাইলে ঢোকো। PIN চাইলে সেখানে দাও।',
+      WAITING_FOR_CRUNCHYROLL_SIGN_IN: 'Chrome ডেস্কটপে Crunchyroll-এ লগইন করো।',
+      'WORKER_STOPPED CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY': 'Chrome-এ যে Crunchyroll অ্যাকাউন্ট খোলা, সেটি এই Stock-এর key-এর সঙ্গে মেলেনি।',
+      'WORKER_STOPPED KEEP_ONE_CRUNCHYROLL_TAB': 'Chrome ডেস্কটপে একটি Crunchyroll ট্যাব খোলা রাখো।',
+      'WORKER_STOPPED VERIFICATION_REQUIRED': 'Chrome ডেস্কটপে Crunchyroll-এর যাচাই অপেক্ষায় আছে।',
+      'WORKER_STOPPED WORKER_HTTP_401': 'Telegram বট এই key গ্রহণ করছে না। নতুন key দিয়ে ড্যাশবোর্ডে ঢোকো।',
+    };
+    let detail = info[status] || '';
+    if (status === 'BROWSER_WORKER_READY' && lastQueueCheck) {
+      const seconds = Math.floor((Date.now() - lastQueueCheck) / 1000);
+      detail = 'Telegram কিউ শেষ দেখা হয়েছে ' + seconds + ' সেকেন্ড আগে। ' +
+        (queueHadJob ? 'একটি কাজ নেওয়া হয়েছে।' : 'এই Stock-এর জন্য অপেক্ষায় থাকা কাজ পাওয়া যায়নি।');
+    }
+    return { status, detail, desktop: desktop() };
   }
 
   function login(res, status = 200, message = '') {
@@ -132,10 +182,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         try {
           const key = ((await body(req)).get('key') || '').trim();
           if (!await keyWorks(key, stockId)) return login(res, 401, 'এই Stock-এর Worker key মেলেনি।');
-          const id = randomBytes(32).toString('hex');
-          for (const [existing, entry] of sessions) if (entry.expires <= Date.now()) sessions.delete(existing);
-          sessions.set(id, { key, expires: Date.now() + cookieLifetime * 1000 });
-          res.setHeader('Set-Cookie', `${cookieName}=${id}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${cookieLifetime}`);
+          const id = saveSession(key);
+          rememberKey(key);
+          res.setHeader('Set-Cookie', `${cookieName}=${id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${cookieLifetime}`);
           return redirect(res);
         } finally { pendingLogin--; }
       }
@@ -146,23 +195,29 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         res.writeHead(401);
         return res.end('Open the dashboard and sign in.');
       }
+      if (route === '/status' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify(statusInfo()));
+      }
       if (route === '/start' && req.method === 'POST') {
         if (desktop() !== 'DESKTOP_RUNNING') return redirect(res);
         if (!await keyWorks(session.key, stockId)) return login(res, 401, 'এই Stock-এর নতুন key দিয়ে আবার ঢোকো।');
-        const temp = keyFile + '.tmp';
-        fs.writeFileSync(temp, session.key, { mode: 0o600 });
-        fs.renameSync(temp, keyFile);
-        launch(session.key);
+        rememberKey(session.key);
         return redirect(res);
       }
       if (route === '/' && req.method === 'GET') {
-        return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code>' + status + '</code></p>' +
-          (status === 'WAITING_FOR_CRUNCHYROLL_PROFILE' ? '<p>Chrome ডেস্কটপে Crunchyroll-এর একটি প্রোফাইলে ঢোকো। PIN চাইলে সেখানে দাও। ঢোকার পর runner নিজেই কাজ নেবে।</p>' : '') +
+        const info = statusInfo();
+        const running = /^(BROWSER_WORKER_READY|CONNECTING_TO_CHROME|WAITING_FOR_CRUNCHYROLL_)/.test(status);
+        return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code id="worker-status">' + status + '</code></p>' +
+          '<p id="worker-detail" role="status">' + info.detail + '</p>' +
           '<p>Stock <code>' + stockId + '</code></p>' +
-          '<p>ডেস্কটপ <code>' + desktop() + '</code></p>' +
+          '<p>ডেস্কটপ <code id="desktop-status">' + info.desktop + '</code></p>' +
           '<p><a href="' + desktopPath.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">Chrome ডেস্কটপ খোলো</a></p>' +
-          '<p>Crunchyroll-এ লগইন করে একটি প্রোফাইলে ঢোকো। তারপর এখানে <b>Start runner</b> চাপো। Runner প্রস্তুত দেখালে ফোনের এই ট্যাবগুলো বন্ধ করতে পারো।</p>' +
-          '<form method="post" action="/start"><button>Start runner</button></form><p><a href="/">স্ট্যাটাস রিফ্রেশ করো</a></p>');
+          '<form id="start-worker" method="post" action="/start"' + (running ? ' hidden' : '') + '><button>Start runner</button></form>' +
+          '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
+          'document.getElementById("worker-status").textContent=s.status;document.getElementById("worker-detail").textContent=s.detail;' +
+          'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=' +
+          '/^(BROWSER_WORKER_READY|CONNECTING_TO_CHROME|WAITING_FOR_CRUNCHYROLL_)/.test(s.status)}catch{}},5000)</script>');
       }
       if (req.method !== 'GET' || !/^\/(?:vnc\.html$|app\/|core\/|vendor\/|utils\/)/.test(route)) {
         res.writeHead(404);
