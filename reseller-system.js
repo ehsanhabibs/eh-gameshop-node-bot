@@ -359,10 +359,10 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   async function showResellerFinance(ctx,page=0){
     const rows=finance.financialRows(data),size=5;
     page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1)));
-    const list=rows.slice(page*size,(page+1)*size),lines=['📊 <b>RESELLER PURCHASE &amp; DUE</b>','Today · '+safe(dateKey()),'Total due: <b>'+money(rows.reduce((n,r)=>n+Math.max(0,r.due),0))+'</b>','Today’s purchases: <b>'+money(rows.reduce((n,r)=>n+r.daily.sales,0))+'</b>'];
+    const list=rows.slice(page*size,(page+1)*size),lines=['📊 <b>RESELLER PURCHASE &amp; DUE</b>','Today · '+safe(formatDhakaDateTime(dateKey())),'Total due: <b>'+money(rows.reduce((n,r)=>n+Math.max(0,r.due),0))+'</b>','Today’s purchases: <b>'+money(rows.reduce((n,r)=>n+r.daily.sales,0))+'</b>'];
     const kb=[];
     for(const r of list){
-      lines.push('','<b>'+safe(shortLabel(r.name,55))+'</b>','Today: '+money(r.daily.sales)+' · Month: '+money(r.monthly.sales),'Due: <b>'+money(r.due)+'</b>');
+      lines.push('','<b>'+safe(shortLabel(r.name,55))+'</b>','Today: '+money(r.daily.sales)+' · '+r.daily.orders+' order(s)','Month: '+money(r.monthly.sales)+' · '+r.monthly.orders+' order(s)','Due: <b>'+money(r.due)+'</b>');
       if(r.daily.products.length)lines.push(safe(r.daily.products.slice(0,6).map(p=>shortLabel(p.product,40)+' ×'+p.quantity+' · '+money(p.amount)).join('\n'))+(r.daily.products.length>6?'\nMore products in Mini App.':''));
       if(r.active&&r.due>0&&!r.pendingPayment)kb.push([styledCallback('Remind '+shortLabel(r.name,32),'rf:remind:'+r.id,'primary')]);
     }
@@ -371,6 +371,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     kb.push([styledCallback('REMIND ALL WITH DUE','rf:remind:all','danger')]);
     return ctx.reply(lines.join('\n'),{parse_mode:'HTML',reply_markup:{inline_keyboard:kb}});
   }
+  bot.hears('📊 PURCHASE & DUE',async ctx=>{if(!await financeAdmin(ctx))return;return showResellerFinance(ctx,0);});
   bot.action(/^rf:list:(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;return showResellerFinance(ctx,Number(ctx.match[1]));});
   bot.action(/^rf:remind:(all|\d+)$/,async ctx=>{
     await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;

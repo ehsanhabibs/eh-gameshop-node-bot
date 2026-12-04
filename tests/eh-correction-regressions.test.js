@@ -84,7 +84,12 @@ test('Reseller ordering is view-only in the Mini App',()=>{
 test('Persistent Telegram keyboards use native semantic button styles and uppercase labels',()=>{
  assert.match(index,/text:'🌐 OPEN EH GAMESHOP',style:'primary'/);
  assert.match(index,/text:'📦 STOCK CENTER',style:'primary'/);
- assert.match(index,/text:'🛠 SUPPORT INBOX',style:'danger'/);
+ assert.match(index,/text:'📦 MANUAL DELIVERY',style:'primary'/);
+ assert.match(index,/text:'📊 PURCHASE & DUE',style:'success'/);
+ const menu=index.split('\n').find(l=>l.includes("? [[{text:'🌐 OPEN EH GAMESHOP'"));
+ assert.doesNotMatch(menu,/ACCOUNT & PROFILES|ORDERS \/ REPORTS|SUPPORT INBOX/);
+ assert.match(reseller,/bot\.hears\('📊 PURCHASE & DUE'/);
+ assert.match(index,/bot\.hears\('💳 DUE REQUESTS',ctx=>showAdminDueRequests\(ctx\)\)/);
  assert.match(reseller,/text:'🛒 ORDER NOW',style:'success'/);
  assert.match(reseller,/text:'🆘 SUPPORT',style:'danger'/);
 });
