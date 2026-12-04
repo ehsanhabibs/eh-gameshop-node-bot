@@ -108,5 +108,10 @@ test('index.js wires the cleanup before the reseller handlers and patches the Te
   assert.ok(src.indexOf('bot.use(screenCleanup.middleware)') > 0);
   assert.ok(src.indexOf('bot.use(screenCleanup.middleware)') < src.indexOf('registerResellerSystem(bot, {'));
   assert.ok(src.includes('screenCleanup.patch(require("telegraf").Telegram)'));
-  assert.ok(src.includes('screenMenuLabels.add(trigger)'));
+  assert.match(src, /require\("\.\/lib\/input-cleanup"\)\.installInputCleanup\(bot,\s*screenMenuLabels\)/);
+  const labels = new Set();
+  const bot = { hears() {}, command() {} };
+  require('../lib/input-cleanup').installInputCleanup(bot, labels);
+  bot.hears('Stock Center', () => {});
+  assert.ok(labels.has('Stock Center'));
 });
