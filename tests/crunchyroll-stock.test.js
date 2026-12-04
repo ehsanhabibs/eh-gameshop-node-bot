@@ -251,6 +251,45 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(account.profiles.filter(p => p.active !== false)[3].profile, 'Last Seat');
     assert.equal(account.profiles.find(p => p.id === 'p4').active, false);
     assert.equal(data.orders[1].items[0].stockProfileId, 'p4');
+
+    async function checkFailedDelete(slot, outcome) {
+      ctx.message.text = `/prrmv new@example.test ${slot}`;
+      await commands.get('prrmv')(ctx);
+      await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+      const claim = { email: account.email, version: 6 };
+      const job = (await call('claim', claim, scoped)).body.job;
+      const { profileId } = job.targets[0];
+      await call('progress', { id: job.id, code: 'deleting', profileId }, scoped);
+      await call('result', { id: job.id, outcome: 'review', reason: 'CONFIRM_DELETE_FAILED' }, scoped);
+      assert.throws(() => buildPlan(account, String(slot), data.orders, 'remove'), /reserved/);
+      ctx.message.text = '/repstatus STK-0400';
+      await commands.get('repstatus')(ctx);
+      await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+      assert.equal((await call('claim', { ...claim, version: 5 }, scoped)).body.job, null);
+      const check = (await call('claim', claim, scoped)).body.job;
+      assert.equal(check.id, job.id);
+      assert.equal(check.mode, 'review-check');
+      assert.equal((await call('claim', claim, scoped)).body.job, null);
+      assert.equal((await call('review-result', { id: job.id, checkId: 'stale', outcome }, scoped)).code, 404);
+      const result = { id: job.id, checkId: check.checkId, outcome };
+      assert.equal((await call('review-result', result, scoped)).body.status, outcome);
+      assert.equal((await call('review-result', result, scoped)).body.status, outcome);
+      return { id: job.id, profile: () => account.profiles.find(p => p.id === profileId) };
+    }
+
+    const present = await checkFailedDelete(3, 'present');
+    assert.equal(present.profile().profile, 'High Card');
+    assert.equal(present.profile().reservedForItemId, null);
+    assert.equal(data.crunchyrollProfileJobs[present.id].status, 'cancelled');
+    assert.equal(buildPlan(account, '3', data.orders, 'remove').targets[0].oldName, 'High Card');
+    const missing = await checkFailedDelete(3, 'missing');
+    assert.equal(missing.profile().active !== false, true);
+    assert.equal(missing.profile().reservedForItemId, missing.id);
+    await action('crrep:status:STK-0400');
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[1][0].callback_data);
+    assert.equal(missing.profile().active, false);
+    assert.equal(missing.profile().reservedForItemId, null);
+    assert.equal(data.crunchyrollProfileJobs[missing.id].status, 'done');
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
