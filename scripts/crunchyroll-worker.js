@@ -415,7 +415,7 @@ function controller(page) {
       stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
       await emit('account');
       await showManage();
-      const rename = job.mode === 'rename';
+      const rename = ['rename', 'rename-live'].includes(job.mode);
       const remove = job.mode === 'remove';
       const removeLive = job.mode === 'remove-live';
       const primaryFirst = job.all && !rename && !remove;
@@ -805,6 +805,13 @@ async function run() {
         return post('progress', { id: job.id, claimId: job.claimId, ...step });
       };
       let result = await session.replace(job, report);
+      const finishDeleteRetry = async original => {
+        await report({ code: 'reauthenticated' });
+        const retried = await session.replace({ ...job, retryTarget: original.rejectedDeleteTarget }, report);
+        return retried.outcome === 'stopped'
+          ? { ...original, reason: 'REAUTH_DELETE_NOT_RETRIED' }
+          : retried;
+      };
       if (!once && !draining && pinBridge && expectedEmail === job.email && job.claimId &&
           result.reason === 'SITE_DELETE_AUTH_REQUIRED' && result.rejectedDeleteTarget) {
         const original = result;
@@ -814,15 +821,23 @@ async function run() {
           await report({ code: 'reauthenticating' });
           await session.renewDeleteSession(credentials);
           await confirmAccount(false, job.targets[0].liveName || job.targets[0].oldName);
-          await report({ code: 'reauthenticated' });
-          const retried = await session.replace({ ...job, retryTarget: original.rejectedDeleteTarget }, report);
-          result = retried.outcome === 'stopped'
-            ? { ...original, reason: 'REAUTH_DELETE_NOT_RETRIED' }
-            : retried;
+          result = await finishDeleteRetry(original);
         } catch (error) {
-          const reason = /^[A-Z][A-Z0-9_]{0,55}$/.test(error.message)
-            ? error.message : 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED';
-          result = { ...original, reason };
+          if (chromeCrash(error) || session.hasCrashed()) {
+            try {
+              await recoverTab();
+              await confirmAccount(false, job.targets[0].liveName || job.targets[0].oldName);
+              result = await finishDeleteRetry(original);
+            } catch (recoveryError) {
+              const reason = /^[A-Z][A-Z0-9_]{0,55}$/.test(recoveryError.message)
+                ? recoveryError.message : 'CHROME_TAB_RECOVERY_FAILED';
+              result = { ...original, reason };
+            }
+          } else {
+            const reason = /^[A-Z][A-Z0-9_]{0,55}$/.test(error.message)
+              ? error.message : 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED';
+            result = { ...original, reason };
+          }
         }
       }
       delete result.rejectedDeleteTarget;
