@@ -57,6 +57,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const stateDir = process.env.CRUNCHYROLL_RUNNER_STATE_DIR || join(home, 'runner-state');
   const keyFile = join(home, 'crunchyroll-worker-key');
   const pausedFile = join(home, 'crunchyroll-worker-paused');
+  const chromeRecoveryFile = join(home, 'crunchyroll-chrome-recovery');
   const selectionFile = join(stateDir, 'selection');
   const sessionDir = stock => join(stateDir, 'dashboard-sessions', stock);
   fs.mkdirSync(sessionDir(stockId), { recursive: true, mode: 0o700 });
@@ -157,8 +158,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if (line === 'BROWSER_WORKER_READY' || /^WAITING_FOR_CRUNCHYROLL_[A-Z_]+$/.test(line)) status = line;
         else if (/^WORKER_STOPPED [A-Z0-9_]+$/.test(line)) status = line;
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
+        else if (line === 'RECOVERING_CHROME_TAB' && status !== 'CHROME_PROFILE_REVIEW') status = line;
       }
-      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|WORKER_STOPPED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|WORKER_STOPPED|RECOVERING_CHROME_TAB|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
     };
     createInterface({ input: worker.stdout }).on('line', output);
     createInterface({ input: worker.stderr }).on('line', output);
@@ -170,6 +172,17 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     worker.once('close', () => {
       worker = null;
       if (stoppingWorker) { stoppingWorker = false; status = 'STOPPED'; return; }
+      if (!paused && !switching && restartDesktop && /^WORKER_STOPPED CHROME_TAB_(?:CRASHED|RECOVERY_FAILED)$/.test(status)) {
+        try {
+          const last = fs.existsSync(chromeRecoveryFile) ? Number(fs.readFileSync(chromeRecoveryFile, 'utf8')) : 0;
+          if (Date.now() - last > 5 * 60 * 1000) {
+            writePrivateFile(chromeRecoveryFile, String(Date.now()));
+            status = 'RECOVERING_CHROME_TAB';
+            restartDesktop();
+            return;
+          }
+        } catch (error) { console.error('Could not restart Chrome:', error.code); }
+      }
       if (/^WORKER_STOPPED WORKER_(?:HTTP_5\d\d|NETWORK_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
       else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME'].includes(status) ||
         status.startsWith('WAITING_FOR_CRUNCHYROLL_')) status = 'WORKER_STOPPED';
@@ -184,8 +197,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       WAITING_FOR_CRUNCHYROLL_PROFILE: 'Crunchyroll লগইন আছে। Chrome ডেস্কটপে একটি প্রোফাইল বেছে নাও। PIN চাইলে সেখানে দাও। তারপর runner নিজেই কিউ দেখবে।',
       WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE: 'বটের Stock তালিকায় মেলে এমন PIN-ছাড়া প্রোফাইল খুলতে পারেনি। একটি PIN-ছাড়া প্রোফাইল থাকলে পরেরবার runner নিজেই সেটি খুলতে পারবে।',
       WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE: 'Crunchyroll-এর প্রোফাইলগুলো Stock-এর নামের সঙ্গে মিলিয়ে দেখা দরকার। runner কোনো PIN দেয়নি।',
-      WAITING_FOR_CRUNCHYROLL_CORRECT_PIN: 'Crunchyroll সেভ করা PIN গ্রহণ করেনি। runner আবার নিজে চেষ্টা করবে না।',
+      WAITING_FOR_CRUNCHYROLL_CORRECT_PIN: 'Crunchyroll চেষ্টা করা প্রোফাইলগুলোর সেভ করা PIN গ্রহণ করেনি। Stock-এ সঠিক PIN আপডেট করো।',
       WAITING_FOR_CRUNCHYROLL_PIN_FORM: 'Crunchyroll-এর PIN স্ক্রিনে ঢোকা যাচাই হয়নি। Chrome ডেস্কটপে দেখে নাও।',
+      RECOVERING_CHROME_TAB: 'Crunchyroll পেজ ক্র্যাশ করেছে। Chrome নতুন করে পেজ খুলছে।',
+      CHROME_PROFILE_REVIEW: 'কাজের ফল যাচাই বাকি। Telegram-এ কাজের অবস্থা দেখে Crunchyroll-এর সাথে মিলিয়ে নাও।',
       WAITING_FOR_CRUNCHYROLL_SIGN_IN: 'এই Stock-এর Chrome-এ Crunchyroll লগইন বাকি। Chrome ডেস্কটপ খুলে এই Stock-এর ইমেইল দিয়ে লগইন করো।',
       'WORKER_STOPPED CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY': 'Chrome-এ অন্য Crunchyroll অ্যাকাউন্ট খোলা। এই Stock-এর ইমেইল দিয়ে Crunchyroll-এ ঢুকে Start runner চাপো।',
       'WORKER_STOPPED KEEP_ONE_CRUNCHYROLL_TAB': 'Chrome ডেস্কটপে একটি Crunchyroll ট্যাব খোলা রাখো।',

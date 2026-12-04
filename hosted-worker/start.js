@@ -102,7 +102,7 @@ async function main() {
   const chromeArgs = [
     '--user-data-dir=' + chromeDir, '--disk-cache-size=33554432',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + chromeDebugPort,
-    '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check',
+    '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--start-maximized', 'https://www.crunchyroll.com/'
   ];
   if (process.env.CHROME_NO_SANDBOX === '1') chromeArgs.unshift('--no-sandbox');

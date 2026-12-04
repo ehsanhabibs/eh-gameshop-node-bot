@@ -5,6 +5,7 @@ const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const signedInUrl = url => url.origin === origin && !/^\/(?:login|signin)(?:\/|$)/.test(url.pathname);
+const chromeCrash = error => /(?:CHROME_TAB_CRASHED|page crashed|target crashed)/i.test(error?.message || '');
 
 function stopUnless(condition, code) {
   if (!condition) throw Error(code);
@@ -40,6 +41,8 @@ async function openChrome(environment) {
 }
 
 function controller(page) {
+  let tabCrashed = false;
+  page.on('crash', () => { tabCrashed = true; });
   const text = label => page.getByText(label, { exact: true }).filter({ visible: true });
   const deleteProfile = text(/^delete profile$/i);
   const field = page.getByLabel(/^profile name$/i).or(text(/^profile name$/i)
@@ -56,6 +59,7 @@ function controller(page) {
   const waitForSignIn = () => page.waitForURL(signedInUrl, { timeout: 0 });
 
   async function guard() {
+    stopUnless(!tabCrashed, 'CHROME_TAB_CRASHED');
     const url = new URL(page.url());
     stopUnless(signedInUrl(url), 'SIGN_IN_REQUIRED');
     stopUnless(!/^just a moment/i.test(await page.title()) &&
@@ -163,17 +167,17 @@ function controller(page) {
   }
 
   async function selectPinnedProfile({ roster, pinned }, primaryPin, fetchPin) {
-    await guard();
-    if (await pinPrompt.count()) {
-      await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded' });
+    async function returnToPicker() {
       await guard();
+      if (await pinPrompt.count()) await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded' });
       await profilePicker.waitFor({ timeout: 5000 }).catch(() => {});
+      await guard();
+      return !await pinPrompt.count() && await profilePicker.count() === 1;
     }
-    if (await pinPrompt.count() || !await profilePicker.count()) return 'unmatched';
-    if (!Array.isArray(roster) || !roster.length || roster.length > 5 || new Set(roster).size !== roster.length) return 'unmatched';
+    if (!Array.isArray(roster) || !roster.length || roster.length > 5 || new Set(roster).size !== roster.length ||
+        !await returnToPicker()) return 'unmatched';
     for (const name of roster) if (typeof name !== 'string' || !name || await text(name).count() !== 1) return 'unmatched';
-    let profile = pinned.find(name => roster.includes(name));
-    let isPrimary = false;
+    let primary;
     if (/^\d{4}$/.test(primaryPin)) {
       const manageButton = text(/^manage profiles$/i);
       if (await manageButton.count() === 1) {
@@ -181,24 +185,30 @@ function controller(page) {
         await showManage();
         for (const name of roster) {
           const candidate = await readTile(name);
-          if (candidate.primary) { profile = name; isPrimary = true; break; }
+          if (candidate.primary) { primary = name; break; }
         }
         await showManage();
         await done.click();
         await profilePicker.waitFor();
       }
     }
-    if (!profile || await text(profile).count() !== 1) return 'unmatched';
-    const pin = isPrimary ? primaryPin : await fetchPin(profile);
-    if (!/^\d{4}$/.test(pin)) return 'unmatched';
-    await guard();
-    await text(profile).click();
-    for (let i = 0; i < 20; i++) {
-      if (await pinPrompt.count()) return enterProfilePin(pin);
-      if (!await profilePicker.count()) { await delay(400); if (!await profileGate.count()) return 'selected'; }
-      await delay(200);
+    const candidates = [...new Set([primary, ...pinned].filter(name => roster.includes(name)))];
+    let rejected = false;
+    for (const profile of candidates) {
+      if (!await returnToPicker() || await text(profile).count() !== 1) return rejected ? 'rejected' : 'unmatched';
+      const pin = profile === primary ? primaryPin : await fetchPin(profile);
+      if (!/^\d{4}$/.test(pin)) continue;
+      await text(profile).click();
+      let result = 'form';
+      for (let i = 0; i < 20; i++) {
+        if (await pinPrompt.count()) { result = await enterProfilePin(pin); break; }
+        if (!await profilePicker.count()) { await delay(400); if (!await profileGate.count()) return 'selected'; }
+        await delay(200);
+      }
+      if (result !== 'rejected') return result;
+      rejected = true;
     }
-    return 'form';
+    return rejected ? 'rejected' : 'unmatched';
   }
 
   async function createProfile(name, beforeSubmit) {
@@ -337,13 +347,17 @@ function controller(page) {
       await emit(remove ? 'removalVerified' : 'verified');
       return { outcome: 'success', changes };
     } catch (error) {
-      let reason = /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : stage + '_FAILED';
-      try { await guard(); } catch (guardError) { reason = guardError.message; }
+      let reason = tabCrashed || chromeCrash(error) ? 'CHROME_TAB_CRASHED' :
+        /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : stage + '_FAILED';
+      if (reason !== 'CHROME_TAB_CRASHED') {
+        try { await guard(); } catch (guardError) { reason = chromeCrash(guardError) ? 'CHROME_TAB_CRASHED' : guardError.message; }
+      }
       return { outcome: sentMutation ? 'review' : 'stopped', reason };
     }
   }
 
-  return { accountEmail, replace, needsProfile, waitForProfile, waitForSignIn, selectUnlockedProfile, selectPinnedProfile };
+  return { accountEmail, replace, needsProfile, waitForProfile, waitForSignIn, selectUnlockedProfile,
+    selectPinnedProfile, hasCrashed: () => tabCrashed };
 }
 
 function scopedEmail(token) {
@@ -388,10 +402,11 @@ async function run() {
     if (!response.ok) throw Error('WORKER_HTTP_' + response.status);
     return response.json();
   }
-  const session = controller(await openChrome(process.env));
+  let page = await openChrome(process.env);
+  let session = controller(page);
   const once = process.argv.includes('--once');
   const autoSelect = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT && !once);
-  async function confirmAccount() {
+  async function confirmAccount(waitForUser = true) {
     let waiting;
     let attemptedSelection = false;
     let pinResult;
@@ -424,6 +439,7 @@ async function run() {
           ({ rejected: 'WAITING_FOR_CRUNCHYROLL_CORRECT_PIN', form: 'WAITING_FOR_CRUNCHYROLL_PIN_FORM',
             unmatched: 'WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE' }[pinResult] || 'WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE') :
           'WAITING_FOR_CRUNCHYROLL_PROFILE';
+        if (!waitForUser) throw Error('CHROME_RECOVERY_PROFILE_REQUIRED');
         if (waiting !== status) console.log(status);
         waiting = status;
         if (signIn) await session.waitForSignIn();
@@ -432,19 +448,58 @@ async function run() {
       }
     }
   }
-  let email = await confirmAccount();
+  async function recoverTab() {
+    console.log('RECOVERING_CHROME_TAB');
+    const previous = page;
+    const context = page.context();
+    try {
+      page = await context.newPage();
+      await previous.close().catch(() => {});
+      page.setDefaultTimeout(12000);
+      session = controller(page);
+      await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded', timeout: 20000 });
+    } catch { throw Error('CHROME_TAB_RECOVERY_FAILED'); }
+  }
+  async function checkAccount(email) {
+    try {
+      if (!session.hasCrashed() && email && !await session.needsProfile()) return { email, verified: false };
+      if (!session.hasCrashed()) return { email: await confirmAccount(), verified: true };
+    } catch (error) {
+      if (!session.hasCrashed() && !chromeCrash(error)) throw error;
+    }
+    await recoverTab();
+    return { email: await confirmAccount(), verified: true };
+  }
+  let email;
   let ready = false;
   do {
-    if (await session.needsProfile()) { ready = false; email = await confirmAccount(); }
+    const account = await checkAccount(email);
+    email = account.email;
+    if (account.verified) ready = false;
     claimOrJobInProgress = true;
     const { job } = await post('claim', { email, version: 5 });
     if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
     console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
     if (job) {
-      const result = await session.replace(job, step => post('progress', { id: job.id, ...step }));
+      const report = step => post('progress', { id: job.id, ...step });
+      let result = await session.replace(job, report);
+      let repaired = false;
+      if (result.outcome === 'stopped' && result.reason === 'CHROME_TAB_CRASHED') {
+        try {
+          await recoverTab();
+          repaired = true;
+          email = await confirmAccount(false);
+          result = await session.replace(job, report);
+        } catch (error) {
+          const reason = /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : 'CHROME_TAB_RECOVERY_FAILED';
+          result = { outcome: 'stopped', reason };
+        }
+      }
+      let finalStatus;
       for (let attempt = 1; ; attempt++) {
         try {
           const { status } = await post('result', { id: job.id, ...result });
+          finalStatus = status;
           console.log(job.id, status, result.reason || '');
           break;
         } catch (error) {
@@ -455,7 +510,19 @@ async function run() {
           await delay(1000 * attempt);
         }
       }
-      if (result.outcome === 'review') return;
+      const needsReview = result.outcome === 'review' || finalStatus === 'review';
+      if (result.reason === 'CHROME_TAB_CRASHED' || result.reason === 'CHROME_TAB_RECOVERY_FAILED') {
+        if (!repaired || session.hasCrashed()) {
+          try { await recoverTab(); }
+          catch (error) {
+            if (!needsReview) console.error('WORKER_STOPPED', error.message);
+            return;
+          }
+        }
+        if (needsReview || session.hasCrashed()) return;
+        email = undefined;
+      }
+      if (needsReview) return;
     }
     claimOrJobInProgress = false;
     if (!once && !draining) await delay(5000);
