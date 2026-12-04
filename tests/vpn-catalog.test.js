@@ -97,6 +97,6 @@ test('wiring: reseller shop shows brands then packages, admin has /vpn commands,
   const shop = fs.readFileSync(path.join(root, 'reseller-system.js'), 'utf8');
   const portal = fs.readFileSync(path.join(root, 'Public', 'portal.html'), 'utf8');
   for (const needle of ['rs:vpnb:', 'vpnCatalog.hasBrandCatalog(data)', 'OTHER VPN', 'tierPrice(r,p.name,Number(p.price||0))']) assert.ok(shop.includes(needle), needle);
-  for (const needle of ["bot.command('vpn'", "bot.command('vpnbrand'", "bot.command('vpnpackage'", 'stockvpn:b:', 'stockvpn:p:', 'startStockAddFlow', '/api/admin/vpn-brands', '/api/admin/vpn-packages', 'stockDefaultPrice', 'brandId)) stock.profiles.push']) assert.ok(index.includes(needle) || index.includes(needle.replace('))', '))')), needle);
+  for (const needle of ["bot.command('vpn'", "bot.command('vpnbrand'", "bot.command('vpnpackage'", 'stockvpn:b:', 'stockvpn:p:', 'startStockAddFlow', '/api/admin/vpn-brands', '/api/admin/vpn-packages', 'stockDefaultPrice', 'stock.vpnUnit=true']) assert.ok(index.includes(needle) || index.includes(needle.replace('))', '))')), needle);
   for (const needle of ['vpnBrandAdd', 'vpnPackageAdd', 'data-vpn-color']) assert.ok(portal.includes(needle), needle);
 });

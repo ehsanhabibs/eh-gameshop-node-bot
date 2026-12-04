@@ -164,7 +164,7 @@ test('Reseller Mini App menu exposes requested Today, Purchase History, Purchase
 test('Reseller dashboard report and profile endpoints are scoped to the authenticated reseller',()=>{
  assert.match(server,/app\.get\('\/api\/reseller\/report'/);
  assert.match(server,/app\.get\('\/api\/reseller\/profile'/);
- assert.match(server,/const id=String\(u\.id\),orders=resellerFinance\.chargedOrders\(data,id\)/);
+ assert.match(server,/const id=String\(u\.id\),orders=resellerFinance\.chargedOrders\(sandbox\.preview\(data,id\),id\)/);
  const f=fs.readFileSync(path.join(root,'lib','reseller-finance.js'),'utf8');
  assert.match(f,/String\(o\.resellerId\|\|o\.sellerId\|\|''\)===rid/);
  assert.match(f,/String\(o\.resellerId\|\|''\)===rid/);
