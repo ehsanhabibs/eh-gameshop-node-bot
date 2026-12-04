@@ -43,7 +43,7 @@ async function body(req) {
   return new URLSearchParams(data);
 }
 
-function startGateway({ chromeDir, health, desktop = () => 'DESKTOP_RUNNING', port = Number(process.env.PORT || 8080) }) {
+function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', port = Number(process.env.PORT || 8080) }) {
   const stockId = process.env.CRUNCHYROLL_STOCK_ID;
   const keyFile = process.env.HOME + '/crunchyroll-worker-key';
   const sessions = new Map();
@@ -69,9 +69,16 @@ function startGateway({ chromeDir, health, desktop = () => 'DESKTOP_RUNNING', po
   function launch(key) {
     if (worker) return;
     clearTimeout(restart);
+    if (desktop() === 'STARTING') {
+      status = 'CONNECTING_TO_CHROME';
+      restart = setTimeout(() => launch(key), 1000);
+      return;
+    }
+    if (desktop() !== 'DESKTOP_RUNNING') { status = 'CHROME_DESKTOP_UNAVAILABLE'; return; }
     status = 'CONNECTING_TO_CHROME';
     worker = spawn(process.execPath, ['/app/scripts/crunchyroll-worker.js'], {
-      env: { ...process.env, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir, CRUNCHYROLL_BOT_URL: botUrl },
+      env: { ...process.env, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
+        CRUNCHYROLL_CHROME_DEBUG_PORT: String(chromeDebugPort), CRUNCHYROLL_BOT_URL: botUrl },
       stdio: ['ignore', 'pipe', 'pipe']
     });
     const output = value => {
@@ -153,7 +160,7 @@ function startGateway({ chromeDir, health, desktop = () => 'DESKTOP_RUNNING', po
           '<p>Stock <code>' + stockId + '</code></p>' +
           '<p>ডেস্কটপ <code>' + desktop() + '</code></p>' +
           '<p><a href="' + desktopPath.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">Chrome ডেস্কটপ খোলো</a></p>' +
-          '<p>Crunchyroll-এ লগইন করো। একটি প্রোফাইলে ঢুকে <code>chrome://inspect/#remote-debugging</code> থেকে <b>Allow remote debugging</b> চালু করো। Crunchyroll ট্যাবে ফিরে এখানে Start চাপো। Chrome অনুমতি চাইলে <b>Allow</b> চাপো।</p>' +
+          '<p>Crunchyroll-এ লগইন করে একটি প্রোফাইলে ঢোকো। তারপর এখানে <b>Start runner</b> চাপো। Runner প্রস্তুত দেখালে ফোনের এই ট্যাবগুলো বন্ধ করতে পারো।</p>' +
           '<form method="post" action="/start"><button>Start runner</button></form><p><a href="/">স্ট্যাটাস রিফ্রেশ করো</a></p>');
       }
       if (req.method !== 'GET' || !/^\/(?:vnc\.html$|app\/|core\/|vendor\/|utils\/)/.test(route)) {

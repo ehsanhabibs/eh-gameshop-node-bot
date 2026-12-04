@@ -4,6 +4,7 @@ const { accessSync, constants } = require('node:fs');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
 
+const chromeDebugPort = 9222;
 const children = new Set();
 let stopping = false;
 let desktopStatus = 'STARTING';
@@ -36,6 +37,7 @@ function start(command, args) {
     children.delete(child);
     if (stopping) return;
     console.error(command, 'exited', code);
+    if (command === 'google-chrome-stable' && desktopStatus === 'DESKTOP_RUNNING') return stop(1);
     if (desktopStatus.includes('_FAILED')) return;
     desktopStatus = `${command.toUpperCase().replaceAll('-', '_')}_FAILED_${detail || signal || code}`;
   });
@@ -45,7 +47,7 @@ function start(command, args) {
 async function main() {
   if (!process.env.CRUNCHYROLL_STOCK_ID) throw Error('Missing CRUNCHYROLL_STOCK_ID');
   const chromeDir = process.env.CRUNCHYROLL_CHROME_DIR;
-  startGateway({ chromeDir, health: () => !stopping, desktop: () => desktopStatus });
+  startGateway({ chromeDir, chromeDebugPort, health: () => !stopping, desktop: () => desktopStatus });
   try {
     for (const dir of [chromeDir, process.env.HOME, process.env.XDG_CONFIG_HOME]) {
       accessSync(dir, constants.R_OK | constants.W_OK | constants.X_OK);
@@ -68,13 +70,26 @@ async function main() {
   start('websockify', ['--web', '/usr/share/novnc', '127.0.0.1:6080', '127.0.0.1:5901']);
   const chromeArgs = [
     '--user-data-dir=' + chromeDir, '--disk-cache-size=33554432',
+    '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + chromeDebugPort,
     '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check',
     '--start-maximized', 'https://www.crunchyroll.com/'
   ];
   if (process.env.CHROME_NO_SANDBOX === '1') chromeArgs.unshift('--no-sandbox');
   if (process.env.CHROME_SANDBOX_MODE === 'userns') chromeArgs.unshift('--disable-setuid-sandbox');
   start('google-chrome-stable', chromeArgs);
-  if (desktopStatus === 'STARTING') desktopStatus = 'DESKTOP_RUNNING';
+  for (let i = 0; i < 40 && desktopStatus === 'STARTING'; i++) {
+    try {
+      const url = `http://127.0.0.1:${chromeDebugPort}/json/list`;
+      const response = await fetch(url, { signal: AbortSignal.timeout(500) });
+      const pages = response.ok && await response.json();
+      if (Array.isArray(pages) && pages.some(page => page.type === 'page' && /^https?:\/\//.test(page.url))) {
+        desktopStatus = 'DESKTOP_RUNNING';
+        return;
+      }
+    } catch { /* Wait for Chrome's local endpoint. */ }
+    await wait(300);
+  }
+  if (desktopStatus === 'STARTING') desktopStatus = 'CHROME_DEBUG_CONNECTION_FAILED';
 }
 
 process.on('SIGTERM', () => stop(0));
