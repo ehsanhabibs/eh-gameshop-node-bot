@@ -231,13 +231,49 @@ function controller(page) {
     if (await policy.count() === 1 && await ok.count() === 1) await ok.click({ timeout: 4000 });
   }
 
-  async function checkDeletion(job) {
+  const deleteError = page.locator('[role="alert"], [aria-live="assertive"]').filter({
+    hasText: /(?:error|failed|could not|couldn't|can't|cannot|unable to|try again|something went wrong)/i, visible: true
+  });
+
+  async function waitForDeleteResult(title) {
+    const result = await Promise.race([
+      title.waitFor({ state: 'hidden' }).then(() => 'closed'),
+      deleteError.first().waitFor().then(() => 'error')
+    ]);
+    stopUnless(result === 'closed', 'SITE_DELETE_REJECTED');
+  }
+
+  async function captureDeleteDialog() {
+    const title = text(/^delete this profile\?$/i);
+    if (await title.count() !== 1) return;
+    const buttons = 'descendant::*[self::button or @role="button"]';
+    const lowerText = 'translate(normalize-space(), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")';
+    const panel = title.locator(`xpath=ancestor::*[${buttons}[${lowerText}="delete"] and ${buttons}[${lowerText}="cancel"]][1]`);
+    const notice = await deleteError.count() === 1 ? await deleteError.innerText({ timeout: 1000 }) : '';
+    const dialog = notice && !/@|\b(?:pin|password|worker key)\b/i.test(notice) ? deleteError : panel;
+    if (await dialog.count() !== 1) return;
+    const bounds = await dialog.boundingBox({ timeout: 1500 });
+    if (!bounds || bounds.width > 1100 || bounds.height > 550) return;
+    await guard();
+    const image = await dialog.screenshot({ type: 'jpeg', quality: 70, scale: 'css', timeout: 2500,
+      mask: [dialog.locator('input, textarea, [contenteditable]')] });
+    if (image.length <= 135000) return image.toString('base64');
+  }
+
+  async function checkProfileReview(job) {
     try {
       stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
       await showManage();
       const target = job.targets[0];
       const oldName = target.liveName || target.oldName;
       const count = await text(oldName).count();
+      if (job.reviewMode === 'rename') {
+        const name = job.names[0];
+        stopUnless(name && name !== oldName && count === 0 && await text(name).count() === 1,
+          'RENAMED_PROFILE_NOT_UNIQUE');
+        const { primary } = await readTile(name);
+        return { outcome: 'renameVerified', primary };
+      }
       stopUnless(count <= 1, 'DUPLICATE_OLD_PROFILE_NAME');
       const replacement = job.names[0];
       stopUnless(!replacement || replacement === oldName || !await text(replacement).count(), 'REPLACEMENT_NAME_ALREADY_EXISTS');
@@ -371,7 +407,7 @@ function controller(page) {
           sentMutation = true;
           await confirm.click({ timeout: 8000 });
           stage = 'WAIT_DELETE_DIALOG_CLOSE';
-          await dialog.waitFor({ state: 'hidden' });
+          await waitForDeleteResult(dialog);
           stage = 'VERIFY_PROFILE_REMOVAL';
           await showManage();
           stopUnless(await text(oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
@@ -402,11 +438,13 @@ function controller(page) {
       if (reason !== 'CHROME_TAB_CRASHED') {
         try { await guard(); } catch (guardError) { reason = chromeCrash(guardError) ? 'CHROME_TAB_CRASHED' : guardError.message; }
       }
-      return { outcome: sentMutation ? 'review' : 'stopped', reason };
+      const deleteScreenshot = sentMutation && /^(CONFIRM_DELETE|SEND_DELETE_CONFIRMATION|WAIT_DELETE_DIALOG_CLOSE)$/.test(stage)
+        ? await captureDeleteDialog().catch(() => undefined) : undefined;
+      return { outcome: sentMutation ? 'review' : 'stopped', reason, ...(deleteScreenshot ? { deleteScreenshot } : {}) };
     }
   }
 
-  return { accountEmail, checkDeletion, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
+  return { accountEmail, checkProfileReview, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
     selectPinnedProfile, hasCrashed: () => tabCrashed };
 }
 
@@ -538,12 +576,12 @@ async function run() {
     email = account.email;
     if (account.verified) ready = false;
     claimOrJobInProgress = true;
-    const { job } = await post('claim', { email, version: 6 });
+    const { job } = await post('claim', { email, version: 7 });
     if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
     console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
     if (job) {
       if (job.mode === 'review-check') {
-        const result = await session.checkDeletion(job);
+        const result = await session.checkProfileReview(job);
         await post('review-result', { id: job.id, checkId: job.checkId, ...result });
         console.log('DELETION_REVIEW_CHECKED', result.outcome, result.reason || '');
         ready = false;
