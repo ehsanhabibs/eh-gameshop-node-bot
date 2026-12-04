@@ -102,6 +102,16 @@ test('stock button and /rep share the current email and wait for verified worker
     ctx.message.text = '/crlink new@example.test';
     await commands.get('crlink')(ctx);
     const scoped = messages.at(-1)[0].match(/<code>(cr1\.[\w.-]+)<\/code>/)[1];
+    account.profiles[0].pin = '';
+    account.profiles[2].pin = '';
+    account.profiles[0].customerLinked = true;
+    const profileOptions = await call('profile-options', {}, scoped);
+    assert.deepEqual(profileOptions.body, { names: ['Chris', 'Alicia'] });
+    assert.equal((await call('profile-options', {}, token)).code, 403);
+    assert.equal((await call('profile-options', {}, 'wrong-token')).code, 401);
+    account.profiles[0].customerLinked = false;
+    account.profiles[0].pin = '1234';
+    account.profiles[2].pin = '1234';
     assert.equal((await call('claim', { email: 'NEW@example.test' }, scoped)).body.job, null);
     const { job } = (await call('claim', { email: 'NEW@example.test', version: 2 }, scoped)).body;
     assert.equal(job.id, reservation);
