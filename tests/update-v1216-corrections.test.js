@@ -131,7 +131,8 @@ test('repeated-alert STOP/RESUME toggle: an unset value means ENABLED, so the fi
 });
 
 test('REACTIVATE SLOT uses active-account and expired-profile eligibility; VIEW / RENEW and EDIT / DELETE sit in separate rows; YouTube badges are centred', () => {
-  assert.ok(index.includes("${domain.profileReleaseError(st,p)?'':"));
+  assert.ok(index.includes('release=domain.profileReleaseError(st,p)'));
+  assert.ok(index.includes("+(!release?'<tg-button-row>"));
   const domain = require('../lib/domain');
   const now='2026-12-03T12:00:00Z', p={profile:'P1',customerExpiry:'2026-12-01',active:true};
   assert.equal(domain.profileReleaseError({originalExpiry:'2026-12-31',lifecycleStatus:'Active'},p,now),'');
