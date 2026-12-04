@@ -54,7 +54,7 @@ test('Reseller Rich Message menu includes Support while the persistent keyboard 
  assert.match(reseller,/if\(action==='support'\)[\s\S]*?editResellerRich\(ctx,'<h2>🛟 RESELLER SUPPORT/);
  assert.match(reseller,/bot\.hears\('🆘 SUPPORT'/);
  assert.doesNotMatch(reseller,/OPEN MINI APP SHOP/);
- assert.match(reseller,/setChatMenuButton\(\{chat_id:Number\(id\),menu_button:\{type:'commands'\}\}\)/);
+ assert.match(reseller,/async function sendResellerGreeting[\s\S]*?await updateResellerCommands\(id, r\)/);
 });
 
 test('Reseller order package preview and quantity changes remain in one Rich Message',()=>{

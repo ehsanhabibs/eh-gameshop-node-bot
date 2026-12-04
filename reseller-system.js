@@ -69,12 +69,17 @@ function tierPrice(reseller, product, basePrice) {
 
 function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, sendPreviewMessage, getCatalog = () => [], placeOrder = null, submitYoutubeRequest = null }) {
   const { Markup } = require('telegraf');
+  const { setChatCommandMenu } = require('./lib/telegram-command-menu');
   const styledCallback = (text, callback_data, style) => ({ text, callback_data, ...(style ? { style } : {}) });
   const flows = new Map();
   const directoryModes=new Map(),adjustmentLocks=new Set();
   const directoryMode=ctx=>directoryModes.get(String(ctx.from.id))||'recent';
   const homeMessageRefs = bot.__ehResellerHomeMessageRefs ||= new Map();
   const persist = () => saveData();
+  async function updateResellerCommands(id, reseller) {
+    const role = isAdmin({ from: { id } }) ? 'admin' : reseller.active ? 'reseller' : 'customer';
+    await setChatCommandMenu(bot.telegram, id, role).catch(error => console.error('Reseller command menu update failed:', error.message));
+  }
   async function editResellerRich(ctx,html,fallback='This Rich Message could not be updated.') {
     const messageId=ctx.callbackQuery?.message?.message_id;
     if(messageId){try{const sent=await ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:messageId,rich_message:{html}});homeMessageRefs.set(String(ctx.from.id),{chatId:ctx.chat.id,messageId:sent?.message_id||messageId});return sent;}catch(e){if(/message is not modified/i.test(e.message||'')){homeMessageRefs.set(String(ctx.from.id),{chatId:ctx.chat.id,messageId});return;}console.error('Reseller Rich Message edit failed:',e.message);}}
@@ -164,7 +169,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   }
   async function sendResellerGreeting(ctx,id,r,kind='JOINED') {
     try{
-      try{await bot.telegram.setChatMenuButton({chat_id:Number(id),menu_button:{type:'commands'}});}catch(menuError){console.error('Could not hide reseller Mini App menu button:',menuError.message);}
+      await updateResellerCommands(id, r);
       const sent=await bot.telegram.callApi('sendRichMessage',{chat_id:Number(id),rich_message:{html:resellerGreetingHtml(id,r)}});
       domain.trackTelegramMessage(r,{chatId:sent.chat.id,messageId:sent.message_id,kind:'reseller_profile'});await persist();return true;
     }catch(e){console.error('Reseller rich welcome message failed:',e.message);return false;}
@@ -394,7 +399,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   bot.action(/^rs:detail:(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await adminOnly(ctx))return;const id=ctx.match[1],page=resellerPageFor(id,directoryMode(ctx));if(!data.resellers?.[id])return ctx.answerCbQuery('Reseller not found',{show_alert:true});return editRichDirectory(ctx,resellerDetailHtml(id,page),'Reseller details are unavailable.');});
 
   // Persistent Reply Keyboard: each bottom-menu item opens its corresponding Telegram Rich Message screen.
-  bot.hears('🛒 ORDER NOW',async ctx=>{
+  async function openResellerOrder(ctx) {
     const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');
     if(!r.creditAuthorized)return sendResellerRich(ctx,'<h2>🛍️ RESELLER SHOP</h2><p>Credit purchasing is not enabled. Please contact EH Gameshop Admin.</p>');
     const all=(getCatalog()||[]).filter(p=>p.active!==false&&Number(tierPrice(r,p.name,Number(p.price||0)))>0);
@@ -402,7 +407,10 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const catalog=all.filter(p=>key(p)>=0),categories=['Amazon Prime','Crunchyroll','YouTube Premium','VPN'];
     flows.set(ctx.from.id,{mode:'resellerShop',step:'category',categories,catalog,quantity:1});
     return sendResellerRich(ctx,resellerOrderCategoriesHtml(),'Order categories are unavailable in this Telegram client.');
-  });
+  }
+  bot.hears('🛒 ORDER NOW', openResellerOrder);
+  bot.command('order', ctx => ctx.chat?.type === 'private' ? openResellerOrder(ctx) :
+    ctx.reply('Open a private chat with EH Gameshop and send /order.'));
   bot.hears('📦 MY ORDERS',async ctx=>{
     const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');
     const list=resellerOrders(data,ctx.from.id).slice().sort((a,b)=>new Date(b.createdAt||b.date||0)-new Date(a.createdAt||a.date||0)).slice(0,30),groups=new Map();
@@ -436,11 +444,21 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   bot.command('payment', async ctx => {if(ctx.chat?.type!=='private')return ctx.reply('Open a private chat with EH Gameshop and send /payment.');if(isAdmin(ctx)&&String(ctx.message?.text||'').trim().split(/\s+/)[1]?.toLowerCase()==='diff')return sendPaymentDiff(ctx);return sendPaymentCard(ctx);});
   bot.command('paymentcolors',async ctx=>{if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;return sendPaymentDiff(ctx);});
   bot.command('paymentdemo',async ctx=>{if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;return sendPaymentWidget(ctx);});
+  function beginDueClearance(ctx) {
+    const reseller = data.resellers?.[String(ctx.from.id)];
+    if (!reseller?.active) return ctx.reply('Active reseller access required.');
+    const due = domain.dueForReseller(data, ctx.from.id);
+    if (due <= 0) return ctx.reply('আপনার কোনো Outstanding Due নেই।');
+    flows.set(ctx.from.id, { mode: 'dueRequest', step: 'amount', due });
+    return ctx.reply(`🧾 <b>DUE CLEARANCE REQUEST</b>\nCurrent Due: <b>${money(due)}</b>\nকত টাকা পেমেন্ট করেছেন? Amount লিখুন:`, { parse_mode: 'HTML' });
+  }
+  bot.command('due', ctx => ctx.chat?.type === 'private' ? beginDueClearance(ctx) :
+    ctx.reply('Open a private chat with EH Gameshop and send /due.'));
   bot.command('reseller', async ctx => {
     flows.delete(ctx.from.id);
     const r = data.resellers[String(ctx.from.id)];
     if (!r || !r.active) return ctx.reply('Your Reseller access is not active. Please contact EH Gameshop Admin.');
-    try{await ctx.telegram.setChatMenuButton({chat_id:ctx.chat.id,menu_button:{type:'commands'}});}catch(e){console.error('Reseller Mini App menu button update failed:',e.message);}
+    if (ctx.chat?.type === 'private') await updateResellerCommands(ctx.from.id, r);
     await ctx.reply('🤝 EH Gameshop Reseller Home Menu',resellerHomeKeyboard());
     return sendResellerRich(ctx,resellerMenuHtml(r),'EH GAMESHOP RESELLER PANEL · Rich Message is unavailable.');
   });
@@ -532,7 +550,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     }
     if (['add', 'list', 'assign', 'special', 'addusers', 'adduid'].includes(action) || action.startsWith('userpage:') || action.startsWith('adduser:') || action.startsWith('listpage:') || action.startsWith('profile:') || action.startsWith('detail:') || action.startsWith('toggle:') || action.startsWith('credit:')) { if (!await adminOnly(ctx)) return; }
     if(action==='support'){const r=data.resellers[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');flows.delete(ctx.from.id);flows.set(ctx.from.id,{mode:'ticket',step:'order'});await editResellerRich(ctx,'<h2>🛟 RESELLER SUPPORT</h2><p>Send the Order ID you need help with in your next Telegram message.</p><p><i>Telegram Rich Messages cannot collect free text directly, so the Order ID is entered in the next chat message.</i></p><tg-button-row><tg-button type="callback_data" data="rs:menu" style="link">← BACK TO RESELLER MENU</tg-button></tg-button-row>');return ctx.reply('যে Order ID নিয়ে সমস্যা, সেটি পাঠাও:');}
-    if(action==='request'){const r=data.resellers[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');const due=domain.dueForReseller(data,ctx.from.id);if(due<=0)return ctx.reply('আপনার কোনো Outstanding Due নেই।');flows.set(ctx.from.id,{mode:'dueRequest',step:'amount',due});return ctx.reply(`🧾 <b>DUE CLEARANCE REQUEST</b>\nCurrent Due: <b>${money(due)}</b>\nকত টাকা পেমেন্ট করেছেন? Amount লিখুন:`,{parse_mode:'HTML'});}
+    if(action==='request')return beginDueClearance(ctx);
     if (action === 'add' || action === 'addusers' || action.startsWith('userpage:')) {
       const page = action.startsWith('userpage:') ? Math.max(0, Number(action.split(':')[1]) || 0) : 0;
       const html=addCandidatesHtml(page);
@@ -562,7 +580,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     }
     if(action.startsWith('toggle:')){
       const id=action.split(':')[1],r=data.resellers?.[id];if(!r)return ctx.reply('Reseller not found.');
-      r.active=!r.active;r.statusUpdatedAt=new Date().toISOString();r.statusUpdatedBy=String(ctx.from.id);await persist();await updateResellerGreeting(id,r);
+      r.active=!r.active;r.statusUpdatedAt=new Date().toISOString();r.statusUpdatedBy=String(ctx.from.id);await persist();await updateResellerCommands(id,r);await updateResellerGreeting(id,r);
       return editRichDirectory(ctx,resellerDirectoryHtml(resellerPageFor(id,directoryMode(ctx)),directoryMode(ctx)),'Account status updated. Reopen Reseller List to refresh.');
     }
     if(action==='menu'){const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});return editResellerRich(ctx,resellerMenuHtml(r));}
