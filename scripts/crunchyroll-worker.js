@@ -4,8 +4,12 @@ const path = require('node:path');
 const { browserStorage } = require('../hosted-worker/chrome-storage');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
+const loginOrigin = 'https://sso.crunchyroll.com';
+const loginPath = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome\/)?(?:login|signin)\/?$/i;
+const knownLogin = url => [origin, loginOrigin].includes(url.origin) && loginPath.test(url.pathname);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-const signedInUrl = url => url.origin === origin && !/^\/(?:login|signin)(?:\/|$)/.test(url.pathname);
+const signedInUrl = url => url.origin === origin &&
+  !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome\/)?(?:login|signin)(?:\/|$)/i.test(url.pathname);
 const chromeCrash = error => /(?:CHROME_TAB_CRASHED|page crashed|target crashed)/i.test(error?.message || '');
 
 function stopUnless(condition, code) {
@@ -329,12 +333,52 @@ function controller(page) {
     return readTile(name);
   }
 
+  async function renewDeleteSession(credentials) {
+    if (!knownLogin(new URL(page.url()))) {
+      stopUnless(await accountEmail() === credentials.email, 'ACCOUNT_EMAIL_MISMATCH');
+      await showManage();
+      await done.click();
+      await profilePicker.waitFor({ timeout: 6000 });
+      const logout = text(/^(?:log|sign) out$/i);
+      stopUnless(await logout.count() === 1, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+      await logout.click();
+      const signedOut = page.waitForURL(knownLogin, { timeout: 6000 }).then(() => true).catch(() => false);
+      const loginLink = page.getByRole('link', { name: /^(?:log|sign) in$/i }).filter({ visible: true }).first();
+      const signInAvailable = loginLink.waitFor({ timeout: 6000 }).then(() => true).catch(() => false);
+      stopUnless(await Promise.any([signedOut.then(ok => { if (!ok) throw Error(); return ok; }),
+        signInAvailable.then(ok => { if (!ok) throw Error(); return ok; })]).catch(() => false),
+      'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+    }
+    if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
+    const user = page.locator('input[type="email"], input[autocomplete="username"], input[name="email"]').filter({ visible: true });
+    const password = page.locator('input[type="password"]').filter({ visible: true });
+    await password.waitFor({ timeout: 6000 }).catch(() => {});
+    stopUnless(knownLogin(new URL(page.url())) && await user.count() === 1 && await password.count() === 1 &&
+      !/^just a moment/i.test(await page.title()) &&
+      !await page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"]').filter({ visible: true }).count(),
+    'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+    const submit = page.getByRole('button', { name: /^(?:log|sign) in$/i }).filter({ visible: true });
+    stopUnless(await submit.count() === 1, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+    const safeForm = await password.evaluate(input => {
+      if (!input.form) return true;
+      return ['https://www.crunchyroll.com', 'https://sso.crunchyroll.com'].includes(new URL(input.form.action, location.href).origin);
+    });
+    stopUnless(safeForm && knownLogin(new URL(page.url())), 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+    await user.fill(credentials.email);
+    await password.fill(credentials.password);
+    stopUnless(knownLogin(new URL(page.url())), 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+    await submit.click({ timeout: 5000 });
+    await page.waitForURL(signedInUrl, { timeout: 12000 }).catch(() => {});
+    stopUnless(signedInUrl(new URL(page.url())), 'CRUNCHYROLL_SIGN_IN_NOT_COMPLETED');
+  }
+
   async function replace(job, report = async () => {}) {
     const emit = async (code, target, name) => {
       try { await report({ code, profileId: target?.profileId, name }); }
       catch { console.error('PROGRESS_DELIVERY_FAILED', code); }
     };
     let sentMutation = false;
+    let rejectedDeleteTarget;
     let stage = 'VERIFY_ACCOUNT';
     try {
       stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
@@ -379,6 +423,11 @@ function controller(page) {
         await showManage();
       }
       if (remove) stopUnless(targets.every(target => !target.primary), 'PRIMARY_PROFILE_CANNOT_BE_REMOVED');
+      if (job.retryTarget) {
+        stopUnless(targets.length === 1 && !targets[0].adopted && !targets[0].primary &&
+          targets[0].route === job.retryTarget, 'REAUTH_DELETE_NOT_RETRIED');
+        await emit('retryDelete');
+      }
       for (const name of job.names) {
         stopUnless(await text(name).count() === Number(targets.some((t, index) => t.adopted && job.names[index] === name)),
           'NEW_NAME_ALREADY_EXISTS_ON_SITE');
@@ -432,9 +481,22 @@ function controller(page) {
           await guard();
           stage = 'SEND_DELETE_CONFIRMATION';
           sentMutation = true;
+          const deleteResponse = page.waitForResponse(response => {
+            const url = new URL(response.url());
+            return url.origin === origin && response.request().method() === 'DELETE' &&
+              url.pathname === '/accounts/v1/me/multiprofile/' + target.route.split('/').at(-1);
+          }, { timeout: 10000 }).catch(() => null);
           await confirm.click({ timeout: 8000 });
           stage = 'WAIT_DELETE_DIALOG_CLOSE';
-          await waitForDeleteResult(dialog);
+          try { await waitForDeleteResult(dialog); }
+          catch (error) {
+            const response = await deleteResponse;
+            if (response?.status() === 401 && targets.length === 1) {
+              rejectedDeleteTarget = target.route;
+              error.message = 'SITE_DELETE_AUTH_REQUIRED';
+            }
+            throw error;
+          }
           stage = 'VERIFY_PROFILE_REMOVAL';
           await showManage();
           stopUnless(await text(oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
@@ -467,11 +529,11 @@ function controller(page) {
       }
       const diagnostic = error.diagnostic || (sentMutation && /^(SEND_DELETE_CONFIRMATION|WAIT_DELETE_DIALOG_CLOSE)$/.test(stage)
         ? await captureDeleteFeedback().catch(() => ({})) : {});
-      return { outcome: sentMutation ? 'review' : 'stopped', reason, ...diagnostic };
+      return { outcome: sentMutation ? 'review' : 'stopped', reason, ...diagnostic, ...(rejectedDeleteTarget ? { rejectedDeleteTarget } : {}) };
     }
   }
 
-  return { accountEmail, checkProfileReview, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
+  return { accountEmail, checkProfileReview, renewDeleteSession, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
     selectPinnedProfile, hasCrashed: () => tabCrashed };
 }
 
@@ -510,7 +572,7 @@ async function run() {
       response = await fetch(new URL('/api/cr-worker/' + action, base), {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
-          ...(pinBridge && ['profile-options', 'profile-pin'].includes(action) ? { 'X-Cr-Profile-Bridge': pinBridge } : {}) },
+          ...(pinBridge && ['profile-options', 'profile-pin', 'delete-reauth'].includes(action) ? { 'X-Cr-Profile-Bridge': pinBridge } : {}) },
         body: JSON.stringify(body)
       });
     } catch { throw Error('WORKER_NETWORK_FAILED'); }
@@ -521,7 +583,7 @@ async function run() {
   let session = controller(page);
   const once = process.argv.includes('--once');
   const autoSelect = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT && !once);
-  async function confirmAccount(waitForUser = true) {
+  async function confirmAccount(waitForUser = true, avoidProfile = '') {
     let waiting;
     let attemptedSelection = false;
     let pinResult;
@@ -537,8 +599,9 @@ async function run() {
         if (!signIn && autoSelect && !attemptedSelection) {
           attemptedSelection = true;
           const options = await post('profile-options', {});
-          const { names } = options;
-          if (Array.isArray(names) && await session.selectUnlockedProfile(names)) continue;
+          if (Array.isArray(options.names)) options.names = options.names.filter(name => name !== avoidProfile);
+          if (Array.isArray(options.pinned)) options.pinned = options.pinned.filter(name => name !== avoidProfile);
+          if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) continue;
           if (pinBridge && Array.isArray(options.pinned) && Array.isArray(options.roster)) {
             try {
               pinResult = await session.selectPinnedProfile(options, primaryPin, async profile =>
@@ -630,6 +693,26 @@ async function run() {
         return post('progress', { id: job.id, ...step });
       };
       let result = await session.replace(job, report);
+      if (!once && !draining && pinBridge && expectedEmail === job.email && job.claimId &&
+          result.reason === 'SITE_DELETE_AUTH_REQUIRED' && result.rejectedDeleteTarget) {
+        const original = result;
+        try {
+          const credentials = await post('delete-reauth', { id: job.id, claimId: job.claimId });
+          stopUnless(credentials.email === job.email && typeof credentials.password === 'string', 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+          await report({ code: 'reauthenticating' });
+          await session.renewDeleteSession(credentials);
+          await confirmAccount(false, job.targets[0].liveName || job.targets[0].oldName);
+          await report({ code: 'reauthenticated' });
+          const retried = await session.replace({ ...job, retryTarget: original.rejectedDeleteTarget }, report);
+          result = retried.outcome === 'stopped'
+            ? { ...original, reason: 'REAUTH_DELETE_NOT_RETRIED' }
+            : retried;
+        } catch (error) {
+          const reason = error.message === 'CRUNCHYROLL_SIGN_IN_NOT_COMPLETED' ? error.message : 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED';
+          result = { ...original, reason };
+        }
+      }
+      delete result.rejectedDeleteTarget;
       let repaired = false;
       if (result.outcome === 'stopped' && result.reason === 'CHROME_TAB_CRASHED') {
         try {
