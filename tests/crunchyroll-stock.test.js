@@ -326,7 +326,17 @@ test('stock button and /rep share the current email and wait for verified worker
     await commands.get('prrmv')(ctx);
     assert.match(messages.at(-1)[0], /স্লট 2 · Nova/);
     await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const firstClaim = (await call('claim', renameClaim, scoped)).body.job;
+    const waiting = { id: firstClaim.id, claimId: firstClaim.claimId, outcome: 'waiting', reason: 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED' };
+    assert.equal((await call('result', waiting, scoped)).body.status, 'queued');
+    assert.equal((await call('result', waiting, scoped)).body.status, 'queued');
+    assert.equal(account.profiles.find(p => p.id === profileId).reservedForItemId, firstClaim.id);
     const rejected = (await call('claim', renameClaim, scoped)).body.job;
+    assert.equal(rejected.id, firstClaim.id);
+    assert.notEqual(rejected.claimId, firstClaim.claimId);
+    assert.equal((await call('result', waiting, scoped)).body.status, 'running');
+    await call('progress', { id: rejected.id, code: 'deleting', profileId }, scoped);
+    assert.equal((await call('result', { ...waiting, claimId: rejected.claimId }, scoped)).code, 400);
     const deleteScreenshot = Buffer.from([255, 216, 255, 224, 255, 217]).toString('base64');
     const failedDelete = { id: rejected.id, outcome: 'review', reason: 'SITE_DELETE_REJECTED', deleteScreenshot };
     await call('result', failedDelete, scoped);
