@@ -8,11 +8,14 @@ const { createInterface } = require('node:readline');
 const { join } = require('node:path');
 const { createProxyServer } = require('http-proxy');
 const { scopedEmail, maskEmail } = require('../scripts/crunchyroll-worker');
+const { comparisonWebPort } = require('./chrome-comparison');
 
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
 const cookieName = '__Host-crdesktop';
 const cookieLifetime = 12 * 60 * 60;
 const desktopPath = '/vnc.html?autoconnect=1&resize=scale&path=websockify';
+const comparisonSocketPath = '/websockify-comparison';
+const comparisonViewer = '/vnc.html?autoconnect=1&resize=scale&path=websockify-comparison';
 const viewerLinks = [
   ['noVNC HTML5 · Connect চাপো', '/vnc.html?autoconnect=0&resize=scale&path=websockify'],
   ['noVNC Auto · সরাসরি খুলবে', desktopPath],
@@ -313,8 +316,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (comparison && req.method === 'POST' && route === '/chrome-comparison/open') {
         if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown) return redirect(res);
-        comparison.start();
-        return redirect(res, desktopPath);
+        if (!await comparison.start()) {
+          return html(res, 503, '<h1>Chrome .88 টেস্ট খোলা যায়নি</h1><p>একটু পরে ড্যাশবোর্ড থেকে আবার চেষ্টা করো।</p><a href="/">ড্যাশবোর্ডে ফেরো</a>');
+        }
+        return redirect(res, comparisonViewer);
       }
       if (comparison && req.method === 'POST' && route === '/chrome-comparison/close') {
         comparison.stop();
@@ -412,13 +417,20 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   });
 
   server.on('upgrade', (req, socket, head) => {
-    if (req.url?.split('?')[0] !== '/websockify' || !readSession(req) ||
+    const path = req.url?.split('?')[0];
+    const useComparison = path === comparisonSocketPath;
+    if ((!useComparison && path !== '/websockify') || !readSession(req) ||
       req.headers.origin !== 'https://' + req.headers.host) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
+    if (useComparison && comparison?.status() !== 'open') {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
     delete req.headers.cookie;
-    proxy.ws(req, socket, head);
+    if (useComparison) proxy.ws(req, socket, head, { target: `http://127.0.0.1:${comparisonWebPort}` });
+    else proxy.ws(req, socket, head);
   });
 
   async function resumeSavedKey() {
