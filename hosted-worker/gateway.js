@@ -103,7 +103,8 @@ function startGateway({ chromeDir, health, desktop = () => 'DESKTOP_RUNNING', po
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Referrer-Policy', 'no-referrer');
+    // Chrome must send its origin on same-site form submissions. Keep referrers off other sites.
+    res.setHeader('Referrer-Policy', 'same-origin');
     void (async () => {
       const route = new URL(req.url, 'http://localhost').pathname;
       if (route === '/health' && req.method === 'GET') {
@@ -116,8 +117,7 @@ function startGateway({ chromeDir, health, desktop = () => 'DESKTOP_RUNNING', po
         return res.end(state);
       }
       if (req.method === 'POST' && req.headers.origin && req.headers.origin !== 'https://' + req.headers.host) {
-        res.writeHead(403);
-        return res.end();
+        return html(res, 403, '<h1>Chrome runner</h1><p>এই পেজ থেকে ফর্ম জমা দেওয়া যায়নি। ড্যাশবোর্ড আবার খুলে চেষ্টা করো।</p><a href="/">ড্যাশবোর্ড খোলো</a>');
       }
       if (route === '/login' && req.method === 'POST') {
         if (pendingLogin >= 4) return login(res, 429, 'একটু পরে আবার চেষ্টা করো।');
