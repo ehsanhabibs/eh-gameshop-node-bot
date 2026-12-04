@@ -308,6 +308,11 @@ function controller(page) {
       stopUnless(count <= 1, 'DUPLICATE_OLD_PROFILE_NAME');
       const replacement = job.names[0];
       stopUnless(!replacement || replacement === oldName || !await text(replacement).count(), 'REPLACEMENT_NAME_ALREADY_EXISTS');
+      if (job.reviewMode === 'rename-unconfirmed') {
+        stopUnless(count === 1, 'ORIGINAL_PROFILE_NAME_NOT_VERIFIED');
+        await readTile(oldName);
+        return { outcome: 'present' };
+      }
       if (count === 0) return { outcome: 'missing' };
       const profile = await readTile(oldName);
       stopUnless(!profile.primary, 'PRIMARY_PROFILE_NOT_DELETABLE');
@@ -379,7 +384,10 @@ function controller(page) {
   async function replace(job, report = async () => {}) {
     const emit = async (code, target, name) => {
       try { await report({ code, profileId: target?.profileId, name }); }
-      catch { console.error('PROGRESS_DELIVERY_FAILED', code); }
+      catch {
+        if (job.claimId && ['adding', 'renaming', 'deleting'].includes(code)) throw Error('WORKER_PROGRESS_NOT_CONFIRMED');
+        console.error('PROGRESS_DELIVERY_FAILED', code);
+      }
     };
     let sentMutation = false;
     let rejectedDeleteTarget;
@@ -462,6 +470,7 @@ function controller(page) {
           stage = 'SAVE_PROFILE_NAME';
           await field.fill(name);
           await guard();
+          await emit('renaming', target, name);
           sentMutation = true;
           await save.click();
           await showManage();
@@ -681,7 +690,7 @@ async function run() {
     }
     waitingForStorage = false;
     if (expectedEmail && confirmedEmail && !once) {
-      const { pending } = await post('queue', { version: 7 });
+      const { pending } = await post('queue', { version: 8 });
       if (!pending) {
         console.log('QUEUE_CHECK_OK');
         if (!draining) await delay(5000);
@@ -691,7 +700,7 @@ async function run() {
     const email = await checkAccount();
     confirmedEmail = email;
     claimOrJobInProgress = true;
-    const { job } = await post('claim', { email, version: 7 });
+    const { job } = await post('claim', { email, version: 8 });
     if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
     console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
     if (job) {
@@ -707,7 +716,7 @@ async function run() {
       let progressReported = false;
       const report = step => {
         progressReported = true;
-        return post('progress', { id: job.id, ...step });
+        return post('progress', { id: job.id, claimId: job.claimId, ...step });
       };
       let result = await session.replace(job, report);
       if (!once && !draining && pinBridge && expectedEmail === job.email && job.claimId &&
@@ -750,7 +759,7 @@ async function run() {
       let finalStatus;
       for (let attempt = 1; ; attempt++) {
         try {
-          const { status } = await post('result', { id: job.id, ...result });
+          const { status } = await post('result', { id: job.id, claimId: job.claimId, ...result });
           finalStatus = status;
           console.log(job.id, status, result.reason || '');
           break;
