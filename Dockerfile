@@ -19,6 +19,7 @@ COPY hosted-worker/package*.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
 COPY hosted-worker/ /app/hosted-worker/
 RUN node /app/hosted-worker/fix-novnc-touch.js /usr/share/novnc/core/input/gesturehandler.js
+RUN cat /app/hosted-worker/mobile-view.css >> /usr/share/novnc/app/styles/base.css
 COPY scripts/crunchyroll-worker.js /app/scripts/crunchyroll-worker.js
 ENV HOME=/data/home DISPLAY=:99 PORT=8080
 EXPOSE 8080

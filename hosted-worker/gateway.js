@@ -89,6 +89,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let chromeEmail = '';
   let restart;
   let pendingLogin = 0;
+  let checkingQueue = false;
+  let lastWakeAttempt = 0;
+  let stopGeneration = 0;
 
   function readSession(req) {
     const cookie = (req.headers.cookie || '').match(new RegExp('(?:^|;\\s*)' + cookieName + '=([a-f0-9]{64})'))?.[1];
@@ -131,6 +134,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   function stopRunner() {
     writePrivateFile(pausedFile, 'paused\n');
     paused = true;
+    stopGeneration++;
     clearTimeout(restart);
     if (!worker) { status = 'STOPPED'; return; }
     stoppingWorker = true;
@@ -195,7 +199,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           }
         } catch (error) { console.error('Could not restart Chrome:', error.code); }
       }
-      if (/^WORKER_STOPPED WORKER_(?:HTTP_5\d\d|NETWORK_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
+      if (!paused && !switching && !shuttingDown && /^WORKER_STOPPED (?:CHECK_CHROME_SESSION_AND_WORKER_SETTINGS|CHROME_TAB_CRASHED|CHROME_TAB_RECOVERY_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
+      else if (/^WORKER_STOPPED WORKER_(?:HTTP_5\d\d|NETWORK_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
       else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'WAITING_FOR_CHROME_STORAGE'].includes(status) ||
         status.startsWith('WAITING_FOR_CRUNCHYROLL_')) status = 'WORKER_STOPPED';
     });
@@ -204,7 +209,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   function statusInfo(key) {
     const info = {
       STOPPING_AFTER_CURRENT_JOB: 'চলতি কাজ শেষ হলে runner থামবে।',
-      STOPPED: paused ? 'Runner থেমেছে। এখান থেকে অন্য অ্যাকাউন্টে যেতে পারো।' : '',
+      STOPPED: paused ? 'Runner থেমেছে। এই Stock-এ নতুন কাজ বা যাচাই দিলেই আবার চালু হবে।' : '',
       SWITCHING_ACCOUNT: 'নতুন অ্যাকাউন্টের Chrome খোলা হচ্ছে।',
       WAITING_FOR_CRUNCHYROLL_PROFILE: 'Crunchyroll লগইন আছে। Chrome ডেস্কটপে একটি প্রোফাইল বেছে নাও। PIN চাইলে সেখানে দাও। তারপর runner নিজেই কিউ দেখবে।',
       WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE: 'বটের Stock তালিকায় মেলে এমন PIN-ছাড়া প্রোফাইল খুলতে পারেনি। একটি PIN-ছাড়া প্রোফাইল থাকলে পরেরবার runner নিজেই সেটি খুলতে পারবে।',
@@ -275,6 +280,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (route === '/ready' && req.method === 'GET') {
         const state = desktop();
         const space = storage();
+        if (comparison?.deploymentCheck) res.setHeader('X-Chrome-88-Check', comparison.deploymentCheck());
         res.setHeader('X-Runner-Storage', !space ? 'unknown' : space.low ? 'low' : 'normal');
         res.writeHead(state === 'DESKTOP_RUNNING' ? 200 : 503);
         return res.end(state);
@@ -315,7 +321,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return res.end(JSON.stringify(statusInfo(session.key)));
       }
       if (comparison && req.method === 'POST' && route === '/chrome-comparison/open') {
-        if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown) return redirect(res);
+        if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown) {
+          return html(res, 503, '<p>ডেস্কটপ এখনও প্রস্তুত হচ্ছে। ড্যাশবোর্ডে DESKTOP_RUNNING দেখালে .88 টেস্ট খোলো।</p><a href="/">ড্যাশবোর্ড খোলো</a>');
+        }
         if (!await comparison.start()) {
           const failure = comparison.failure?.();
           const code = typeof failure === 'string' && /^[A-Z][A-Z0-9_]{0,48}$/.test(failure) ? failure : 'COMPARISON_START_FAILED';
@@ -392,7 +400,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           '<p><a href="/viewer">Chrome ডেস্কটপের ভিউ বেছে নাও</a></p>' +
           (comparison ? '<form method="post" action="/chrome-comparison/open" target="_blank"><button>Chrome .88 টেস্ট খোলো</button></form>' +
             '<form method="post" action="/chrome-comparison/close"><button>Chrome .88 টেস্ট বন্ধ করো</button></form>' +
-            '<p>Chrome .88-এ আলাদা প্রোফাইল খোলে। ২০ মিনিট পরে টেস্ট ব্রাউজার বন্ধ হয়।</p>' +
+            '<p>প্রথমে About Version খুলবে। ওই উইন্ডোর ঠিকানার ঘরে crunchyroll.com লিখে টেস্ট করো। ২০ মিনিট পরে টেস্ট ব্রাউজার বন্ধ হয়।</p>' +
             (comparison.status() === 'failed' ? '<p>টেস্ট Chrome খোলা যায়নি।</p>' : '') : '') +
           '<form id="start-worker" method="post" action="/start"' + (info.canStart ? '' : ' hidden') + '><button>Start runner</button></form>' +
           '<form id="stop-worker" method="post" action="/stop"' + (info.canStop ? '' : ' hidden') + '><button>Stop runner</button></form>' +
@@ -451,6 +459,33 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }
   }
 
+  // A stopped child cannot poll Telegram. Peek without claiming, even after a dashboard stop.
+  async function wakeForCommand() {
+    if (worker || stoppingWorker || switching || shuttingDown || checkingQueue || desktop() !== 'DESKTOP_RUNNING') return;
+    checkingQueue = true;
+    try {
+      const key = fs.readFileSync(keyFile, 'utf8').trim();
+      const pauseTime = paused ? Math.floor(fs.statSync(pausedFile).mtimeMs) : 0;
+      const generation = stopGeneration;
+      const checkedAt = Date.now();
+      const response = await fetch(botUrl + '/api/cr-worker/queue', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: 8, after: Math.max(pauseTime, lastWakeAttempt) })
+      });
+      if (!response.ok || !(await response.json()).pending || worker || stoppingWorker || switching || shuttingDown) return;
+      if (generation !== stopGeneration) return;
+      lastWakeAttempt = checkedAt;
+      fs.rmSync(pausedFile, { force: true });
+      paused = false;
+      launch(key);
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.warn('Queue wake check failed:', error.code || error.name);
+    } finally { checkingQueue = false; }
+  }
+  const wakeTimer = setInterval(wakeForCommand, 10000);
+  wakeTimer.unref();
+
   server.listen(port, '0.0.0.0', () => {
     console.log('Protected Chrome dashboard is listening');
     try {
@@ -469,7 +504,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       console.error('Worker account could not be restored:', error.code);
     }
   });
-  server.on('close', () => { clearTimeout(restart); worker?.kill('SIGTERM'); proxy.close(); });
+  server.on('close', () => { clearInterval(wakeTimer); clearTimeout(restart); worker?.kill('SIGTERM'); proxy.close(); });
   server.drainWorker = () => {
     shuttingDown = true;
     clearTimeout(restart);

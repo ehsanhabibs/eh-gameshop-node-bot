@@ -1,0 +1,20 @@
+/* Keep the VNC canvas and pointer coordinates at their native scale. */
+@media (pointer: coarse) and (max-width: 1024px), (max-width: 600px) {
+  #noVNC_control_bar .noVNC_scroll { padding: 0 4px; max-height: 100dvh; }
+  #noVNC_control_bar .noVNC_logo { font-size: 10px; }
+  #noVNC_control_bar input.noVNC_button {
+    box-sizing: border-box;
+    width: 30px;
+    height: 30px;
+    margin: 5px 0;
+    padding: 3px;
+  }
+  #noVNC_control_bar .noVNC_panel {
+    box-sizing: border-box;
+    max-height: 100dvh;
+    max-width: calc(100vw - 48px);
+    padding: 6px;
+  }
+  #noVNC_control_bar .noVNC_panel.noVNC_open { transform: translateX(46px); }
+  .noVNC_right #noVNC_control_bar .noVNC_panel.noVNC_open { transform: translateX(-46px); }
+}

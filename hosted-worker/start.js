@@ -158,6 +158,7 @@ async function main() {
       probe = 'HTTP_' + response.status;
       const version = response.ok && await response.json();
       if (version?.webSocketDebuggerUrl && version.Browser) {
+        await comparison.checkDeployment();
         desktopStatus = 'DESKTOP_RUNNING';
         return;
       }

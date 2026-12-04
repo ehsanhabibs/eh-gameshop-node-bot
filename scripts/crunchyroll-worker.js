@@ -310,15 +310,14 @@ function controller(page) {
       stopUnless(!replacement || replacement === oldName || !await text(replacement).count(), 'REPLACEMENT_NAME_ALREADY_EXISTS');
       if (job.reviewMode === 'rename-unconfirmed') {
         stopUnless(count === 1, 'ORIGINAL_PROFILE_NAME_NOT_VERIFIED');
-        await readTile(oldName);
         return { outcome: 'present' };
       }
       if (count === 0) return { outcome: 'missing' };
-      const profile = await readTile(oldName);
-      stopUnless(!profile.primary, 'PRIMARY_PROFILE_NOT_DELETABLE');
+      // Seeing the unique old name only cancels the previous job and releases its reservation.
       return { outcome: 'present' };
     } catch (error) {
-      const reason = /^[A-Z][A-Z0-9_]{0,55}$/.test(error.message) ? error.message : 'CHECK_MANAGE_PROFILES_FAILED';
+      const reason = tabCrashed || chromeCrash(error) ? 'CHROME_TAB_CRASHED' :
+        /^[A-Z][A-Z0-9_]{0,55}$/.test(error.message) ? error.message : 'CHECK_MANAGE_PROFILES_FAILED';
       return { outcome: 'uncertain', reason };
     }
   }
@@ -705,7 +704,13 @@ async function run() {
     console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
     if (job) {
       if (job.mode === 'review-check') {
-        const result = await session.checkProfileReview(job);
+        let result = await session.checkProfileReview(job);
+        if (result.reason === 'CHROME_TAB_CRASHED') {
+          try {
+            await recoverTab();
+            result = await session.checkProfileReview(job);
+          } catch { result = { outcome: 'uncertain', reason: 'CHROME_TAB_RECOVERY_FAILED' }; }
+        }
         await post('review-result', { id: job.id, checkId: job.checkId, ...result });
         console.log('DELETION_REVIEW_CHECKED', result.outcome, result.reason || '');
         ready = false;
