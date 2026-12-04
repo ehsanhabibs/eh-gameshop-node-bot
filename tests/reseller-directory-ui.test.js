@@ -30,7 +30,7 @@ test('Reseller Telegram checkout uses Rich Message quantity stepper and explicit
  assert.match(reseller,/rs:qty:minus/);
  assert.match(reseller,/rs:qty:plus/);
  assert.match(reseller,/rs:confirm/);
- assert.match(reseller,/deliveryMode:'Auto'/);
+ assert.match(reseller,/deliveryMode:manual\?'Manual':'Auto'/);
 });
 
 test('Reseller pending text flow is cancelled by new menu/actions and commands',()=>{

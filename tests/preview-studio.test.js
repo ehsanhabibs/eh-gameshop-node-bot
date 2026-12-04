@@ -77,7 +77,7 @@ test('Starter preview JSON is synchronized and delivery templates do not expose 
 test('Extra Days stays Admin-only across profile, order and search API projections',()=>{
  assert.match(index,/if\(admin\)\{row\.extraDaysRequired=p\.extraDaysRequired/);
  assert.match(index,/function clientSafeOrder\(order,admin=false,includeCustomerDelivery=false\)/);
- assert.match(index,/for\(const key of \["extraDaysRequired","accountPassword","accountEmail","stockId","stockProfileId"\]\)delete row\[key\]/);
+ assert.match(index,/for\(const key of \["extraDaysRequired","accountPassword","accountEmail","stockId","stockProfileId","directDelivery"\]\)delete row\[key\]/);
  assert.match(index,/rows\.map\(o=>\{const safeOrder=clientSafeOrder\(o,admin,!admin&&!r\?\.active\)/);
  assert.match(portal,/me\?\.role==='admin'\?`<div class="row"><span>Extra Days Required/);
 });
