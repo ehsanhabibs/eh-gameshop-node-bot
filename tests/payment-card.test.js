@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {paymentCard,sendPaymentCard,paymentNumbers}=require('../lib/v1216-corrections');
-test('stacked payment card highlights method headings and copies only each configured number',()=>{
+test('payment card displays plain method headings and copies only each configured number',()=>{
  const numbers=paymentNumbers({BKASH_NUMBER:' 01700000000 ',NAGAD_NUMBER:'01800000000',ROCKET_NUMBER:'019000000000'});
  const card=paymentCard(numbers);
  const copy=[...card.html.matchAll(/<tg-button type="copy_text" text="([^"]+)">([^<]+)<\/tg-button>/g)].map(m=>[m[1],m[2]]);
@@ -9,13 +9,13 @@ test('stacked payment card highlights method headings and copies only each confi
  assert.deepEqual(card.keyboard.map(r=>r[0].copy_text.text),Object.values(numbers));
  assert.doesNotMatch(card.html,/language-json/);
  assert.doesNotMatch(card.html,/<table\b/);
- const meta=card.html.match(/<blockquote>[\s\S]*?<\/blockquote>/)[0];
+ const meta=[...card.html.matchAll(/<blockquote>[\s\S]*?<\/blockquote>/g)].map(m=>m[0]).join('');
  assert.ok(meta.includes('ᴄᴄᴏᴜɴᴛ ᴛʏᴘᴇ'));
- assert.ok(meta.includes('<mark>Personal Number</mark>'));
- assert.ok(meta.includes('<mark>Send Money</mark>'));
+ assert.ok(meta.includes('<b>Personal Number</b>'));
+ assert.ok(meta.includes('<b>Send Money</b>'));
  for(const n of Object.values(numbers))assert.ok(!meta.includes(n));
  assert.ok(card.html.includes('Personal Number'));
- assert.ok(card.html.includes('<mark>Send Money</mark>'));
+ assert.ok(card.html.includes('<b>Send Money</b>'));
  assert.ok(card.fallback.includes('Personal Number'));
  assert.ok(card.fallback.includes('Send Money'));
  const diff=card.html.match(/<pre><code class="language-diff">([\s\S]*?)<\/code><\/pre>/)[1];
@@ -25,10 +25,15 @@ test('stacked payment card highlights method headings and copies only each confi
  assert.ok(diff.includes('+ Copy your Transaction ID'));
  assert.ok(card.fallback.includes('copy your Transaction ID'));
  for(const n of Object.values(numbers))assert.ok(!diff.includes(n));
- assert.deepEqual([...card.html.matchAll(/<mark>([^<]+)<\/mark>/g)].map(m=>m[1]),['Personal Number','Send Money']);
- assert.equal((card.html.match(/<tg-button-row align="center">/g)||[]).length,6);
- assert.deepEqual([...card.html.matchAll(/<tg-button type="disabled" style="link">([^<]+)<\/tg-button>/g)].map(m=>m[1]),['🩷 bKash','🟠 Nagad','🟣 Rocket']);
- for(const n of Object.values(numbers))assert.ok(![...card.html.matchAll(/<mark>([^<]+)<\/mark>/g)].some(m=>m[1].includes(n)));
+ assert.doesNotMatch(card.html,/<mark>|type="disabled"/);
+ assert.equal((card.html.match(/<tg-button-row>/g)||[]).length,3);
+ assert.equal((card.html.match(/<blockquote>/g)||[]).length,2);
+ const shared=paymentCard({bKash:'01700000000',Nagad:'01700000000',Rocket:'01700000000'});
+ assert.equal(shared.keyboard.length,1);
+ assert.equal((shared.html.match(/type="copy_text"/g)||[]).length,1);
+ assert.ok(shared.html.includes('🩷 bKash　🟠 Nagad　🟣 Rocket'));
+ assert.ok(shared.html.includes('Same receiver number for all listed methods'));
+ assert.equal(shared.keyboard[0][0].copy_text.text,'01700000000');
  assert.ok(!paymentCard({bKash:'01700000000'}).html.includes('Rocket'));
  assert.equal(paymentCard({}).keyboard.length,0);
  assert.ok(paymentCard({bKash:'<x>&"'}).html.includes('&lt;x&gt;&amp;&quot;'));
