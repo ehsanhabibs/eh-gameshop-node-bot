@@ -134,6 +134,73 @@ function controller(page) {
     return { route, primary: await deleteProfile.count() === 0 };
   }
 
+  async function enterProfilePin(pin) {
+    const dialog = page.getByRole('dialog').filter({ hasText: /\bpin\b/i, visible: true });
+    const oneDialog = await dialog.count() === 1;
+    const scope = oneDialog ? dialog : page;
+    const inputs = scope.locator('input[inputmode="numeric"], input[type="password"], input[type="number"], input[maxlength="1"], input[maxlength="4"]')
+      .filter({ visible: true });
+    const count = await inputs.count();
+    if (count !== 1 && count !== 4) return 'form';
+    await guard();
+    if (count === 1) await inputs.fill(pin);
+    else for (let i = 0; i < 4; i++) await inputs.nth(i).fill(pin[i]);
+    const rejected = page.getByText(/(?:incorrect|wrong|invalid)\s+(?:profile\s+)?pin|pin\s+(?:is\s+)?(?:incorrect|wrong|invalid)/i)
+      .filter({ visible: true });
+    await delay(600);
+    if (await rejected.count()) return 'rejected';
+    if (await pinPrompt.count()) {
+      const submit = scope.getByRole('button', { name: /^(?:continue|unlock(?: profile)?|confirm(?: pin)?|submit(?: pin)?|enter(?: pin)?)$/i })
+        .filter({ visible: true });
+      if (await submit.count() === 1) await submit.click();
+    }
+    for (let i = 0; i < 25; i++) {
+      if (await rejected.count()) return 'rejected';
+      if (!await profileGate.count()) return 'selected';
+      await delay(200);
+    }
+    return 'form';
+  }
+
+  async function selectPinnedProfile({ roster, pinned }, primaryPin, fetchPin) {
+    await guard();
+    if (await pinPrompt.count()) {
+      await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded' });
+      await guard();
+      await profilePicker.waitFor({ timeout: 5000 }).catch(() => {});
+    }
+    if (await pinPrompt.count() || !await profilePicker.count()) return 'unmatched';
+    if (!Array.isArray(roster) || !roster.length || roster.length > 5 || new Set(roster).size !== roster.length) return 'unmatched';
+    for (const name of roster) if (typeof name !== 'string' || !name || await text(name).count() !== 1) return 'unmatched';
+    let profile = pinned.find(name => roster.includes(name));
+    let isPrimary = false;
+    if (/^\d{4}$/.test(primaryPin)) {
+      const manageButton = text(/^manage profiles$/i);
+      if (await manageButton.count() === 1) {
+        await manageButton.click();
+        await showManage();
+        for (const name of roster) {
+          const candidate = await readTile(name);
+          if (candidate.primary) { profile = name; isPrimary = true; break; }
+        }
+        await showManage();
+        await done.click();
+        await profilePicker.waitFor();
+      }
+    }
+    if (!profile || await text(profile).count() !== 1) return 'unmatched';
+    const pin = isPrimary ? primaryPin : await fetchPin(profile);
+    if (!/^\d{4}$/.test(pin)) return 'unmatched';
+    await guard();
+    await text(profile).click();
+    for (let i = 0; i < 20; i++) {
+      if (await pinPrompt.count()) return enterProfilePin(pin);
+      if (!await profilePicker.count()) { await delay(400); if (!await profileGate.count()) return 'selected'; }
+      await delay(200);
+    }
+    return 'form';
+  }
+
   async function createProfile(name, beforeSubmit) {
     await done.click();
     await text(/^who['’]s going on an adventure\?$/i).waitFor();
@@ -276,7 +343,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, replace, needsProfile, waitForProfile, waitForSignIn, selectUnlockedProfile };
+  return { accountEmail, replace, needsProfile, waitForProfile, waitForSignIn, selectUnlockedProfile, selectPinnedProfile };
 }
 
 function scopedEmail(token) {
@@ -296,6 +363,8 @@ function maskEmail(email) {
 async function run() {
   const base = new URL(process.env.CRUNCHYROLL_BOT_URL || '');
   const token = process.env.CRUNCHYROLL_WORKER_TOKEN || '';
+  const pinBridge = process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE || '';
+  const primaryPin = process.env.CRUNCHYROLL_PRIMARY_PROFILE_PIN || '';
   stopUnless(base.protocol === 'https:' && token.length >= 32, 'SET_HTTPS_BOT_URL_AND_WORKER_TOKEN');
   const expectedEmail = scopedEmail(token);
   let draining = false;
@@ -311,7 +380,8 @@ async function run() {
     try {
       response = await fetch(new URL('/api/cr-worker/' + action, base), {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
+          ...(pinBridge && ['profile-options', 'profile-pin'].includes(action) ? { 'X-Cr-Profile-Bridge': pinBridge } : {}) },
         body: JSON.stringify(body)
       });
     } catch { throw Error('WORKER_NETWORK_FAILED'); }
@@ -324,6 +394,7 @@ async function run() {
   async function confirmAccount() {
     let waiting;
     let attemptedSelection = false;
+    let pinResult;
     for (;;) {
       try {
         const email = await session.accountEmail();
@@ -335,11 +406,24 @@ async function run() {
         const signIn = error.message === 'SIGN_IN_REQUIRED';
         if (!signIn && autoSelect && !attemptedSelection) {
           attemptedSelection = true;
-          const { names } = await post('profile-options', {});
+          const options = await post('profile-options', {});
+          const { names } = options;
           if (Array.isArray(names) && await session.selectUnlockedProfile(names)) continue;
+          if (pinBridge && Array.isArray(options.pinned) && Array.isArray(options.roster)) {
+            try {
+              pinResult = await session.selectPinnedProfile(options, primaryPin, async profile =>
+                (await post('profile-pin', { profile })).pin || '');
+            } catch (error) {
+              if (error.name !== 'TimeoutError' && !['STOCK_PROFILE_NOT_FOUND_ON_SITE', 'EDIT_TARGET_MISMATCH'].includes(error.message)) throw error;
+              pinResult = 'unmatched';
+            }
+            if (pinResult === 'selected') continue;
+          }
         }
         const status = signIn ? 'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : autoSelect ?
-          'WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE' : 'WAITING_FOR_CRUNCHYROLL_PROFILE';
+          ({ rejected: 'WAITING_FOR_CRUNCHYROLL_CORRECT_PIN', form: 'WAITING_FOR_CRUNCHYROLL_PIN_FORM',
+            unmatched: 'WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE' }[pinResult] || 'WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE') :
+          'WAITING_FOR_CRUNCHYROLL_PROFILE';
         if (waiting !== status) console.log(status);
         waiting = status;
         if (signIn) await session.waitForSignIn();

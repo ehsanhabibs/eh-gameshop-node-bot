@@ -40,7 +40,10 @@ function stop(code) {
 }
 
 function start(command, args) {
-  const child = spawn(command, args, { stdio: ['ignore', 'inherit', 'pipe'] });
+  const env = { ...process.env };
+  delete env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+  delete env.CRUNCHYROLL_PRIMARY_PROFILE_PIN;
+  const child = spawn(command, args, { env, stdio: ['ignore', 'inherit', 'pipe'] });
   let detail;
   children.add(child);
   child.stderr.on('data', data => {
