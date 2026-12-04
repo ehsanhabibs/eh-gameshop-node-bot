@@ -42,7 +42,7 @@ test('stock button and /rep share the current email and wait for verified worker
   process.env.CRUNCHYROLL_WORKER_TOKEN = token;
   process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE = bridge;
   try {
-    const account = stock();
+    const account = { ...stock(), password: 'fixture-password' };
     const commands = new Map(), actions = new Map(), routes = new Map();
     const data = {}, flow = new Map(), messages = [], timelineEdits = [], photos = [];
     const bot = {
@@ -340,6 +340,13 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal((await call('result', waiting, scoped)).body.status, 'running');
     await call('progress', { id: rejected.id, code: 'deleting', profileId }, scoped);
     assert.equal((await call('result', { ...waiting, claimId: rejected.claimId }, scoped)).code, 400);
+    const credentialsRequest = { id: rejected.id, claimId: rejected.claimId };
+    assert.equal((await call('delete-reauth', credentialsRequest, scoped)).code, 403);
+    assert.equal((await call('delete-reauth', credentialsRequest, token, bridge)).code, 403);
+    assert.equal((await call('delete-reauth', { ...credentialsRequest, claimId: firstClaim.claimId }, scoped, bridge)).code, 409);
+    assert.deepEqual((await call('delete-reauth', credentialsRequest, scoped, bridge)).body,
+      { email: account.email, password: 'fixture-password' });
+    assert.equal((await call('delete-reauth', credentialsRequest, scoped, bridge)).code, 409);
     const deleteScreenshot = Buffer.from([255, 216, 255, 224, 255, 217]).toString('base64');
     const failedDelete = { id: rejected.id, outcome: 'review', reason: 'SITE_DELETE_REJECTED', deleteScreenshot, deleteMessage: 'Unable to delete. Try again.' };
     await call('result', failedDelete, scoped);
