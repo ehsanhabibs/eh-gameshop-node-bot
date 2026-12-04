@@ -1214,13 +1214,17 @@ function youtubeAdminRequestListHtml(adminId){
 async function showYoutubeAdminList(ctx){try{return await ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:ctx.callbackQuery.message.message_id,rich_message:{html:youtubeAdminRequestListHtml(ctx.from.id)}});}catch(e){if(/message is not modified/i.test(String(e?.message||e)))return;throw e;}}
 // Admin helper: shows the Custom Emoji ID of any custom emoji in the command message or in the replied message.
 // Admin helper: sends each colouring idea separately so you can see on your own phone what really renders.
-bot.command('colortest',async ctx=>{if(!await requireAdmin(ctx))return;
+bot.command('colortest',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
  await ctx.reply('<b>COLOUR TEST 1/2 · ordinary message</b>\n<pre><code class="language-diff">+ 30/11/2026 ACTIVE\n- 20/11/2026 EXPIRED\n! 05/12/2026 HOLD</code></pre>\n🟢 30/11/2026   🟠 05/12/2026   🔴 20/11/2026\n<code>30/11/2026</code>',{parse_mode:'HTML'});
  const variants=[
   ['A · diff code block (block, own lines)','<pre><code class="language-diff">+ 30/11/2026 ACTIVE\n- 20/11/2026 EXPIRED</code></pre>'],
   ['B · highlight (mark) in text','<p>Expiry: <mark>30/11/2026</mark></p>'],
   ['C · highlight (mark) inside a table cell','<table compact><tr><td>email@gmail.com</td><td align="right"><mark>30/11/2026</mark></td></tr></table>'],
-  ['D · coloured circle inside a table cell','<table compact><tr><td>email@gmail.com</td><td align="right">🟢 30/11/2026</td></tr><tr><td>other@gmail.com</td><td align="right">🔴 20/11/2026</td></tr></table>']
+  ['D · coloured circle inside a table cell','<table compact><tr><td>email@gmail.com</td><td align="right">🟢 30/11/2026</td></tr><tr><td>other@gmail.com</td><td align="right">🔴 20/11/2026</td></tr></table>'],
+  ['E · inline diff language inside stock date cell','<table compact><tr><td><code>sample@example.com</code></td><td align="right">ACTIVE</td></tr><tr><td><code>Sample password</code></td><td align="right"><code class="language-diff">+ 30/12/2026</code></td></tr></table>'],
+  ['F · nested diff block inside stock date cell','<table compact><tr><td><code>sample@example.com</code></td><td align="right">ACTIVE</td></tr><tr><td><code>Sample password</code></td><td align="right"><pre><code class="language-diff">+ 30/12/2026</code></pre></td></tr></table>'],
+  ['G · inline HTML color inside stock date cell','<table compact><tr><td><code>sample@example.com</code></td><td align="right">ACTIVE</td></tr><tr><td><code>Sample password</code></td><td align="right"><span style="color:#83ce95">30/12/2026</span></td></tr></table>'],
+  ['H · inline math color (experimental)','<table compact><tr><td><code>sample@example.com</code></td><td align="right">ACTIVE</td></tr><tr><td><code>Sample password</code></td><td align="right"><tg-math>\\color{green}{\\mathrm{30/12/2026}}</tg-math></td></tr></table>']
  ];
  for(const [name,html] of variants){try{await bot.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:`<h2>COLOUR TEST 2/2 · ${name}</h2>${html}`}});}catch(e){await ctx.reply(`❌ ${name}\nTelegram refused it: ${String(e.message||e).slice(0,200)}`);}}
 });
