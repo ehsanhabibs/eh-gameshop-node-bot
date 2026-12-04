@@ -95,10 +95,13 @@ test('Persistent Telegram keyboards use native semantic button styles and upperc
 });
 
 test('Mini App Order Search opens a dedicated in-place detail screen and returns to results',()=>{
- assert.match(portal,/data-order-detail/);
- assert.match(portal,/orderSearchPreview/);
- assert.match(portal,/panel\('Order Details',renderDetail\(items\[i\],role\)\)/);
- assert.match(portal,/\$\('closeOrderPreview'\)\.onclick=\(\)=>goBack\(\)/);
+ assert.match(portal,/sharedOrderWorkspace/);
+ const shared=fs.readFileSync(path.join(__dirname,'..','Public','order-search.html'),'utf8');
+ assert.match(shared,/data-index/);
+ assert.match(shared,/function detail\(i\)/);
+ assert.match(shared,/\$\('searchView'\)\.hidden=true;\$\('detailView'\)\.hidden=false/);
+ assert.match(shared,/function back\(\)\{\$\('detailView'\)\.hidden=true;\$\('searchView'\)\.hidden=false/);
+ assert.match(shared,/\$\('back'\)\.onclick=back/);
  assert.doesNotMatch(portal,/window\.scrollTo\(\{top:document\.body\.scrollHeight/);
 });
 
