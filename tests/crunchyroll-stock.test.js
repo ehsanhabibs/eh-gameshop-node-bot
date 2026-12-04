@@ -24,6 +24,9 @@ test('slots use the displayed stock order and preserve names containing spaces',
   assert.throws(() => buildPlan(account, '2 New', [{ items: [{ stockId: account.id, stockProfileId: 'p1' }] }]), /order expiry/);
   account.profiles[1].customerLinked = true;
   assert.throws(() => buildPlan(account, '2 New'), /linked customer is active or expiry is unknown/);
+  assert.throws(() => buildPlan(account, '2', [], 'remove'), /linked customer is active/);
+  assert.throws(() => buildPlan(account, '2,3', [], 'remove'), /one Stock slot/);
+  assert.throws(() => buildPlan(account, 'Free slot', [], 'add'), /five active profiles/);
   account.profiles[1].customerLinked = false;
   account.profiles[1].reservedForItemId = 'crrep-test';
   assert.throws(() => buildPlan(account, '2 New'), /reserved by a profile replacement job/);
@@ -177,6 +180,38 @@ test('stock button and /rep share the current email and wait for verified worker
     ] }, scoped);
     assert.equal(account.profiles.find(p => p.id === 'p3').profile, 'High Card');
     assert.equal(account.profiles.find(p => p.id === 'p3').reservedForItemId, null);
+
+    ctx.message.text = '/prrmv new@example.test 2';
+    await commands.get('prrmv')(ctx);
+    assert.match(messages.at(-1)[0], /স্লট 2 · Kiro/);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    assert.equal((await call('claim', { email: account.email, version: 3 }, scoped)).body.job, null);
+    const removal = (await call('claim', { email: account.email, version: 4 }, scoped)).body.job;
+    const removedId = removal.targets[0].profileId;
+    assert.equal(account.profiles.find(p => p.id === removedId).active, true);
+    const verifiedRemoval = { id: removal.id, outcome: 'success', changes: [{ profileId: removedId, removed: true }] };
+    assert.equal((await call('result', verifiedRemoval, scoped)).body.status, 'done');
+    assert.equal(account.profiles.find(p => p.id === removedId).status, 'Deleted');
+    assert.equal(account.profiles.find(p => p.id === removedId).active, false);
+    assert.equal(data.orders[0].items[0].stockProfileId, 'p1');
+
+    ctx.message.text = '/pradd new@example.test Shio';
+    await commands.get('pradd')(ctx);
+    assert.match(messages.at(-1)[0], /name is already in Stock/);
+    ctx.message.text = '/pradd new@example.test One More';
+    await commands.get('pradd')(ctx);
+    assert.match(messages.at(-1)[0], /One More/);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    assert.equal((await call('claim', { email: account.email, version: 3 }, scoped)).body.job, null);
+    const addition = (await call('claim', { email: account.email, version: 4 }, scoped)).body.job;
+    const newId = addition.targets[0].profileId;
+    assert.equal(account.profiles.some(p => p.id === newId), false);
+    const verifiedAddition = { id: addition.id, outcome: 'success',
+      changes: [{ profileId: newId, name: 'One More', primary: false }] };
+    assert.equal((await call('result', verifiedAddition, scoped)).body.status, 'done');
+    assert.equal((await call('result', verifiedAddition, scoped)).body.status, 'done');
+    assert.equal(account.profiles.at(-1).profile, 'One More');
+    assert.equal(account.profiles.filter(p => p.id === newId).length, 1);
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
