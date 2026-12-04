@@ -183,7 +183,7 @@ function controller(page) {
     return 'form';
   }
 
-  async function selectPinnedProfile({ roster, pinned, names, renameReview }, primaryPin, fetchPin) {
+  async function selectPinnedProfile({ roster, pinned, names, selectionCandidates, renameReview }, primaryPin, fetchPin) {
     async function returnToPicker() {
       await guard();
       if (await pinPrompt.count()) await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded' });
@@ -191,17 +191,22 @@ function controller(page) {
       await guard();
       return !await pinPrompt.count() && await profilePicker.count() === 1;
     }
-    if (!Array.isArray(roster) || !roster.length || roster.length > 5 || new Set(roster).size !== roster.length ||
+    const hasRoster = Array.isArray(roster) && roster.length > 0;
+    const candidateNames = hasRoster ? roster : [...new Set(selectionCandidates || [...(pinned || []), ...(names || [])])].slice(0, 5);
+    if (!Array.isArray(roster) || roster.length > 5 || (hasRoster && new Set(roster).size !== roster.length) ||
+        !candidateNames.length || candidateNames.some(name => typeof name !== 'string' || !name) ||
         !await returnToPicker()) return 'unmatched';
     const from = renameReview?.from;
     const to = renameReview?.to;
     const previous = renameReview?.previous;
-    const useRename = typeof from === 'string' && roster.includes(from) && typeof to === 'string' && to &&
+    const useRename = hasRoster && typeof from === 'string' && roster.includes(from) && typeof to === 'string' && to &&
       !roster.includes(to) && typeof previous === 'string' && previous &&
       await text(from).count() === 0 && await text(previous).count() === 0;
     const liveName = name => useRename && name === from ? to : name;
-    for (const name of roster) {
-      if (typeof name !== 'string' || !name || await text(liveName(name)).count() !== 1) return 'unmatched';
+    if (hasRoster) {
+      for (const name of roster) {
+        if (typeof name !== 'string' || !name || await text(liveName(name)).count() !== 1) return 'unmatched';
+      }
     }
     if (useRename && names?.includes(from)) {
       if (await selectUnlockedProfile([to])) return 'selected';
@@ -213,7 +218,8 @@ function controller(page) {
       if (await manageButton.count() === 1) {
         await manageButton.click();
         await showManage();
-        for (const name of roster) {
+        for (const name of candidateNames) {
+          if (await text(liveName(name)).count() !== 1) continue;
           const candidate = await readTile(liveName(name));
           if (candidate.primary) { primary = name; break; }
         }
@@ -222,22 +228,28 @@ function controller(page) {
         await profilePicker.waitFor();
       }
     }
-    const candidates = [...new Set([primary, ...pinned].filter(name => roster.includes(name)))];
+    const allowed = new Set(candidateNames);
+    const candidates = [...new Set([primary, ...(pinned || []), ...(names || [])].filter(name => allowed.has(name)))];
     let rejected = false;
     for (const profile of candidates) {
       const tile = text(liveName(profile));
-      if (!await returnToPicker() || await tile.count() !== 1) return rejected ? 'rejected' : 'unmatched';
-      const pin = profile === primary ? primaryPin : await fetchPin(profile);
-      if (!/^\d{4}$/.test(pin)) continue;
-      await tile.click();
-      let result = 'form';
-      for (let i = 0; i < 20; i++) {
-        if (await pinPrompt.count()) { result = await enterProfilePin(pin); break; }
-        if (!await profilePicker.count()) { await delay(400); if (!await profileGate.count()) return 'selected'; }
-        await delay(200);
+      if (!await returnToPicker()) return rejected ? 'rejected' : 'unmatched';
+      if (await tile.count() !== 1) continue;
+      const storedPins = await fetchPin(profile);
+      const pinList = [...new Set([...(profile === primary ? [primaryPin] : []),
+        ...(Array.isArray(storedPins) ? storedPins : [storedPins])].filter(pin => /^\d{4}$/.test(pin)))];
+      for (const pin of pinList) {
+        await tile.click();
+        let result = 'form';
+        for (let i = 0; i < 20; i++) {
+          if (await pinPrompt.count()) { result = await enterProfilePin(pin); break; }
+          if (!await profilePicker.count()) { await delay(400); if (!await profileGate.count()) return 'selected'; }
+          await delay(200);
+        }
+        if (result !== 'rejected') return result;
+        rejected = true;
+        if (!await returnToPicker()) return 'unmatched';
       }
-      if (result !== 'rejected') return result;
-      rejected = true;
     }
     return rejected ? 'rejected' : 'unmatched';
   }
@@ -397,6 +409,7 @@ function controller(page) {
       await showManage();
       const rename = job.mode === 'rename';
       const remove = job.mode === 'remove';
+      const removeLive = job.mode === 'remove-live';
       const primaryFirst = job.all && !rename && !remove;
       if (job.mode === 'add') {
         const [target] = job.targets;
@@ -416,6 +429,58 @@ function controller(page) {
         await emit('created', target, name);
         await emit('verified');
         return { outcome: 'success', changes: [{ profileId: target.profileId, name, primary: false }] };
+      }
+      if (removeLive) {
+        const target = job.targets[0];
+        const oldName = String(target?.liveName || target?.oldName || '').trim();
+        stopUnless(target?.profileId && oldName && await text(oldName).count() === 1, 'LIVE_PROFILE_NAME_NOT_UNIQUE');
+        stage = 'OPEN_EDIT_PROFILE';
+        const liveTarget = { ...target, ...await readTile(oldName) };
+        stopUnless(!liveTarget.primary, 'PRIMARY_PROFILE_CANNOT_BE_REMOVED');
+        if (job.retryTarget) {
+          stopUnless(liveTarget.route === job.retryTarget, 'REAUTH_DELETE_NOT_RETRIED');
+          await emit('retryDelete', liveTarget);
+        }
+        await emit('roster');
+        await emit('opened', liveTarget);
+        stage = 'OPEN_DELETE_DIALOG';
+        stopUnless(await edit(liveTarget.route) === oldName && await deleteProfile.count() === 1, 'EDIT_TARGET_MISMATCH');
+        await dismissCookieNotice();
+        await deleteProfile.click();
+        const dialog = text(/^delete this profile\?$/i);
+        stage = 'FIND_DELETE_DIALOG';
+        await dialog.waitFor();
+        const roleDialog = page.getByRole('dialog').filter({ has: dialog, visible: true });
+        const dialogCount = await roleDialog.count();
+        stopUnless(dialogCount <= 1, 'DELETE_DIALOG_AMBIGUOUS');
+        const confirm = (dialogCount === 1 ? roleDialog : page).getByRole('button', { name: /^delete$/i });
+        await confirm.click({ trial: true, timeout: 8000 });
+        await emit('deleting', liveTarget);
+        await guard();
+        stage = 'SEND_DELETE_CONFIRMATION';
+        sentMutation = true;
+        const deleteResponse = page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.origin === origin && response.request().method() === 'DELETE' &&
+            url.pathname === '/accounts/v1/me/multiprofile/' + liveTarget.route.split('/').at(-1);
+        }, { timeout: 10000 }).catch(() => null);
+        await confirm.click({ timeout: 8000 });
+        stage = 'WAIT_DELETE_DIALOG_CLOSE';
+        try { await waitForDeleteResult(dialog); }
+        catch (error) {
+          const response = await deleteResponse;
+          if (response?.status() === 401) {
+            rejectedDeleteTarget = liveTarget.route;
+            error.message = 'SITE_DELETE_AUTH_REQUIRED';
+          }
+          throw error;
+        }
+        stage = 'VERIFY_PROFILE_REMOVAL';
+        await showManage();
+        stopUnless(await text(oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
+        await emit('removed', liveTarget);
+        await emit('verified');
+        return { outcome: 'success', changes: [{ profileId: target.profileId, removed: true }] };
       }
       stage = 'READ_STOCK_PROFILES';
       const targets = [];
@@ -626,11 +691,19 @@ async function run() {
           const options = await post('profile-options', {});
           if (Array.isArray(options.names)) options.names = options.names.filter(name => name !== avoidProfile);
           if (Array.isArray(options.pinned)) options.pinned = options.pinned.filter(name => name !== avoidProfile);
+          if (Array.isArray(options.selectionCandidates)) options.selectionCandidates = options.selectionCandidates.filter(name => name !== avoidProfile);
           if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) continue;
           if (pinBridge && Array.isArray(options.pinned) && Array.isArray(options.roster)) {
             try {
-              pinResult = await session.selectPinnedProfile(options, primaryPin, async profile =>
-                (await post('profile-pin', { profile })).pin || '');
+              pinResult = await session.selectPinnedProfile(options, primaryPin, async profile => {
+                try {
+                  const result = await post('profile-pin', { profile });
+                  return result.pins || result.pin || '';
+                } catch (error) {
+                  if (error.message === 'WORKER_HTTP_404') return [];
+                  throw error;
+                }
+              });
             } catch (error) {
               if (error.name !== 'TimeoutError' && !['STOCK_PROFILE_NOT_FOUND_ON_SITE', 'EDIT_TARGET_MISMATCH'].includes(error.message)) throw error;
               pinResult = 'unmatched';
