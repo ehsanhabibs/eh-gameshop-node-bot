@@ -78,6 +78,21 @@ function controller(page) {
     return { route, primary: await deleteProfile.count() === 0 };
   }
 
+  async function createProfile(name, beforeSubmit) {
+    await done.click();
+    await text(/^who['’]s going on an adventure\?$/i).waitFor();
+    const add = text(/^add new(?: profile)?$/i);
+    stopUnless(await add.count() === 1, 'NO_FREE_CRUNCHYROLL_PROFILE_SLOT');
+    await add.click();
+    await field.fill(name);
+    await save.click({ trial: true });
+    await guard();
+    beforeSubmit();
+    await save.click();
+    await text(name).waitFor();
+    return readTile(name);
+  }
+
   async function replace(job, report = async () => {}) {
     const emit = async (code, target, name) => {
       try { await report({ code, profileId: target?.profileId, name }); }
@@ -90,7 +105,20 @@ function controller(page) {
       await emit('account');
       await showManage();
       const rename = job.mode === 'rename';
-      const primaryFirst = job.all && !rename;
+      const remove = job.mode === 'remove';
+      const primaryFirst = job.all && !rename && !remove;
+      if (job.mode === 'add') {
+        const [target] = job.targets;
+        const [name] = job.names;
+        stage = 'OPEN_ADD_PROFILE';
+        stopUnless(await text(name).count() === 0, 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+        await emit('adding', target, name);
+        const created = await createProfile(name, () => { stage = 'CREATE_PROFILE'; sentMutation = true; });
+        stopUnless(!created.primary, 'CREATION_NOT_VERIFIED');
+        await emit('created', target, name);
+        await emit('verified');
+        return { outcome: 'success', changes: [{ profileId: target.profileId, name, primary: false }] };
+      }
       stage = 'READ_STOCK_PROFILES';
       const targets = [];
       for (const [index, target] of job.targets.entries()) {
@@ -98,6 +126,7 @@ function controller(page) {
           stopUnless(target.liveName === target.oldName || await text(target.oldName).count() === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
           targets.push({ ...target, ...await readTile(target.liveName) });
         } else if (await text(target.oldName).count() === 0) {
+          stopUnless(!remove, 'STOCK_NAME_MISMATCH');
           const name = job.names[index];
           stopUnless(!rename && !primaryFirst && await text(name).count() === 1, 'STOCK_NAME_MISMATCH');
           targets.push({ ...target, ...await readTile(name), adopted: true });
@@ -106,6 +135,7 @@ function controller(page) {
         }
         await showManage();
       }
+      if (remove) stopUnless(targets.every(target => !target.primary), 'PRIMARY_PROFILE_CANNOT_BE_REMOVED');
       for (const name of job.names) {
         stopUnless(await text(name).count() === Number(targets.some((t, index) => t.adopted && job.names[index] === name)),
           'NEW_NAME_ALREADY_EXISTS_ON_SITE');
@@ -156,17 +186,13 @@ function controller(page) {
           await showManage();
           stopUnless(await text(oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
           await emit('removed', target);
+          if (remove) {
+            changes.push({ profileId: target.profileId, removed: true });
+            continue;
+          }
           await emit('adding', target, name);
           stage = 'OPEN_ADD_PROFILE';
-          await done.click();
-          await text(/^who['’]s going on an adventure\?$/i).waitFor();
-          await text(/^add new(?: profile)?$/i).click();
-          await field.fill(name);
-          await guard();
-          stage = 'CREATE_PROFILE';
-          await save.click();
-          await text(name).waitFor();
-          const newProfile = await readTile(name);
+          const newProfile = await createProfile(name, () => { stage = 'CREATE_PROFILE'; });
           stopUnless(!newProfile.primary && newProfile.route !== target.route, 'CREATION_NOT_VERIFIED');
           await emit('created', target, name);
         }
@@ -175,7 +201,10 @@ function controller(page) {
       stage = 'VERIFY_FINAL_NAMES';
       await showManage();
       for (const name of job.names) stopUnless(await text(name).count() === 1, 'FINAL_NAMES_NOT_VERIFIED');
-      await emit('verified');
+      if (remove) {
+        for (const target of targets) stopUnless(await text(target.oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
+      }
+      await emit(remove ? 'removalVerified' : 'verified');
       return { outcome: 'success', changes };
     } catch (error) {
       let reason = /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : stage + '_FAILED';
@@ -204,7 +233,7 @@ async function run() {
   const email = await session.accountEmail();
   console.log('BROWSER_WORKER_READY');
   do {
-    const { job } = await post('claim', { email, version: 3 });
+    const { job } = await post('claim', { email, version: 4 });
     if (job) {
       const result = await session.replace(job, step => post('progress', { id: job.id, ...step }));
       for (let attempt = 1; ; attempt++) {
