@@ -150,6 +150,7 @@ function startGateway({ chromeDir, health, desktop = () => 'DESKTOP_RUNNING', po
       }
       if (route === '/' && req.method === 'GET') {
         return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code>' + status + '</code></p>' +
+          '<p>Stock <code>' + stockId + '</code></p>' +
           '<p>ডেস্কটপ <code>' + desktop() + '</code></p>' +
           '<p><a href="' + desktopPath.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">Chrome ডেস্কটপ খোলো</a></p>' +
           '<p>Crunchyroll-এ লগইন করো। একটি প্রোফাইলে ঢুকে <code>chrome://inspect/#remote-debugging</code> থেকে <b>Allow remote debugging</b> চালু করো। Crunchyroll ট্যাবে ফিরে এখানে Start চাপো। Chrome অনুমতি চাইলে <b>Allow</b> চাপো।</p>' +

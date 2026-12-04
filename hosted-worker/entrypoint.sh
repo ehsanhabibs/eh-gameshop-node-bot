@@ -4,9 +4,18 @@ if [ "${RAILWAY_VOLUME_MOUNT_PATH:-}" != "/data" ]; then
   echo 'Mount the Railway profile volume at /data before starting.'
   exit 1
 fi
+case "${CRUNCHYROLL_STOCK_ID:-}" in
+  STK-0005) account_dir=/data ;;
+  STK-[0-9][0-9][0-9][0-9]) account_dir="/data/accounts/$CRUNCHYROLL_STOCK_ID" ;;
+  *) echo 'Set CRUNCHYROLL_STOCK_ID to a valid stock ID.'; exit 1 ;;
+esac
 chmod 0755 /data
-install -d -m 0700 -o desktop -g desktop /data/home /data/chrome
-install -d -m 0700 -o desktop -g desktop /data/home/.config /data/home/.cache
+if [ "$account_dir" != /data ]; then
+  install -d -m 0755 /data/accounts
+  install -d -m 0700 -o desktop -g desktop "$account_dir"
+fi
+export HOME="$account_dir/home" CRUNCHYROLL_CHROME_DIR="$account_dir/chrome"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
+install -d -m 0700 -o desktop -g desktop "$HOME" "$CRUNCHYROLL_CHROME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
 install -d -m 1777 -o root -g root /tmp/.X11-unix
-export XDG_CONFIG_HOME=/data/home/.config XDG_CACHE_HOME=/data/home/.cache
 exec gosu desktop dbus-run-session -- node /app/hosted-worker/start.js
