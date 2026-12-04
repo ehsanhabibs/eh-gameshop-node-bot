@@ -6,13 +6,16 @@ if [ "${RAILWAY_VOLUME_MOUNT_PATH:-}" != "/data" ]; then
 fi
 export CRUNCHYROLL_RUNNER_STATE_DIR=/data/runner
 install -d -m 0700 -o desktop -g desktop "$CRUNCHYROLL_RUNNER_STATE_DIR"
+selection_key=
 if [ -s "$CRUNCHYROLL_RUNNER_STATE_DIR/selection" ]; then
-  IFS= read -r CRUNCHYROLL_STOCK_ID < "$CRUNCHYROLL_RUNNER_STATE_DIR/selection"
+  {
+    IFS= read -r CRUNCHYROLL_STOCK_ID || true
+    IFS= read -r selection_key || true
+  } < "$CRUNCHYROLL_RUNNER_STATE_DIR/selection"
   export CRUNCHYROLL_STOCK_ID
 fi
 case "${CRUNCHYROLL_STOCK_ID:-}" in
-  STK-0005) account_dir=/data ;;
-  STK-[0-9][0-9][0-9][0-9]) account_dir="/data/accounts/$CRUNCHYROLL_STOCK_ID" ;;
+  STK-[0-9][0-9][0-9][0-9]) account_dir=$(node /app/hosted-worker/account-profile.js /data "$CRUNCHYROLL_STOCK_ID" "$selection_key") ;;
   *) echo 'Set CRUNCHYROLL_STOCK_ID to a valid stock ID.'; exit 1 ;;
 esac
 chmod 0755 /data
