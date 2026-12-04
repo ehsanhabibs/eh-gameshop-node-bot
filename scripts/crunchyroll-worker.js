@@ -254,24 +254,37 @@ function controller(page) {
       title.waitFor({ state: 'hidden' }).then(() => 'closed'),
       deleteError.first().waitFor().then(() => 'error')
     ]);
-    stopUnless(result === 'closed', 'SITE_DELETE_REJECTED');
+    if (result === 'error' || await deleteError.count()) {
+      const error = Error('SITE_DELETE_REJECTED');
+      error.diagnostic = await captureDeleteFeedback().catch(() => ({}));
+      throw error;
+    }
   }
 
-  async function captureDeleteDialog() {
+  async function captureDeleteFeedback() {
+    if (!/^\/profiles\/manage\/[\w-]+$/.test(new URL(page.url()).pathname)) return {};
+    const alert = deleteError.first();
+    const notice = await alert.innerText({ timeout: 500 }).catch(() => '');
+    const deleteMessage = notice.replace(/\s+/g, ' ').trim()
+      .replace(/[^\s@]+@[^\s@]+/g, '[email]')
+      .replace(/https?:\/\/\S+/gi, '[link]')
+      .replace(/\b\d{4,}\b/g, '[number]').slice(0, 300);
     const title = text(/^delete this profile\?$/i);
-    if (await title.count() !== 1) return;
     const buttons = 'descendant::*[self::button or @role="button"]';
     const lowerText = 'translate(normalize-space(), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")';
     const panel = title.locator(`xpath=ancestor::*[${buttons}[${lowerText}="delete"] and ${buttons}[${lowerText}="cancel"]][1]`);
-    const notice = await deleteError.count() === 1 ? await deleteError.innerText({ timeout: 1000 }) : '';
-    const dialog = notice && !/@|\b(?:pin|password|worker key)\b/i.test(notice) ? deleteError : panel;
-    if (await dialog.count() !== 1) return;
-    const bounds = await dialog.boundingBox({ timeout: 1500 });
-    if (!bounds || bounds.width > 1100 || bounds.height > 550) return;
-    await guard();
-    const image = await dialog.screenshot({ type: 'jpeg', quality: 70, scale: 'css', timeout: 2500,
-      mask: [dialog.locator('input, textarea, [contenteditable]')] });
-    if (image.length <= 135000) return image.toString('base64');
+    const candidates = notice && !/@|\b(?:pin|password|worker key)\b/i.test(notice) ? [alert, panel] : [panel];
+    for (const candidate of candidates) {
+      try {
+        if (await candidate.count() !== 1) continue;
+        const bounds = await candidate.boundingBox({ timeout: 700 });
+        if (!bounds || bounds.width < 1 || bounds.height < 1 || bounds.width > 1600 || bounds.height > 640) continue;
+        const image = await candidate.screenshot({ type: 'jpeg', quality: 65, scale: 'css', timeout: 1800,
+          mask: [candidate.locator('input, textarea, [contenteditable]')] });
+        if (image.length <= 135000) return { deleteMessage, deleteScreenshot: image.toString('base64') };
+      } catch { /* An animated or short-lived alert can disappear before the image is captured. */ }
+    }
+    return { deleteMessage };
   }
 
   async function checkProfileReview(job) {
@@ -452,9 +465,9 @@ function controller(page) {
       if (reason !== 'CHROME_TAB_CRASHED') {
         try { await guard(); } catch (guardError) { reason = chromeCrash(guardError) ? 'CHROME_TAB_CRASHED' : guardError.message; }
       }
-      const deleteScreenshot = sentMutation && /^(CONFIRM_DELETE|SEND_DELETE_CONFIRMATION|WAIT_DELETE_DIALOG_CLOSE)$/.test(stage)
-        ? await captureDeleteDialog().catch(() => undefined) : undefined;
-      return { outcome: sentMutation ? 'review' : 'stopped', reason, ...(deleteScreenshot ? { deleteScreenshot } : {}) };
+      const diagnostic = error.diagnostic || (sentMutation && /^(SEND_DELETE_CONFIRMATION|WAIT_DELETE_DIALOG_CLOSE)$/.test(stage)
+        ? await captureDeleteFeedback().catch(() => ({})) : {});
+      return { outcome: sentMutation ? 'review' : 'stopped', reason, ...diagnostic };
     }
   }
 
@@ -575,6 +588,7 @@ async function run() {
   }
   let ready = false;
   let waitingForStorage = false;
+  let confirmedEmail;
   const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
   do {
     if (volume === '/data' && browserStorage(volume)?.low) {
@@ -586,7 +600,16 @@ async function run() {
       continue;
     }
     waitingForStorage = false;
+    if (expectedEmail && confirmedEmail && !once) {
+      const { pending } = await post('queue', { version: 7 });
+      if (!pending) {
+        console.log('QUEUE_CHECK_OK');
+        if (!draining) await delay(5000);
+        continue;
+      }
+    }
     const email = await checkAccount();
+    confirmedEmail = email;
     claimOrJobInProgress = true;
     const { job } = await post('claim', { email, version: 7 });
     if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
