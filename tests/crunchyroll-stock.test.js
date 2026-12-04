@@ -212,6 +212,25 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal((await call('result', verifiedAddition, scoped)).body.status, 'done');
     assert.equal(account.profiles.at(-1).profile, 'One More');
     assert.equal(account.profiles.filter(p => p.id === newId).length, 1);
+
+    const expired = account.profiles.find(p => p.id === 'p4');
+    expired.customerId = 'previous-el-in-customer';
+    expired.customerExpiry = '2000-01-01';
+    data.orders.push({ items: [{ stockId: account.id, stockProfileId: 'p4', customerExpiry: '2000-01-01' }] });
+    ctx.message.text = '/pradd new@example.test 4 -> Last Seat';
+    await commands.get('pradd')(ctx);
+    assert.match(messages.at(-1)[0], /Elin → Last Seat/);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    assert.equal((await call('claim', { email: account.email, version: 4 }, scoped)).body.job, null);
+    const fill = (await call('claim', { email: account.email, version: 5 }, scoped)).body.job;
+    assert.equal(fill.targets[0].oldName, 'Elin');
+    assert.equal(expired.active !== false, true);
+    const verifiedFill = { id: fill.id, outcome: 'success', changes: [{ profileId: 'p4', name: 'Last Seat', primary: false }] };
+    assert.equal((await call('result', verifiedFill, scoped)).body.status, 'done');
+    assert.equal(account.profiles.filter(p => p.active !== false).length, 5);
+    assert.equal(account.profiles.filter(p => p.active !== false)[3].profile, 'Last Seat');
+    assert.equal(account.profiles.find(p => p.id === 'p4').active, false);
+    assert.equal(data.orders[1].items[0].stockProfileId, 'p4');
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
