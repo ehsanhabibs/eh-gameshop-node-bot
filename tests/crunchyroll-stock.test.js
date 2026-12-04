@@ -309,6 +309,9 @@ test('stock button and /rep share the current email and wait for verified worker
     const renameResult = { id: interrupted.id, checkId: interruptedCheck.checkId, outcome: 'renameVerified', primary: false };
     assert.equal((await call('review-result', renameResult, scoped)).body.status, 'done');
     assert.equal(account.profiles.find(p => p.id === profileId).pin, oldPin);
+    assert.equal(account.profiles.find(p => p.id === profileId).profile, 'Nova');
+    assert.throws(() => buildPlan(account, '2', data.orders, 'remove'), /linked customer is active/);
+    account.profiles.find(p => p.id === profileId).customerExpiry = '2000-01-01';
     assert.equal(buildPlan(account, '2', data.orders, 'remove').targets[0].oldName, 'Nova');
 
     ctx.message.text = '/prrmv STK-0400 2';
