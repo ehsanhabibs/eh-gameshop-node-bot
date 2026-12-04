@@ -77,17 +77,17 @@ async function main() {
   if (process.env.CHROME_NO_SANDBOX === '1') chromeArgs.unshift('--no-sandbox');
   if (process.env.CHROME_SANDBOX_MODE === 'userns') chromeArgs.unshift('--disable-setuid-sandbox');
   start('google-chrome-stable', chromeArgs);
-  for (let i = 0; i < 40 && desktopStatus === 'STARTING'; i++) {
+  for (let i = 0; i < 60 && desktopStatus === 'STARTING'; i++) {
     try {
-      const url = `http://127.0.0.1:${chromeDebugPort}/json/list`;
-      const response = await fetch(url, { signal: AbortSignal.timeout(500) });
-      const pages = response.ok && await response.json();
-      if (Array.isArray(pages) && pages.some(page => page.type === 'page' && /^https?:\/\//.test(page.url))) {
+      const url = `http://127.0.0.1:${chromeDebugPort}/json/version`;
+      const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
+      const version = response.ok && await response.json();
+      if (version?.webSocketDebuggerUrl?.startsWith(`ws://127.0.0.1:${chromeDebugPort}/devtools/browser/`)) {
         desktopStatus = 'DESKTOP_RUNNING';
         return;
       }
     } catch { /* Wait for Chrome's local endpoint. */ }
-    await wait(300);
+    await wait(500);
   }
   if (desktopStatus === 'STARTING') desktopStatus = 'CHROME_DEBUG_CONNECTION_FAILED';
 }

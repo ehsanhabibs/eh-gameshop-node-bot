@@ -24,7 +24,15 @@ async function openChrome(environment) {
     address = `ws://127.0.0.1:${port}${endpoint}`;
   }
   const browser = await chromium.connectOverCDP(address, { timeout: 60000 });
-  const tabs = browser.contexts().flatMap(context => context.pages()).filter(page => new URL(page.url()).origin === origin);
+  const crunchyrollTabs = () => browser.contexts().flatMap(context => context.pages())
+    .filter(page => new URL(page.url()).origin === origin);
+  let tabs = crunchyrollTabs();
+  if (hostedPort) {
+    for (let i = 0; i < 20 && tabs.length === 0; i++) {
+      await delay(500);
+      tabs = crunchyrollTabs();
+    }
+  }
   stopUnless(tabs.length === 1, 'KEEP_ONE_CRUNCHYROLL_TAB');
   tabs[0].setDefaultTimeout(12000);
   return tabs[0];
