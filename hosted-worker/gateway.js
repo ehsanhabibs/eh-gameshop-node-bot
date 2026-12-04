@@ -70,6 +70,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const chromeRecoveryFile = join(home, 'crunchyroll-chrome-recovery');
   const selectionFile = join(stateDir, 'selection');
   const sessionDir = stock => join(stateDir, 'dashboard-sessions', stock);
+  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(sessionDir(stockId), { recursive: true, mode: 0o700 });
   const proxy = createProxyServer({ target: 'http://127.0.0.1:6080', ws: true });
   proxy.on('error', (_error, _req, out) => {
@@ -90,7 +91,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let restart;
   let pendingLogin = 0;
   let checkingQueue = false;
-  let lastWakeAttempt = 0;
   let stopGeneration = 0;
 
   function readSession(req) {
@@ -467,15 +467,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const key = fs.readFileSync(keyFile, 'utf8').trim();
       const pauseTime = paused ? Math.floor(fs.statSync(pausedFile).mtimeMs) : 0;
       const generation = stopGeneration;
-      const checkedAt = Date.now();
       const response = await fetch(botUrl + '/api/cr-worker/queue', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: 8, after: Math.max(pauseTime, lastWakeAttempt) })
+        body: JSON.stringify({ version: 8, after: pauseTime })
       });
       if (!response.ok || !(await response.json()).pending || worker || stoppingWorker || switching || shuttingDown) return;
       if (generation !== stopGeneration) return;
-      lastWakeAttempt = checkedAt;
       fs.rmSync(pausedFile, { force: true });
       paused = false;
       launch(key);

@@ -812,7 +812,8 @@ async function run() {
             ? { ...original, reason: 'REAUTH_DELETE_NOT_RETRIED' }
             : retried;
         } catch (error) {
-          const reason = error.message === 'CRUNCHYROLL_SIGN_IN_NOT_COMPLETED' ? error.message : 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED';
+          const reason = /^[A-Z][A-Z0-9_]{0,55}$/.test(error.message)
+            ? error.message : 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED';
           result = { ...original, reason };
         }
       }
