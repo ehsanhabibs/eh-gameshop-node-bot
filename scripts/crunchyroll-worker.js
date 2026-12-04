@@ -37,6 +37,11 @@ function controller(page) {
     .locator('xpath=ancestor::*[.//input][1]').locator('input')).filter({ visible: true });
   const done = text(/^done$/i);
   const save = page.getByRole('button', { name: /^(save(?: changes| profile)?|create(?: profile)?|add profile)$/i });
+  const pinPrompt = page.getByText(/enter (?:your )?(?:profile )?pin/i).filter({ visible: true });
+  const profileGate = text(/^who['’]s going on an adventure\?$/i).or(pinPrompt);
+  const needsProfile = async () => /^\/account\/email\/?$/.test(new URL(page.url()).pathname)
+    ? await profileGate.count() > 0 : await pinPrompt.count() > 0;
+  const waitForProfile = () => profileGate.first().waitFor({ state: 'hidden', timeout: 0 });
 
   async function guard() {
     const url = new URL(page.url());
@@ -51,10 +56,13 @@ function controller(page) {
     await guard();
   }
   async function accountEmail() {
-    await open('/account/email');
-    await page.getByText(/@[a-z\d.-]+\.[a-z]{2,}/i).filter({ visible: true }).first()
-      .waitFor({ timeout: 10000 }).catch(() => {});
     await guard();
+    stopUnless(!await needsProfile(), 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
+    await open('/account/email');
+    const emailText = page.getByText(/@[a-z\d.-]+\.[a-z]{2,}/i).filter({ visible: true });
+    await emailText.or(profileGate).first().waitFor({ timeout: 10000 }).catch(() => {});
+    await guard();
+    stopUnless(!await profileGate.count(), 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
     stopUnless(/^\/account\/email\/?$/.test(new URL(page.url()).pathname), 'OPEN_A_PROFILE_BEFORE_ACCOUNT_SETTINGS');
     const main = page.getByRole('main').filter({ visible: true });
     const content = await (await main.count() === 1 ? main : page.locator('body')).innerText();
@@ -228,7 +236,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, replace };
+  return { accountEmail, replace, needsProfile, waitForProfile };
 }
 
 async function run() {
@@ -245,9 +253,26 @@ async function run() {
     return response.json();
   }
   const session = controller(await openChrome(process.env));
-  const email = await session.accountEmail();
-  console.log('BROWSER_WORKER_READY');
+  const once = process.argv.includes('--once');
+  async function confirmAccount() {
+    let waiting = false;
+    for (;;) {
+      try {
+        const email = await session.accountEmail();
+        console.log('BROWSER_WORKER_READY');
+        return email;
+      } catch (error) {
+        if (once || error.message !== 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED') throw error;
+        if (!waiting) console.log('WAITING_FOR_CRUNCHYROLL_PROFILE');
+        waiting = true;
+        await session.waitForProfile();
+        await delay(500);
+      }
+    }
+  }
+  let email = await confirmAccount();
   do {
+    if (await session.needsProfile()) email = await confirmAccount();
     const { job } = await post('claim', { email, version: 5 });
     if (job) {
       const result = await session.replace(job, step => post('progress', { id: job.id, ...step }));
@@ -266,8 +291,8 @@ async function run() {
       }
       if (result.outcome === 'review') return;
     }
-    if (!process.argv.includes('--once')) await delay(5000);
-  } while (!process.argv.includes('--once'));
+    if (!once) await delay(5000);
+  } while (!once);
 }
 
 if (require.main === module) {

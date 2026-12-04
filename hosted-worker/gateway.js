@@ -84,10 +84,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const output = value => {
       const lines = value.toString().split('\n');
       for (const line of lines) {
-        if (line === 'BROWSER_WORKER_READY') status = line;
+        if (line === 'BROWSER_WORKER_READY' || line === 'WAITING_FOR_CRUNCHYROLL_PROFILE') status = line;
         else if (/^WORKER_STOPPED [A-Z0-9_]+$/.test(line)) status = line;
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
-        if (/^(BROWSER_WORKER_READY|WORKER_STOPPED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+        if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_PROFILE|WORKER_STOPPED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
       }
     };
     worker.stdout.on('data', output);
@@ -96,7 +96,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     worker.once('close', () => {
       worker = null;
       if (/^WORKER_STOPPED WORKER_HTTP_5\d\d$/.test(status)) restart = setTimeout(() => launch(key), 30000);
-      else if (status === 'BROWSER_WORKER_READY' || status === 'CONNECTING_TO_CHROME') status = 'WORKER_STOPPED';
+      else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'WAITING_FOR_CRUNCHYROLL_PROFILE'].includes(status)) status = 'WORKER_STOPPED';
     });
   }
 
@@ -157,6 +157,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (route === '/' && req.method === 'GET') {
         return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code>' + status + '</code></p>' +
+          (status === 'WAITING_FOR_CRUNCHYROLL_PROFILE' ? '<p>Chrome ডেস্কটপে Crunchyroll-এর একটি প্রোফাইলে ঢোকো। PIN চাইলে সেখানে দাও। ঢোকার পর runner নিজেই কাজ নেবে।</p>' : '') +
           '<p>Stock <code>' + stockId + '</code></p>' +
           '<p>ডেস্কটপ <code>' + desktop() + '</code></p>' +
           '<p><a href="' + desktopPath.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">Chrome ডেস্কটপ খোলো</a></p>' +
