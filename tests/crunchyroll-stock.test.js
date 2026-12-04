@@ -104,7 +104,19 @@ test('stock button and /rep share the current email and wait for verified worker
 
     ctx.message.text = '/crlink new@example.test';
     await commands.get('crlink')(ctx);
-    const scoped = messages.at(-1)[0].match(/<code>(cr1\.[\w.-]+)<\/code>/)[1];
+    const grant = messages.at(-1)[1].reply_markup.inline_keyboard[0][0].url.split('#')[1];
+    const openDesktop = { action: 'open', ticket: grant, stockId: account.id };
+    assert.equal((await call('desktop-access', openDesktop, '', 'wrong-bridge')).code, 403);
+    const opened = (await call('desktop-access', openDesktop, '', bridge)).body;
+    const scoped = opened.key;
+    assert.equal((await call('desktop-access', openDesktop, '', bridge)).code, 401);
+    assert.deepEqual((await call('desktop-access', { action: 'select', ticket: opened.admin, email: account.email }, '', bridge)).body,
+      { stockId: account.id, key: scoped });
+    assert.equal((await call('desktop-access', { action: 'select', ticket: grant, email: account.email }, '', bridge)).code, 401);
+    assert.equal((await call('session-login', { email: account.email }, scoped)).code, 403);
+    assert.equal((await call('session-login', { email: 'other@example.test' }, scoped, bridge)).code, 404);
+    assert.deepEqual((await call('session-login', { email: account.email }, scoped, bridge)).body,
+      { email: account.email, password: 'fixture-password' });
     account.profiles[0].pin = '';
     account.profiles[2].pin = '';
     account.profiles[0].customerLinked = true;
