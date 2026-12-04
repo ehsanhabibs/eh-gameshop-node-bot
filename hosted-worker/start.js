@@ -73,7 +73,8 @@ function start(command, args) {
 async function main() {
   if (!process.env.CRUNCHYROLL_STOCK_ID) throw Error('Missing CRUNCHYROLL_STOCK_ID');
   const chromeDir = process.env.CRUNCHYROLL_CHROME_DIR;
-  startGateway({ chromeDir, chromeDebugPort, health: () => !stopping, desktop: () => desktopStatus });
+  startGateway({ chromeDir, chromeDebugPort, health: () => !stopping,
+    desktop: () => desktopStatus, restartDesktop: () => stop(1) });
   try {
     for (const dir of [chromeDir, process.env.HOME, process.env.XDG_CONFIG_HOME]) {
       accessSync(dir, constants.R_OK | constants.W_OK | constants.X_OK);

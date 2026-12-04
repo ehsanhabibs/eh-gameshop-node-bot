@@ -263,6 +263,14 @@ async function run() {
   const token = process.env.CRUNCHYROLL_WORKER_TOKEN || '';
   stopUnless(base.protocol === 'https:' && token.length >= 32, 'SET_HTTPS_BOT_URL_AND_WORKER_TOKEN');
   const expectedEmail = scopedEmail(token);
+  let draining = false;
+  let claimOrJobInProgress = false;
+  if (process.connected) process.on('message', message => {
+    if (message !== 'drain') return;
+    draining = true;
+    // A claim in flight may already have reserved a job. Finish reporting its outcome first.
+    if (!claimOrJobInProgress) process.exit(0);
+  });
   async function post(action, body) {
     let response;
     try {
@@ -299,6 +307,7 @@ async function run() {
   let ready = false;
   do {
     if (await session.needsProfile()) { ready = false; email = await confirmAccount(); }
+    claimOrJobInProgress = true;
     const { job } = await post('claim', { email, version: 5 });
     if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
     console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
@@ -319,8 +328,9 @@ async function run() {
       }
       if (result.outcome === 'review') return;
     }
-    if (!once) await delay(5000);
-  } while (!once);
+    claimOrJobInProgress = false;
+    if (!once && !draining) await delay(5000);
+  } while (!once && !draining);
 }
 
 if (require.main === module) {

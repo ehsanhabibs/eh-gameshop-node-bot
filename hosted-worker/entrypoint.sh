@@ -4,6 +4,12 @@ if [ "${RAILWAY_VOLUME_MOUNT_PATH:-}" != "/data" ]; then
   echo 'Mount the Railway profile volume at /data before starting.'
   exit 1
 fi
+export CRUNCHYROLL_RUNNER_STATE_DIR=/data/runner
+install -d -m 0700 -o desktop -g desktop "$CRUNCHYROLL_RUNNER_STATE_DIR"
+if [ -s "$CRUNCHYROLL_RUNNER_STATE_DIR/selection" ]; then
+  IFS= read -r CRUNCHYROLL_STOCK_ID < "$CRUNCHYROLL_RUNNER_STATE_DIR/selection"
+  export CRUNCHYROLL_STOCK_ID
+fi
 case "${CRUNCHYROLL_STOCK_ID:-}" in
   STK-0005) account_dir=/data ;;
   STK-[0-9][0-9][0-9][0-9]) account_dir="/data/accounts/$CRUNCHYROLL_STOCK_ID" ;;
