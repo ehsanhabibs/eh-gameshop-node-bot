@@ -13,9 +13,17 @@ function stopUnless(condition, code) {
 async function openChrome(environment) {
   const profile = environment.CRUNCHYROLL_CHROME_DIR;
   stopUnless(profile && path.isAbsolute(profile), 'SET_CHROME_PROFILE_DIRECTORY');
-  const [port, endpoint] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').trim().split(/\r?\n/);
-  stopUnless(/^\d+$/.test(port) && /^\/devtools\/browser\/[\w-]+$/.test(endpoint || ''), 'INVALID_CHROME_ENDPOINT');
-  const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${port}${endpoint}`, { timeout: 60000 });
+  const hostedPort = environment.CRUNCHYROLL_CHROME_DEBUG_PORT;
+  let address;
+  if (hostedPort) {
+    stopUnless(/^\d{1,5}$/.test(hostedPort) && Number(hostedPort) > 0 && Number(hostedPort) <= 65535, 'INVALID_CHROME_ENDPOINT');
+    address = `http://127.0.0.1:${hostedPort}`;
+  } else {
+    const [port, endpoint] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').trim().split(/\r?\n/);
+    stopUnless(/^\d+$/.test(port) && /^\/devtools\/browser\/[\w-]+$/.test(endpoint || ''), 'INVALID_CHROME_ENDPOINT');
+    address = `ws://127.0.0.1:${port}${endpoint}`;
+  }
+  const browser = await chromium.connectOverCDP(address, { timeout: 60000 });
   const tabs = browser.contexts().flatMap(context => context.pages()).filter(page => new URL(page.url()).origin === origin);
   stopUnless(tabs.length === 1, 'KEEP_ONE_CRUNCHYROLL_TAB');
   tabs[0].setDefaultTimeout(12000);
@@ -111,6 +119,13 @@ function controller(page) {
         const [target] = job.targets;
         const [name] = job.names;
         stage = 'OPEN_ADD_PROFILE';
+        if (target.oldName) {
+          stopUnless(await text(target.oldName).count() === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
+          for (const current of job.roster) {
+            if (current !== target.oldName) stopUnless(await text(current).count() === 1, 'OTHER_STOCK_PROFILE_MISMATCH');
+          }
+          await emit('roster');
+        }
         stopUnless(await text(name).count() === 0, 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
         await emit('adding', target, name);
         const created = await createProfile(name, () => { stage = 'CREATE_PROFILE'; sentMutation = true; });
@@ -233,7 +248,7 @@ async function run() {
   const email = await session.accountEmail();
   console.log('BROWSER_WORKER_READY');
   do {
-    const { job } = await post('claim', { email, version: 4 });
+    const { job } = await post('claim', { email, version: 5 });
     if (job) {
       const result = await session.replace(job, step => post('progress', { id: job.id, ...step }));
       for (let attempt = 1; ; attempt++) {
