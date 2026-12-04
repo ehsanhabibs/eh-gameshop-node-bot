@@ -542,6 +542,7 @@ async function run() {
             unmatched: 'WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE' }[pinResult] || 'WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE') :
           'WAITING_FOR_CRUNCHYROLL_PROFILE';
         if (!waitForUser) throw Error('CHROME_RECOVERY_PROFILE_REQUIRED');
+        ready = false;
         if (waiting !== status) console.log(status);
         waiting = status;
         if (signIn) await session.waitForSignIn();
@@ -551,6 +552,7 @@ async function run() {
     }
   }
   async function recoverTab() {
+    ready = false;
     console.log('RECOVERING_CHROME_TAB');
     const previous = page;
     const context = page.context();
@@ -562,17 +564,15 @@ async function run() {
       await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded', timeout: 20000 });
     } catch { throw Error('CHROME_TAB_RECOVERY_FAILED'); }
   }
-  async function checkAccount(email) {
+  async function checkAccount() {
     try {
-      if (!session.hasCrashed() && email && !session.needsSignIn() && !await session.needsProfile()) return { email, verified: false };
-      if (!session.hasCrashed()) return { email: await confirmAccount(), verified: true };
+      if (!session.hasCrashed()) return await confirmAccount();
     } catch (error) {
       if (!session.hasCrashed() && !chromeCrash(error)) throw error;
     }
     await recoverTab();
-    return { email: await confirmAccount(), verified: true };
+    return confirmAccount();
   }
-  let email;
   let ready = false;
   let waitingForStorage = false;
   const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
@@ -586,9 +586,7 @@ async function run() {
       continue;
     }
     waitingForStorage = false;
-    const account = await checkAccount(email);
-    email = account.email;
-    if (account.verified) ready = false;
+    const email = await checkAccount();
     claimOrJobInProgress = true;
     const { job } = await post('claim', { email, version: 7 });
     if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
@@ -603,19 +601,28 @@ async function run() {
         if (!once && !draining) await delay(5000);
         continue;
       }
-      const report = step => post('progress', { id: job.id, ...step });
+      let progressReported = false;
+      const report = step => {
+        progressReported = true;
+        return post('progress', { id: job.id, ...step });
+      };
       let result = await session.replace(job, report);
       let repaired = false;
       if (result.outcome === 'stopped' && result.reason === 'CHROME_TAB_CRASHED') {
         try {
           await recoverTab();
           repaired = true;
-          email = await confirmAccount(false);
+          await confirmAccount(false);
           result = await session.replace(job, report);
         } catch (error) {
           const reason = /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : 'CHROME_TAB_RECOVERY_FAILED';
           result = { outcome: 'stopped', reason };
         }
+      }
+      if (!once && job.claimId && !progressReported && result.outcome === 'stopped' &&
+          ['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED'].includes(result.reason)) {
+        result = { ...result, claimId: job.claimId, outcome: 'waiting' };
+        ready = false;
       }
       let finalStatus;
       for (let attempt = 1; ; attempt++) {
@@ -642,7 +649,6 @@ async function run() {
           }
         }
         if (session.hasCrashed()) return;
-        email = undefined;
       }
       if (needsReview) ready = false;
     }
