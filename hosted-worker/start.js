@@ -8,6 +8,7 @@ const chromeDebugPort = 9222;
 const children = new Set();
 let stopping = false;
 let desktopStatus = 'STARTING';
+let debugStartup = 'NOT_ANNOUNCED';
 
 function stop(code) {
   if (stopping) return;
@@ -24,6 +25,9 @@ function start(command, args) {
     process.stderr.write(data);
     if (command !== 'google-chrome-stable') return;
     const message = data.toString();
+    if (/DevTools listening/i.test(message)) debugStartup = 'LISTENING';
+    else if (/Cannot start http server for devtools|Address already in use/i.test(message)) debugStartup = 'BIND_FAILED';
+    else if (/DevTools remote debugging requires/i.test(message)) debugStartup = 'PROFILE_PATH_REJECTED';
     if (/no usable sandbox|new namespace|setuid sandbox|suid sandbox|zygote_host_impl_linux/i.test(message)) { detail = 'SANDBOX'; return; }
     if (detail) return;
     if (/cannot open display|missing x server|platform failed to initialize/i.test(message)) detail = 'DISPLAY';
@@ -77,19 +81,24 @@ async function main() {
   if (process.env.CHROME_NO_SANDBOX === '1') chromeArgs.unshift('--no-sandbox');
   if (process.env.CHROME_SANDBOX_MODE === 'userns') chromeArgs.unshift('--disable-setuid-sandbox');
   start('google-chrome-stable', chromeArgs);
+  let probe = 'NO_RESPONSE';
   for (let i = 0; i < 60 && desktopStatus === 'STARTING'; i++) {
     try {
       const url = `http://127.0.0.1:${chromeDebugPort}/json/version`;
       const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
+      probe = 'HTTP_' + response.status;
       const version = response.ok && await response.json();
-      if (version?.webSocketDebuggerUrl?.startsWith(`ws://127.0.0.1:${chromeDebugPort}/devtools/browser/`)) {
+      if (version?.webSocketDebuggerUrl && version.Browser) {
         desktopStatus = 'DESKTOP_RUNNING';
         return;
       }
-    } catch { /* Wait for Chrome's local endpoint. */ }
+    } catch (error) {
+      const reason = error.cause?.code || error.code || error.name;
+      if (/^[A-Z0-9_]{1,32}$/i.test(reason)) probe = reason.toUpperCase();
+    }
     await wait(500);
   }
-  if (desktopStatus === 'STARTING') desktopStatus = 'CHROME_DEBUG_CONNECTION_FAILED';
+  if (desktopStatus === 'STARTING') desktopStatus = 'CHROME_DEBUG_CONNECTION_FAILED_' + debugStartup + '_' + probe;
 }
 
 process.on('SIGTERM', () => stop(0));
