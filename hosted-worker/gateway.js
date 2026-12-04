@@ -13,6 +13,13 @@ const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
 const cookieName = '__Host-crdesktop';
 const cookieLifetime = 12 * 60 * 60;
 const desktopPath = '/vnc.html?autoconnect=1&resize=scale&path=websockify';
+const viewerLinks = [
+  ['noVNC HTML5 · Connect চাপো', '/vnc.html?autoconnect=0&resize=scale&path=websockify'],
+  ['noVNC Auto · সরাসরি খুলবে', desktopPath],
+  ['noVNC Lite · সরল ভিউ', '/vnc_lite.html?scale=true&path=websockify']
+];
+const viewerMenu = viewerLinks.map(([label, url]) =>
+  '<p><a href="' + url.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">' + label + '</a></p>').join('');
 const styles = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{font:16px system-ui;max-width:34rem;margin:2rem auto;padding:0 1rem}input,button,a{font:inherit}input{width:95%;padding:.5rem}button{padding:.55rem;margin:.5rem 0}code{word-break:break-word}</style>';
 
 function html(res, status, content) {
@@ -51,9 +58,9 @@ async function body(req) {
 }
 
 function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', storage = () => null, restartDesktop, comparison,
-  port = Number(process.env.PORT || 8080) }) {
+  port = Number(process.env.PORT || 8080), home = process.env.HOME }) {
   const stockId = process.env.CRUNCHYROLL_STOCK_ID;
-  const home = process.env.HOME;
+  const bridge = process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE || '';
   const stateDir = process.env.CRUNCHYROLL_RUNNER_STATE_DIR || join(home, 'runner-state');
   const keyFile = join(home, 'crunchyroll-worker-key');
   const pausedFile = join(home, 'crunchyroll-worker-paused');
@@ -92,7 +99,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     return null;
   }
 
-  function saveSession(key, stock = stockId) {
+  function saveSession(key, stock = stockId, admin) {
     const directory = sessionDir(stock);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const now = Date.now();
@@ -102,7 +109,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (fs.statSync(filename).mtimeMs + cookieLifetime * 1000 <= now) fs.unlinkSync(filename);
     }
     const id = randomBytes(32).toString('hex');
-    fs.writeFileSync(join(directory, id), JSON.stringify({ key, expires: now + cookieLifetime * 1000 }),
+    fs.writeFileSync(join(directory, id), JSON.stringify({ key, admin, expires: now + cookieLifetime * 1000 }),
       { flag: 'wx', mode: 0o600 });
     return id;
   }
@@ -220,7 +227,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const storageText = space ? space.freeMiB + ' / ' + space.totalMiB + ' MiB খালি' : 'যাচাই হয়নি';
     return { status, detail, stockId, chromeEmail, storageText, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       canStart: !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
-      canStop: !paused && !switching, canSwitch: Boolean(restartDesktop && paused && !worker && !switching) };
+      canStop: !paused && !switching };
   }
 
   function sessionCookie(res, id) {
@@ -236,9 +243,18 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function login(res, status = 200, message = '') {
-    html(res, status, '<h1>Chrome runner</h1><p>Telegram-এর প্রাইভেট বট চ্যাটে <code>/crlink</code> দিয়ে পাওয়া অ্যাকাউন্টের key এখানে দাও।</p>' +
-      (message ? '<p role="alert">' + message + '</p>' : '') +
-      '<form method="post" action="/login"><label>Worker key<input name="key" type="password" autocomplete="off" required maxlength="512"></label><p><button>ডেস্কটপ খোলার অনুমতি দাও</button></p></form>');
+    html(res, status, '<h1>Chrome runner</h1><p>Telegram-এর প্রাইভেট বট চ্যাটে <code>/crlink</code> দিয়ে পাওয়া ড্যাশবোর্ড লিংকটা খোলো।</p>' +
+      (message ? '<p role="alert">' + message + '</p>' : ''));
+  }
+
+  async function desktopAccess(args) {
+    const result = await fetch(botUrl + '/api/cr-worker/desktop-access', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { 'Content-Type': 'application/json', 'X-Cr-Profile-Bridge': bridge },
+      body: JSON.stringify(args)
+    });
+    if (result.ok) return result.json();
+    return { error: result.status };
   }
 
   const server = http.createServer((req, res) => {
@@ -264,20 +280,24 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (req.method === 'POST' && req.headers.origin && req.headers.origin !== 'https://' + req.headers.host) {
         return html(res, 403, '<h1>Chrome runner</h1><p>এই পেজ থেকে ফর্ম জমা দেওয়া যায়নি। ড্যাশবোর্ড আবার খুলে চেষ্টা করো।</p><a href="/">ড্যাশবোর্ড খোলো</a>');
       }
-      if (route === '/login' && req.method === 'POST') {
-        if (pendingLogin >= 4) return login(res, 429, 'একটু পরে আবার চেষ্টা করো।');
+      if (route === '/access' && req.method === 'GET') {
+        return html(res, 200, '<h1>Chrome runner</h1><p id="access-status">Telegram লিংক যাচাই হচ্ছে…</p>' +
+          '<script>const ticket=location.hash.slice(1);history.replaceState(null,"","/access");' +
+          'if(/^[A-Za-z0-9_-]{43}$/.test(ticket)){fetch("/access",{method:"POST",body:new URLSearchParams({ticket})})' +
+          '.then(r=>{if(!r.ok)throw Error();location.replace("/")}).catch(()=>{document.getElementById("access-status").textContent="Telegram-এ /crlink দিয়ে নতুন লিংক খোলো।"})}' +
+          'else document.getElementById("access-status").textContent="Telegram-এ /crlink দিয়ে নতুন লিংক খোলো।";</script>');
+      }
+      if (route === '/access' && req.method === 'POST') {
+        if (pendingLogin >= 4) return res.writeHead(429).end();
         pendingLogin++;
         try {
-          const key = ((await body(req)).get('key') || '').trim();
-          const keyStock = stockForKey(key);
-          if (!keyStock || !await keyWorks(key, keyStock)) return login(res, 401, 'Worker key মেলেনি। Telegram থেকে cr1. দিয়ে শুরু হওয়া পুরো key-টা কপি করো।');
-          if (keyStock !== stockId) return login(res, 409, `এই key ${keyStock}-এর। Railway-তে এখন ${stockId} চালু। ` +
-            `${stockId}-এর key দিয়ে ঢুকে Stop runner চাপো। তারপর Switch account-এ ${keyStock}-এর key দাও। ` +
-            'আগের ড্যাশবোর্ডে লগইন থাকলে সেখান থেকেই শুরু করো।');
-          const id = saveSession(key);
-          rememberKey(key);
-          sessionCookie(res, id);
-          return redirect(res);
+          const ticket = (await body(req)).get('ticket');
+          if (!/^[\w-]{43}$/.test(ticket || '')) return res.writeHead(401).end();
+          const access = await desktopAccess({ action: 'open', ticket, stockId });
+          if (!access.admin || stockForKey(access.key || '') !== stockId) return res.writeHead(401).end();
+          sessionCookie(res, saveSession(access.key, stockId, access.admin));
+          rememberKey(access.key);
+          return res.writeHead(204).end();
         } finally { pendingLogin--; }
       }
 
@@ -314,22 +334,42 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return redirect(res);
       }
       if (route === '/switch' && req.method === 'POST') {
-        if (!statusInfo().canSwitch) return redirect(res);
-        const key = ((await body(req)).get('key') || '').trim();
-        const nextStock = stockForKey(key);
-        if (nextStock === stockId) return html(res, 400, '<p>এই Stock আগেই খোলা আছে। ফিরে গিয়ে Start runner চাপো।</p><a href="/">ফিরে যাও</a>');
-        if (!nextStock || !await keyWorks(key, nextStock)) {
-          return html(res, 401, '<p>নতুন অ্যাকাউন্টের Worker key মেলেনি।</p><a href="/">ফিরে যাও</a>');
+        if (!session.admin) return login(res, 401);
+        if (!restartDesktop || switching || shuttingDown) return redirect(res);
+        const email = ((await body(req)).get('email') || '').trim().toLowerCase();
+        if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
+          return html(res, 400, '<p>Crunchyroll-এর পুরো ইমেইল দাও।</p><a href="/">ফিরে যাও</a>');
         }
-        if (!statusInfo().canSwitch) return redirect(res);
-        const id = saveSession(key, nextStock);
-        writePrivateFile(selectionFile, `${nextStock}\n${key}\n`);
+        const access = await desktopAccess({ action: 'select', ticket: session.admin, email });
+        if (access.error === 401) return login(res, 401);
+        const nextStock = stockForKey(access.key || '');
+        if (!nextStock) return html(res, 404, '<p>এই ইমেইলের সক্রিয় Crunchyroll Stock পাওয়া যায়নি।</p><a href="/">ফিরে যাও</a>');
+        if (switching || shuttingDown) return redirect(res);
+        if (nextStock === stockId) {
+          if (statusInfo().canStart) {
+            fs.rmSync(pausedFile, { force: true });
+            paused = false;
+            rememberKey(access.key);
+          }
+          return redirect(res);
+        }
         switching = true;
+        const finishSwitch = () => {
+          writePrivateFile(selectionFile, `${nextStock}\n${access.key}\n`);
+          restartDesktop();
+        };
+        if (worker) {
+          worker.once('close', finishSwitch);
+          stopRunner();
+        } else {
+          setTimeout(finishSwitch, 500);
+        }
         status = 'SWITCHING_ACCOUNT';
-        sessionCookie(res, id);
-        switchingPage(res, nextStock);
-        setTimeout(restartDesktop, 500);
-        return;
+        sessionCookie(res, saveSession(access.key, nextStock, session.admin));
+        return switchingPage(res, nextStock);
+      }
+      if (route === '/viewer' && req.method === 'GET') {
+        return html(res, 200, '<h1>Chrome ডেস্কটপ</h1>' + viewerMenu + '<p><a href="/">Runner ড্যাশবোর্ড</a></p>');
       }
       if (route === '/' && req.method === 'GET') {
         const info = statusInfo(session.key);
@@ -340,25 +380,26 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           '<p>Chrome-এ যাচাই করা ইমেইল <code id="chrome-account">' + (info.chromeEmail || 'যাচাই বাকি') + '</code></p>' +
           '<p>ডেস্কটপ <code id="desktop-status">' + info.desktop + '</code></p>' +
           '<p>Chrome স্টোরেজ <code id="chrome-storage">' + info.storageText + '</code></p>' +
-          '<p><a href="' + desktopPath.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">Chrome ডেস্কটপ খোলো</a></p>' +
+          '<p><a href="/viewer">Chrome ডেস্কটপের ভিউ বেছে নাও</a></p>' +
           (comparison ? '<form method="post" action="/chrome-comparison/open" target="_blank"><button>Chrome .88 টেস্ট খোলো</button></form>' +
             '<form method="post" action="/chrome-comparison/close"><button>Chrome .88 টেস্ট বন্ধ করো</button></form>' +
             '<p>Chrome .88-এ আলাদা প্রোফাইল খোলে। ২০ মিনিট পরে টেস্ট ব্রাউজার বন্ধ হয়।</p>' +
             (comparison.status() === 'failed' ? '<p>টেস্ট Chrome খোলা যায়নি।</p>' : '') : '') +
           '<form id="start-worker" method="post" action="/start"' + (info.canStart ? '' : ' hidden') + '><button>Start runner</button></form>' +
           '<form id="stop-worker" method="post" action="/stop"' + (info.canStop ? '' : ' hidden') + '><button>Stop runner</button></form>' +
-          '<form id="switch-account" method="post" action="/switch"' + (info.canSwitch ? '' : ' hidden') + '>' +
-          '<label>নতুন অ্যাকাউন্টের Worker key<input name="key" type="password" autocomplete="off" required maxlength="512"></label>' +
-          '<button>Switch account</button></form>' +
+          (session.admin ? '<form id="switch-account" method="post" action="/switch">' +
+            '<label>Crunchyroll ইমেইল<input name="email" type="email" autocomplete="email" required maxlength="254"></label>' +
+            '<button>এই অ্যাকাউন্টের Chrome খোলো</button></form>' :
+            '<p>ইমেইল দিয়ে অ্যাকাউন্ট বাছতে Telegram-এ <code>/crlink</code> দাও।</p>') +
           '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
           'document.getElementById("worker-status").textContent=s.status;document.getElementById("worker-detail").textContent=s.detail;' +
           'document.getElementById("chrome-account").textContent=s.chromeEmail||"যাচাই বাকি";' +
           'document.getElementById("chrome-storage").textContent=s.storageText;' +
           'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=!s.canStart;' +
-          'document.getElementById("stop-worker").hidden=!s.canStop;document.getElementById("switch-account").hidden=!s.canSwitch;' +
+          'document.getElementById("stop-worker").hidden=!s.canStop;' +
           '}catch{}},3000)</script>');
       }
-      if (req.method !== 'GET' || !/^\/(?:vnc\.html$|app\/|core\/|vendor\/|utils\/)/.test(route)) {
+      if (req.method !== 'GET' || !/^\/(?:vnc(?:_auto|_lite)?\.html$|app\/|core\/|vendor\/|utils\/|include\/)/.test(route)) {
         res.writeHead(404);
         return res.end();
       }

@@ -349,6 +349,10 @@ function controller(page) {
         signInAvailable.then(ok => { if (!ok) throw Error(); return ok; })]).catch(() => false),
       'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
     }
+    await signIn(credentials);
+  }
+
+  async function signIn(credentials) {
     if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
     const user = page.locator('input[type="email"], input[autocomplete="username"], input[name="email"]').filter({ visible: true });
     const password = page.locator('input[type="password"]').filter({ visible: true });
@@ -533,7 +537,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, checkProfileReview, renewDeleteSession, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
+  return { accountEmail, checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
     selectPinnedProfile, hasCrashed: () => tabCrashed };
 }
 
@@ -572,7 +576,7 @@ async function run() {
       response = await fetch(new URL('/api/cr-worker/' + action, base), {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
-          ...(pinBridge && ['profile-options', 'profile-pin', 'delete-reauth'].includes(action) ? { 'X-Cr-Profile-Bridge': pinBridge } : {}) },
+          ...(pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login'].includes(action) ? { 'X-Cr-Profile-Bridge': pinBridge } : {}) },
         body: JSON.stringify(body)
       });
     } catch { throw Error('WORKER_NETWORK_FAILED'); }
@@ -586,6 +590,7 @@ async function run() {
   async function confirmAccount(waitForUser = true, avoidProfile = '') {
     let waiting;
     let attemptedSelection = false;
+    let attemptedSignIn = false;
     let pinResult;
     for (;;) {
       try {
@@ -596,6 +601,18 @@ async function run() {
       } catch (error) {
         if (once || !['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED'].includes(error.message)) throw error;
         const signIn = error.message === 'SIGN_IN_REQUIRED';
+        if (signIn && autoSelect && pinBridge && !attemptedSignIn) {
+          attemptedSignIn = true;
+          try {
+            const credentials = await post('session-login', { email: expectedEmail });
+            stopUnless(credentials.email === expectedEmail && typeof credentials.password === 'string',
+              'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+            await session.signIn(credentials);
+            continue;
+          } catch (signInError) {
+            if (chromeCrash(signInError)) throw signInError;
+          }
+        }
         if (!signIn && autoSelect && !attemptedSelection) {
           attemptedSelection = true;
           const options = await post('profile-options', {});
