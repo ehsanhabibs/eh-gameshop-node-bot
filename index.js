@@ -22,6 +22,7 @@ const youtubeAdminSelection = require("./lib/youtube-admin-selection");
 const orderSupport = require("./lib/order-support");
 const stockPurchaseCycles = require("./lib/stock-purchase-cycles");
 const crunchyrollStock = require("./lib/crunchyroll-stock");
+const { setChatCommandMenu, syncCommandMenus } = require('./lib/telegram-command-menu');
 const {sendResellerOrderNotice}=require("./lib/reseller-order-notice");
 
 const TOKEN = process.env.BOT_TOKEN;
@@ -948,8 +949,11 @@ bot.start(async ctx => {
   await ctx.reply('Refreshing EH Gameshop menu…', Markup.removeKeyboard());
   const orderSearchUrl = process.env.WEB_APP_URL ? process.env.WEB_APP_URL.replace(/\/portal\.html(?:\?.*)?$/,'/order-search.html') : '';
   const resellerActive = Boolean(data.resellers?.[String(ctx.from.id)]?.active);
+  if (ctx.chat.type === 'private' && (isAdmin(ctx) || data.resellers?.[String(ctx.from.id)])) {
+    const role = isAdmin(ctx) ? 'admin' : resellerActive ? 'reseller' : 'customer';
+    await setChatCommandMenu(ctx.telegram, ctx.chat.id, role).catch(logCommandMenuError);
+  }
   if(resellerActive&&!isAdmin(ctx)){
-    try{await ctx.telegram.setChatMenuButton({chat_id:ctx.chat.id,menu_button:{type:'commands'}});}catch(e){console.error('Reseller command menu reset failed:',e.message);}
     await ctx.reply('🤝 EH Gameshop Reseller Menu',Markup.keyboard([[{text:'🛒 ORDER NOW',style:'success'},{text:'📦 MY ORDERS',style:'primary'}],[{text:'📊 PURCHASE REPORT',style:'success'},{text:'💳 ACCOUNT STATEMENT',style:'primary'}],[{text:'🆘 SUPPORT',style:'danger'}]]).resize().persistent());
     try{const sent=await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:`<h2>🤝 EH GAMESHOP RESELLER PANEL</h2><p>Welcome, <b>${esc(data.resellers[String(ctx.from.id)].name||'Reseller')}</b></p><p>Choose an action below. Your orders, purchase history and account statement are available here in Telegram.</p><tg-button-row><tg-button type="callback_data" style="success" data="rs:shop">🛒 ORDER NOW</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:orders">📦 MY ORDERS</tg-button><tg-button type="callback_data" style="success" data="rs:sales">📊 PURCHASE REPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:statement">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:support">🆘 SUPPORT</tg-button></tg-button-row>`}});bot.__ehResellerHomeMessageRefs?.set(String(ctx.from.id),{chatId:sent.chat?.id||ctx.chat.id,messageId:sent.message_id});return sent;}catch(e){console.error('Reseller start Rich Message failed:',e.message);return ctx.reply('🤝 EH GAMESHOP RESELLER PANEL',{...Markup.inlineKeyboard([[Markup.button.callback('🛒 ORDER NOW','rs:shop')],[Markup.button.callback('📦 MY ORDERS','rs:orders'),Markup.button.callback('📊 PURCHASE REPORT','rs:sales')],[Markup.button.callback('💳 ACCOUNT STATEMENT','rs:statement')]])});}
   }
@@ -1295,6 +1299,7 @@ app.get("/health",(_req,res)=>res.json({ok:true,service:"EH Gameshop"}));
 const PORT=Number(process.env.PORT||3000);
 
 bot.catch(error => console.error("Telegram bot error:", error));
+function logCommandMenuError(error) { console.error('Telegram command menu update failed:', error.message); }
 
 async function runResellerSlaChecks(){const now=Date.now();for(const o of data.orders||[]){if(!o.resellerId||!o.deliveryDueAt||o.slaAlertSent||new Date(o.deliveryDueAt).getTime()>now)continue;const pending=(o.items||[]).filter(i=>i.status!=='Completed'&&i.status!=='Rejected');if(!pending.length)continue;for(const adminId of ADMIN_IDS){try{await bot.telegram.sendMessage(Number(adminId),`⏰ <b>RESELLER 30-MINUTE SLA BREACHED</b>\nOrder: <code>${esc(o.id)}</code>\nReseller: <code>${esc(o.resellerId)}</code>\nPending Items: ${pending.length}\nPlease review stock / delivery.`,{parse_mode:'HTML'});}catch{}}try{await bot.telegram.sendMessage(Number(o.resellerId),`⚠️ Order ${o.id} is taking longer than the 30-minute target. Admin has been alerted.`);}catch{}o.slaAlertSent=true;o.slaBreachedAt=new Date().toISOString();saveData();}}
 
@@ -1305,7 +1310,7 @@ async function startApplication() {
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));
   bot.launch().catch(e => console.error("Telegram bot launch failed:", e.message));
   if(process.env.WEB_APP_URL){try{const miniAppUrl=new URL(process.env.WEB_APP_URL);miniAppUrl.searchParams.set("v",APP_VERSION);await bot.telegram.setChatMenuButton({menu_button:{type:"web_app",text:"Open EH Gameshop",web_app:{url:miniAppUrl.toString()}}});console.log("Telegram Mini App menu button configured:",miniAppUrl.toString());}catch(e){console.error("Mini App menu button setup failed:",e.message);}}
-  for(const [resellerId,reseller] of Object.entries(data.resellers||{})){if(!reseller?.active||ADMIN_IDS.has(String(resellerId)))continue;try{await bot.telegram.setChatMenuButton({chat_id:Number(resellerId),menu_button:{type:"commands"}});}catch(e){console.error('Could not disable reseller Mini App menu button for',resellerId,e.message);}}
+  void syncCommandMenus(bot.telegram, ADMIN_IDS, data.resellers, logCommandMenuError).catch(logCommandMenuError);
   console.log("EH Gameshop Bot running with MongoDB storage.");
   runExpiryChecks().catch(e => console.error("Initial expiry check:", e.message));
   runReminderAccountChecks().catch(e => console.error("Initial reminder-only account check:", e.message));
