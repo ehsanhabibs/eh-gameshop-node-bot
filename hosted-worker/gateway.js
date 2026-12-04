@@ -50,7 +50,7 @@ async function body(req) {
   return new URLSearchParams(data);
 }
 
-function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', storage = () => null, restartDesktop,
+function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', storage = () => null, restartDesktop, comparison,
   port = Number(process.env.PORT || 8080) }) {
   const stockId = process.env.CRUNCHYROLL_STOCK_ID;
   const home = process.env.HOME;
@@ -291,6 +291,15 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify(statusInfo(session.key)));
       }
+      if (comparison && req.method === 'POST' && route === '/chrome-comparison/open') {
+        if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown) return redirect(res);
+        comparison.start();
+        return redirect(res, desktopPath);
+      }
+      if (comparison && req.method === 'POST' && route === '/chrome-comparison/close') {
+        comparison.stop();
+        return redirect(res);
+      }
       if (route === '/start' && req.method === 'POST') {
         if (!statusInfo().canStart) return redirect(res);
         if (!await keyWorks(session.key, stockId)) return login(res, 401, 'এই Stock-এর নতুন key দিয়ে আবার ঢোকো।');
@@ -332,6 +341,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           '<p>ডেস্কটপ <code id="desktop-status">' + info.desktop + '</code></p>' +
           '<p>Chrome স্টোরেজ <code id="chrome-storage">' + info.storageText + '</code></p>' +
           '<p><a href="' + desktopPath.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">Chrome ডেস্কটপ খোলো</a></p>' +
+          (comparison ? '<form method="post" action="/chrome-comparison/open" target="_blank"><button>Chrome .88 টেস্ট খোলো</button></form>' +
+            '<form method="post" action="/chrome-comparison/close"><button>Chrome .88 টেস্ট বন্ধ করো</button></form>' +
+            '<p>Chrome .88-এ আলাদা প্রোফাইল খোলে। ২০ মিনিট পরে টেস্ট ব্রাউজার বন্ধ হয়।</p>' +
+            (comparison.status() === 'failed' ? '<p>টেস্ট Chrome খোলা যায়নি।</p>' : '') : '') +
           '<form id="start-worker" method="post" action="/start"' + (info.canStart ? '' : ' hidden') + '><button>Start runner</button></form>' +
           '<form id="stop-worker" method="post" action="/stop"' + (info.canStop ? '' : ' hidden') + '><button>Stop runner</button></form>' +
           '<form id="switch-account" method="post" action="/switch"' + (info.canSwitch ? '' : ' hidden') + '>' +
