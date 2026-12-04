@@ -1,6 +1,8 @@
 'use strict';
 const { spawn, spawnSync } = require('node:child_process');
-const { accessSync, constants } = require('node:fs');
+const { accessSync, constants, lstatSync, readlinkSync, unlinkSync } = require('node:fs');
+const { hostname } = require('node:os');
+const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
 
@@ -9,6 +11,26 @@ const children = new Set();
 let stopping = false;
 let desktopStatus = 'STARTING';
 let debugStartup = 'NOT_ANNOUNCED';
+
+function releaseStaleChromeLock(directory) {
+  const lockPath = join(directory, 'SingletonLock');
+  let lock;
+  try { lock = readlinkSync(lockPath); }
+  catch (error) { if (['ENOENT', 'EINVAL'].includes(error.code)) return; throw error; }
+  const owner = lock.match(/^(.+)-(\d+)$/);
+  if (!owner || Number(owner[2]) <= 0) return;
+  if (owner[1] === hostname()) {
+    try { process.kill(Number(owner[2]), 0); return; }
+    catch (error) { if (error.code !== 'ESRCH') return; }
+  }
+  // Railway mounts this volume to only one deployment. These symlinks are process locks, not profile data.
+  for (const file of ['SingletonSocket', 'SingletonCookie', 'SingletonLock']) {
+    const candidate = join(directory, file);
+    try { if (lstatSync(candidate).isSymbolicLink()) unlinkSync(candidate); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  console.log('Released a Chrome lock from a previous process');
+}
 
 function stop(code) {
   if (stopping) return;
@@ -56,6 +78,7 @@ async function main() {
     for (const dir of [chromeDir, process.env.HOME, process.env.XDG_CONFIG_HOME]) {
       accessSync(dir, constants.R_OK | constants.W_OK | constants.X_OK);
     }
+    releaseStaleChromeLock(chromeDir);
   } catch (error) {
     console.error('Chrome profile storage unavailable', error.code);
     desktopStatus = 'PROFILE_STORAGE_FAILED';
