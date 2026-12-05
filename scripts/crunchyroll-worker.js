@@ -494,12 +494,21 @@ function controller(page) {
       const targets = [];
       for (const [index, target] of job.targets.entries()) {
         if (target.liveName) {
-          stopUnless(target.liveName === target.oldName || await text(target.oldName).count() === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
-          targets.push({ ...target, ...await readTile(target.liveName) });
+          if (target.liveName !== target.oldName) {
+            stopUnless(await text(target.oldName).count() === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
+          }
+          const liveCount = await text(target.liveName).count();
+          if (liveCount === 1) {
+            targets.push({ ...target, ...await readTile(target.liveName) });
+          } else {
+            const name = job.names[index];
+            stopUnless(liveCount === 0 && rename && await text(name).count() === 1, 'STOCK_NAME_MISMATCH');
+            targets.push({ ...target, ...await readTile(name), adopted: true });
+          }
         } else if (await text(target.oldName).count() === 0) {
-          stopUnless(!remove, 'STOCK_NAME_MISMATCH');
           const name = job.names[index];
-          stopUnless(!rename && !primaryFirst && await text(name).count() === 1, 'STOCK_NAME_MISMATCH');
+          stopUnless(rename && await text(name).count() === 1 || !remove && !primaryFirst && await text(name).count() === 1,
+            'STOCK_NAME_MISMATCH');
           targets.push({ ...target, ...await readTile(name), adopted: true });
         } else {
           targets.push({ ...target, ...await readTile(target.oldName) });
@@ -530,7 +539,7 @@ function controller(page) {
           await showManage();
           stopUnless(await text(target.oldName).count() === 0, 'EDIT_TARGET_CHANGED');
           stopUnless(await edit(target.route) === name, 'ADOPTED_NAME_CHANGED');
-          await emit('adopted', target, name);
+          await emit(rename ? 'renamed' : 'adopted', target, name);
           changes.push({ profileId: target.profileId, name, primary: target.primary });
           continue;
         }
@@ -805,6 +814,21 @@ async function run() {
         return post('progress', { id: job.id, claimId: job.claimId, ...step });
       };
       let result = await session.replace(job, report);
+      if (!once && ['rename', 'rename-live'].includes(job.mode)) {
+        // A renderer can crash after Crunchyroll saves a name but before Playwright
+        // verifies it. Reopen a tab and replay the idempotent rename plan; targets
+        // already carrying their requested names are verified and skipped.
+        for (let retry = 0; retry < 5 && result.reason === 'CHROME_TAB_CRASHED'; retry++) {
+          try {
+            await recoverTab();
+            await confirmAccount(false);
+            result = await session.replace(job, report);
+          } catch (error) {
+            result = { outcome: 'review', reason: /^[A-Z][A-Z0-9_]{0,55}$/.test(error.message)
+              ? error.message : 'CHROME_TAB_RECOVERY_FAILED' };
+          }
+        }
+      }
       const finishDeleteRetry = async original => {
         await report({ code: 'reauthenticated' });
         const retried = await session.replace({ ...job, retryTarget: original.rejectedDeleteTarget }, report);
