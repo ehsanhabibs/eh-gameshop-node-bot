@@ -428,6 +428,35 @@ test('stock button and /rep share the current email and wait for verified worker
     await action('crrep:status:STK-0400');
     assert.match(messages.at(-1)[0], /Unable to delete/);
     assert.match(messages.at(-1)[0], /ছবি এই চ্যাটে পাঠানো হয়েছে/);
+
+    await action(`crrep:rv:${rejected.id}`);
+    const recoveredWorker = { email: account.email, version: 9 };
+    const deleteCheck = (await call('claim', recoveredWorker, scoped)).body.job;
+    await call('review-result', { id: deleteCheck.id, checkId: deleteCheck.checkId, outcome: 'present' }, scoped);
+
+    ctx.message.text = '/ren new@example.test 2,3 Riku | Aster';
+    await commands.get('ren')(ctx);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    const batch = (await call('claim', recoveredWorker, scoped)).body.job;
+    const first = { id: batch.id, claimId: batch.claimId, profileId: batch.targets[0].profileId, name: 'Riku',
+      profileRoute: '/profiles/manage/fixture-first', primary: false };
+    assert.equal((await call('progress', { ...first, code: 'renaming', name: 'Aster' }, scoped)).code, 400);
+    assert.equal((await call('progress', { ...first, code: 'renaming' }, scoped)).body.ok, true);
+    assert.equal((await call('progress', { ...first, code: 'renamed', profileRoute: '/profiles/manage/different-profile' }, scoped)).code, 409);
+    assert.equal((await call('progress', { ...first, code: 'renamed' }, scoped)).body.ok, true);
+    const interruptedBatch = { id: batch.id, claimId: batch.claimId, outcome: 'stopped', reason: 'CHROME_TAB_CRASHED' };
+    assert.equal((await call('result', interruptedBatch, scoped)).body.status, 'review');
+    assert.equal(account.profiles.find(p => p.id === first.profileId).reservedForItemId, batch.id);
+    await action(`crrep:resume-ren:${batch.id}`);
+    assert.equal((await call('claim', { ...recoveredWorker, version: 8 }, scoped)).body.job, null);
+    const resumed = (await call('claim', recoveredWorker, scoped)).body.job;
+    assert.equal(resumed.id, batch.id);
+    assert.notEqual(resumed.claimId, batch.claimId);
+    assert.deepEqual(resumed.renameCheckpoints, [{ profileId: first.profileId, route: first.profileRoute, primary: false, verified: true }]);
+    assert.equal((await call('result', interruptedBatch, scoped)).code, 409);
+    const changes = resumed.targets.map((target, index) => ({ profileId: target.profileId, name: resumed.names[index], primary: false }));
+    assert.equal((await call('result', { id: resumed.id, claimId: resumed.claimId, outcome: 'success', changes }, scoped)).body.status, 'done');
+    assert.deepEqual(changes.map(change => account.profiles.find(p => p.id === change.profileId).profile), ['Riku', 'Aster']);
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
