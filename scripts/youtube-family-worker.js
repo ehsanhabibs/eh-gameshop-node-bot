@@ -24,6 +24,29 @@ async function verifyManager(page, manager) {
   return emails?.length === 1 && emails[0] === manager;
 }
 
+// The send confirmation is already verified; dismissing it is best-effort only.
+async function dismissInviteConfirmation(page, success) {
+  try {
+    const gotIt = page.getByRole('button', { name: /^got it$/i }).filter({ visible: true });
+    await gotIt.first().waitFor({ timeout: 3000 });
+    if (!trustedFamilyPage(page) || await gotIt.count() !== 1 || !await gotIt.isEnabled()) {
+      throw Error('CONFIRMATION_BUTTON_UNAVAILABLE');
+    }
+    await gotIt.click({ timeout: 3000 });
+    await success.first().waitFor({ state: 'hidden', timeout: 3000 });
+    if (trustedFamilyPage(page)) return;
+  } catch {
+    // Never retry Send just because the confirmation could not be dismissed.
+  }
+  try {
+    if (trustedFamilyPage(page)) {
+      await page.goto(familyUrl, { waitUntil: 'domcontentloaded', timeout: 5000 });
+      return;
+    }
+  } catch {}
+  console.warn('YOUTUBE_FAMILY_CONFIRMATION_DISMISS_FAILED');
+}
+
 async function invite(page, manager, recipient) {
   let sentAttempt = false;
   try {
@@ -69,6 +92,7 @@ async function invite(page, manager, recipient) {
     const success = page.getByText(/^(?:(?:the |your )?invitations? (?:has been |have been )?sent(?: to .+)?|you(?:'ve| have) sent an invitation)[.!]?$/i).filter({ visible: true });
     await success.first().waitFor({ timeout: 12000 });
     if (!trustedFamilyPage(page)) return failure('RESULT_UNKNOWN', 'review');
+    await dismissInviteConfirmation(page, success);
     return { outcome: 'sent' };
   } catch {
     return sentAttempt ? failure('RESULT_UNKNOWN', 'review') : failure('GOOGLE_PAGE_UNAVAILABLE');
