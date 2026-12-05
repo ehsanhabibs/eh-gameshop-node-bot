@@ -72,6 +72,7 @@ function start(command, args) {
   const env = { ...process.env };
   delete env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
   delete env.CRUNCHYROLL_PRIMARY_PROFILE_PIN;
+  delete env.YOUTUBE_FAMILY_WORKER_TOKEN;
   const child = spawn(command, args, { env, stdio: ['ignore', 'inherit', 'pipe'] });
   let detail;
   children.add(child);
