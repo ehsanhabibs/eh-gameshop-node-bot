@@ -87,7 +87,9 @@ test('Persistent Telegram keyboards use native semantic button styles and upperc
  assert.match(index,/text:'📦 MANUAL DELIVERY',style:'primary'/);
  assert.match(index,/text:'📊 PURCHASE & DUE',style:'success'/);
  const menu=index.split('\n').find(l=>l.includes("? [[{text:'🌐 OPEN EH GAMESHOP'"));
- assert.doesNotMatch(menu,/ACCOUNT & PROFILES|ORDERS \/ REPORTS|SUPPORT INBOX/);
+ assert.doesNotMatch(menu,/ACCOUNT & PROFILES|ORDERS \/ REPORTS/);
+ assert.match(menu,/text:'🛠 SUPPORT INBOX',style:'primary'/);
+ assert.match(index,/bot\.hears\('🛠 SUPPORT INBOX'/);
  assert.match(reseller,/bot\.hears\('📊 PURCHASE & DUE'/);
  assert.match(index,/bot\.hears\('💳 DUE REQUESTS',ctx=>showAdminDueRequests\(ctx\)\)/);
  assert.match(reseller,/text:'🛒 ORDER NOW',style:'success'/);
