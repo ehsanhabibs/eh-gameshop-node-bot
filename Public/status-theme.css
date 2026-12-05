@@ -1,9 +1,12 @@
-/* Shared status tokens — exact preview colors, independent of light/dark mode. */
-:root{--status-green-bg:#dcfce7;--status-green-ink:#166534;--status-amber-bg:#fef3c7;--status-amber-ink:#854d0e;--status-blue-bg:#dbeafe;--status-blue-ink:#1e40af;--status-red-bg:#fee2e2;--status-red-ink:#991b1b;--status-neutral-bg:#f1f5f9;--status-neutral-ink:#334155}
-.chip,.status-badge,.status-chip,.tag.status-chip,.tag.status-badge{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 10px;border:0!important;border-radius:999px;box-shadow:none!important;font-size:12px;font-weight:700;line-height:1.4;white-space:normal;vertical-align:middle}
-.chip.good,.status-badge.completed,.status-badge.active,.status-badge.sold,.status-badge.success,.status-chip.completed,.status-chip.active,.tag.success{background:var(--status-green-bg)!important;color:var(--status-green-ink)!important}
-.chip.wait,.status-badge.pending,.status-chip.pending{background:var(--status-amber-bg)!important;color:var(--status-amber-ink)!important}
-.chip.info,.status-badge.processing,.status-chip.processing{background:var(--status-blue-bg)!important;color:var(--status-blue-ink)!important}
-.chip.bad,.status-badge.rejected,.status-badge.inactive,.status-badge.expired,.status-chip.rejected,.tag.danger{background:var(--status-red-bg)!important;color:var(--status-red-ink)!important}
-.chip.neutral,.status-badge.neutral,.status-chip.neutral{background:var(--status-neutral-bg)!important;color:var(--status-neutral-ink)!important}
+/* EH Gameshop: consistent Solid and Minimal Outline status variants.
+   Default = Solid; apply data-status-style="outline" to a whole section. */
+:root{--status-green-bg:#16a34a;--status-green-ink:#052e16;--status-amber-bg:#f97316;--status-amber-ink:#431407;--status-blue-bg:#2563eb;--status-blue-ink:#ffffff;--status-red-bg:#dc2626;--status-red-ink:#ffffff;--status-neutral-bg:#475569;--status-neutral-ink:#ffffff;
+--status-green-outline:#22c55e;--status-amber-outline:#fb923c;--status-blue-outline:#60a5fa;--status-red-outline:#f87171;--status-neutral-outline:#cbd5e1}
+.chip,.status-badge,.status-chip,.tag.status-chip,.tag.status-badge,.tag.success,.tag.danger{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 10px;border:1px solid transparent!important;border-radius:999px;box-shadow:none!important;font-size:12px;font-weight:700;line-height:1.4;white-space:normal;vertical-align:middle;--status-bg:var(--status-neutral-bg);--status-ink:var(--status-neutral-ink);--status-outline:var(--status-neutral-outline);background:var(--status-bg)!important;color:var(--status-ink)!important}
+.chip.good,.status-badge.completed,.status-badge.active,.status-badge.sold,.status-badge.success,.status-chip.completed,.status-chip.active,.tag.success{--status-bg:var(--status-green-bg);--status-ink:var(--status-green-ink);--status-outline:var(--status-green-outline)}
+.chip.wait,.status-badge.pending,.status-chip.pending{--status-bg:var(--status-amber-bg);--status-ink:var(--status-amber-ink);--status-outline:var(--status-amber-outline)}
+.chip.info,.status-badge.processing,.status-chip.processing{--status-bg:var(--status-blue-bg);--status-ink:var(--status-blue-ink);--status-outline:var(--status-blue-outline)}
+.chip.bad,.status-badge.rejected,.status-badge.inactive,.status-badge.expired,.status-chip.rejected,.tag.danger{--status-bg:var(--status-red-bg);--status-ink:var(--status-red-ink);--status-outline:var(--status-red-outline)}
+[data-status-style="outline"] :is(.chip,.status-badge,.status-chip,.tag.success,.tag.danger){background:transparent!important;border:1px solid var(--status-outline)!important;color:var(--status-outline)!important}
+[data-status-style="solid"] :is(.chip,.status-badge,.status-chip,.tag.success,.tag.danger){background:var(--status-bg)!important;border:1px solid transparent!important;color:var(--status-ink)!important}
 .status-badge:before{box-shadow:none!important;width:7px;height:7px;flex:none;background:currentColor}.chip i{width:7px;height:7px;flex:none;background:currentColor}
