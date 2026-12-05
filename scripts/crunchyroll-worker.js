@@ -113,8 +113,17 @@ function controller(page) {
     if (verificationPath.test(url.pathname)) return !await count(approvalComplete);
     return (url.origin === loginOrigin || knownLogin(url)) && await count(emailApproval) > 0;
   }
-  async function refreshSignIn() {
+  async function refreshSignIn(retry = false) {
     stopUnless(authOrigin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
+    if (retry) {
+      const resend = authControls(/^(?:resend (?:verification )?(?:email|link)|send verification link|request (?:a )?new link)$/i);
+      if (await requiresVerification() && await count(resend) === 1) {
+        await resend.click({ timeout: 5000 });
+        return;
+      }
+      await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded', timeout: 15000 });
+      return;
+    }
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
   }
 
@@ -872,9 +881,9 @@ async function run() {
     process.connected && pinBridge.length >= 32 && !process.argv.includes('--once'));
   let draining = false;
   let claimOrJobInProgress = false;
-  let signInRefreshRequested = false;
+  let signInRefreshRequested = '';
   if (process.connected) process.on('message', message => {
-    if (message === 'refresh-sign-in') signInRefreshRequested = true;
+    if (['refresh-sign-in', 'retry-sign-in'].includes(message)) signInRefreshRequested = message;
     if (message !== 'drain') return;
     draining = true;
     // A claim in flight may already have reserved a job. Finish reporting its outcome first.
@@ -903,9 +912,10 @@ async function run() {
     for (;;) {
       stopUnless(!draining && Date.now() < deadline, 'VERIFICATION_REQUIRED');
       if (signInRefreshRequested) {
-        signInRefreshRequested = false;
+        const retry = signInRefreshRequested === 'retry-sign-in';
+        signInRefreshRequested = '';
         try {
-          await session.refreshSignIn();
+          await session.refreshSignIn(retry);
           return true;
         } catch (error) {
           if (session.hasCrashed() || chromeCrash(error)) throw error;
@@ -929,7 +939,7 @@ async function run() {
         const email = await session.accountEmail();
         if (process.connected) process.send({ type: 'account', email: maskEmail(email) });
         stopUnless(!expectedEmail || email === expectedEmail, 'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
-        signInRefreshRequested = false;
+        signInRefreshRequested = '';
         return email;
       } catch (error) {
         if (once || !['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED', 'VERIFICATION_REQUIRED'].includes(error.message)) throw error;

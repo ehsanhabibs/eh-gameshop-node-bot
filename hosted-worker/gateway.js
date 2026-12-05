@@ -95,6 +95,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let checkingQueue = false;
   let stopGeneration = 0;
   let lastCleanup = 0;
+  let handledLogin = '';
 
   function storageReady() {
     const before = storage();
@@ -282,6 +283,20 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     return Boolean(worker?.connected && !stoppingWorker && !paused && !switching && !shuttingDown &&
       ['WAITING_FOR_CRUNCHYROLL_APPROVAL', 'WAITING_FOR_CRUNCHYROLL_SIGN_IN'].includes(status));
   }
+  function resumeLogin(action) {
+    if (!canRefreshSignIn()) return false;
+    const runningWorker = worker;
+    const waitingStatus = status;
+    status = 'CHECKING_CRUNCHYROLL_SIGN_IN';
+    const message = action === 'retry' ? 'retry-sign-in' : 'refresh-sign-in';
+    runningWorker.send(message, error => {
+      if (error && worker === runningWorker && status === 'CHECKING_CRUNCHYROLL_SIGN_IN') {
+        status = waitingStatus;
+        handledLogin = '';
+      }
+    });
+    return true;
+  }
 
   function statusInfo(key) {
     const info = {
@@ -434,13 +449,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return redirect(res);
       }
       if (route === '/refresh-sign-in' && req.method === 'POST') {
-        if (!canRefreshSignIn()) return redirect(res);
-        const runningWorker = worker;
-        const waitingStatus = status;
-        status = 'CHECKING_CRUNCHYROLL_SIGN_IN';
-        runningWorker.send('refresh-sign-in', error => {
-          if (error && worker === runningWorker && status === 'CHECKING_CRUNCHYROLL_SIGN_IN') status = waitingStatus;
-        });
+        resumeLogin('approved');
+        return redirect(res);
+      }
+      if (route === '/retry-sign-in' && req.method === 'POST') {
+        resumeLogin('retry');
         return redirect(res);
       }
       if (route === '/switch' && req.method === 'POST') {
@@ -488,6 +501,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           '<form id="stop-worker" method="post" action="/stop"' + (info.canStop ? '' : ' hidden') + '><button>Stop runner</button></form>' +
           '<form id="refresh-sign-in" method="post" action="/refresh-sign-in"' + (info.canRefreshSignIn ? '' : ' hidden') +
           '><button id="refresh-sign-in-button">' + info.signInButton + '</button></form>' +
+          '<form id="retry-sign-in" method="post" action="/retry-sign-in"' + (info.canRefreshSignIn ? '' : ' hidden') +
+          '><button>নতুন করে লগইন চেষ্টা করো</button></form>' +
           (session.admin ? '<form id="switch-account" method="post" action="/switch">' +
             '<label>Crunchyroll ইমেইল<input name="email" type="email" autocomplete="email" required maxlength="254"></label>' +
             '<button>এই অ্যাকাউন্টের Chrome খোলো</button></form>' :
@@ -500,6 +515,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=!s.canStart;' +
           'document.getElementById("stop-worker").hidden=!s.canStop;' +
           'document.getElementById("refresh-sign-in").hidden=!s.canRefreshSignIn;' +
+          'document.getElementById("retry-sign-in").hidden=!s.canRefreshSignIn;' +
           'document.getElementById("refresh-sign-in-button").textContent=s.signInButton;' +
           '}catch{}},3000)</script>');
       }
@@ -551,9 +567,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const response = await fetch(botUrl + '/api/cr-worker/dispatch', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { 'X-Cr-Profile-Bridge': bridge, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: workerVersion, after })
+        body: JSON.stringify({ version: workerVersion, after, activeStockId: stockId,
+          waitingForLogin: canRefreshSignIn(), loginReady: status === 'BROWSER_WORKER_READY', handledLogin })
       }).catch(() => null);
-      if (response?.ok) return response.json();
+      if (response?.ok) {
+        handledLogin = '';
+        return response.json();
+      }
     }
     // A runner can still wake for its selected Stock during a bot rollout.
     const key = !worker && readSavedKey();
@@ -569,7 +589,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   // The gateway watches for approved work even while its Chrome worker is stopped.
   async function wakeForCommand() {
     if ((worker && queueHadJob) || stoppingWorker || switching || shuttingDown ||
-        checkingQueue || desktop() !== 'DESKTOP_RUNNING' || !storageReady()) return;
+        checkingQueue || ['CHECKING_CRUNCHYROLL_SIGN_IN', 'SIGNING_IN_TO_CRUNCHYROLL'].includes(status) ||
+        desktop() !== 'DESKTOP_RUNNING' || !storageReady()) return;
     checkingQueue = true;
     try {
       const pauseTime = paused ? Math.floor(fs.statSync(pausedFile).mtimeMs) : 0;
@@ -581,7 +602,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if (switchAccount(next.stockId, next.key)) console.log('QUEUE_SWITCHED_STOCK', next.stockId);
         return;
       }
-      if (worker) return;
+      if (worker) {
+        if (next.login?.id && (status === 'BROWSER_WORKER_READY' || canRefreshSignIn())) {
+          if (['approved', 'retry'].includes(next.login.action)) resumeLogin(next.login.action);
+          handledLogin = next.login.id;
+        }
+        return;
+      }
       fs.rmSync(pausedFile, { force: true });
       paused = false;
       console.log('QUEUE_WOKE_WORKER', stockId);
