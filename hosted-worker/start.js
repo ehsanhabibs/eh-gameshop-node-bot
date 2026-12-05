@@ -6,6 +6,7 @@ const { hostname, tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
+const { resetChromeTabs } = require('./chrome-tabs');
 const { browserStorage, clearBrowserCaches, redirectBrowserCaches } = require('./chrome-storage');
 
 const chromeDebugPort = 9222;
@@ -144,8 +145,9 @@ async function main() {
     '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--renderer-process-limit=2', '--start-maximized', '--force-device-scale-factor=0.9', '--hide-crash-restore-bubble'
   ];
-  if (existsSync(join(chromeDir, 'Default', 'Sessions'))) chromeArgs.push('--restore-last-session');
-  else chromeArgs.push('https://www.crunchyroll.com/');
+  // A fresh tab, not the previous collection of potentially crashed tabs.
+  // The persistent Chrome profile still holds account cookies and login sessions.
+  chromeArgs.push('about:blank');
   if (process.env.CHROME_NO_SANDBOX === '1') chromeArgs.unshift('--no-sandbox');
   if (process.env.CHROME_SANDBOX_MODE === 'userns') chromeArgs.unshift('--disable-setuid-sandbox');
   chromeProcess = start('google-chrome-stable', chromeArgs);
@@ -157,6 +159,13 @@ async function main() {
       probe = 'HTTP_' + response.status;
       const version = response.ok && await response.json();
       if (version?.webSocketDebuggerUrl && version.Browser) {
+        if (/^[A-Za-z0-9./ -]{1,100}$/.test(version.Browser)) console.log('CHROME_RUNTIME_VERSION', version.Browser);
+        try {
+          const tabs = await resetChromeTabs(chromeDebugPort);
+          console.log('CHROME_TAB_RESET', 'closed=' + tabs.closed, 'remaining=' + tabs.remaining);
+        } catch (error) {
+          console.warn('CHROME_TAB_RESET_FAILED', /^[A-Z_]+$/.test(error.message || '') ? error.message : 'CDP_ERROR');
+        }
         desktopStatus = 'DESKTOP_RUNNING';
         return;
       }
