@@ -573,6 +573,12 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.deepEqual((await dispatch({ activeStockId: account.id, waitingForLogin: true,
       handledLogin: login.login.id })).body, { stockId: secondAccount.id, key: second });
     assert.equal((await call('claim', { ...currentWorker, hosted: true }, scoped, bridge)).body.job.email, account.email);
+    secondAccount.status = 'Archived';
+    const stale = Object.values(data.crunchyrollProfileJobs).findLast(job => job.stockId === secondAccount.id);
+    assert.equal(stale.status, 'queued');
+    assert.deepEqual((await dispatch()).body, { stockId: null });
+    assert.equal(stale.status, 'review');
+    assert.equal(stale.reason, 'STOCK_INACTIVE');
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
