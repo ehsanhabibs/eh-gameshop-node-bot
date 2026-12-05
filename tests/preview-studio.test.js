@@ -77,8 +77,8 @@ test('Starter preview JSON is synchronized and delivery templates do not expose 
 test('Extra Days stays Admin-only across profile, order and search API projections',()=>{
  assert.match(index,/if\(admin\)\{row\.extraDaysRequired=p\.extraDaysRequired/);
  assert.match(index,/function clientSafeOrder\(order,admin=false,includeCustomerDelivery=false\)/);
- assert.match(index,/for\(const key of \["extraDaysRequired","accountPassword","accountEmail","stockId","stockProfileId","directDelivery"\]\)delete row\[key\]/);
- assert.match(index,/rows\.map\(o=>\{const safeOrder=clientSafeOrder\(o,admin,!admin&&!r\?\.active\)/);
+ assert.match(index,/for\(const key of \["extraDaysRequired","accountPassword","accountEmail","stockId","stockProfileId","directDelivery","deliverySnapshot","deliveryAttempt"\]\)delete row\[key\]/);
+ assert.match(index,/rows\.map\(o=>\{const safeOrder=clientSafeOrder\(o,admin,!admin&&!o\.resellerId\)/);
  assert.match(portal,/me\?\.role==='admin'\?`<div class="row"><span>Extra Days Required/);
 });
 
@@ -169,7 +169,7 @@ test('Stock Link Customer Mini App offers existing/new profile paths without ask
 
 test('Name-only customer-linked stock profiles are excluded from availability and order assignment',()=>{
  assert.match(domain,/!p\.customerId&&!p\.customerLinked&&!p\.reservedForItemId/);
- assert.match(index,/p\.customerLinked&&!p\.customerId/);
+ const fulfillment=require('../lib/customer-delivery');const order={customerId:'123456789',paymentStatus:'Verified',items:[]},item={id:'I',status:'Awaiting Stock',product:'Prime'},stock={id:'S',product:'Prime',originalExpiry:'2027-01-01',email:'demo@example.com',password:'DEMO'},p={id:'P',profile:'Named',customerLinked:true};assert.match(fulfillment.stockError(order,item,stock,p,'2026-12-05'),/not free/);
  assert.match(index,/!p\.customerId&&!p\.customerLinked/);
 });
 
