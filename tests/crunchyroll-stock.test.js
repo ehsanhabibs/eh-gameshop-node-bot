@@ -44,7 +44,7 @@ test('slots use the displayed stock order and preserve names containing spaces',
   assert.throws(() => buildPlan(account, '2 New'), /reserved for an order/);
 });
 
-test('stock button and /rep share the current email and wait for verified worker results', async () => {
+test('stock button and /rep share the current email and wait for verified worker results', async t => {
   const previousToken = process.env.CRUNCHYROLL_WORKER_TOKEN;
   const previousPinBridge = process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
   const token = 'example-test-token-not-for-production';
@@ -154,6 +154,28 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal((await call('claim', { email: 'NEW@example.test' }, scoped)).body.job, null);
     const { job } = (await call('claim', { email: 'NEW@example.test', version: 2 }, scoped)).body;
     assert.equal(job.id, reservation);
+    let stopping = false;
+    const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+      assert.ok(url.endsWith('/ops/runner'));
+      assert.equal(options.headers['X-Cr-Profile-Bridge'], bridge);
+      if (options.body.get('action') === 'stop') {
+        assert.equal(options.body.get('stockId'), account.id);
+        stopping = true;
+      }
+      return Response.json({ stockId: account.id, paused: stopping, workerOnline: true, canStop: !stopping,
+        status: stopping ? 'STOPPING_AFTER_CURRENT_JOB' : 'BROWSER_WORKER_READY' });
+    });
+    ctx.message.text = '/repstatus';
+    await commands.get('repstatus')(ctx);
+    assert.match(messages.at(-1)[0], /Chrome runner · চালু আছে/);
+    assert.match(messages.at(-1)[0], /STK-0400 · চলছে/);
+    const controls = messages.at(-1)[1].reply_markup.inline_keyboard.flat();
+    await action(controls.find(button => button.callback_data.startsWith('crrep:inspect:')).callback_data);
+    assert.match(messages.at(-1)[0], /Chrome worker কাজ নিয়েছে/);
+    await action(controls.find(button => button.callback_data.startsWith('crrep:stop-runner:')).callback_data);
+    assert.match(messages.at(-1)[0], /চলতি কাজ গুটিয়ে থামছে/);
+    assert.equal(request.mock.callCount(), 3);
+    request.mock.restore();
     await action('crrep:status:STK-0400');
     assert.match(messages.at(-1)[0], /Chrome worker কাজ নিয়েছে/);
     assert.equal(messages.at(-1)[1], undefined);
