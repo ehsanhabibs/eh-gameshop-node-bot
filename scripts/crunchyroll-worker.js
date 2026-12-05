@@ -1132,13 +1132,17 @@ async function run() {
   let queueFailures = 0;
   const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
   do {
-    if (volume === '/data' && browserStorage(volume)?.low) {
+    if (volume === '/data' && browserStorage(volume)?.critical) {
       if (once) throw Error('CHROME_STORAGE_LOW');
       if (!waitingForStorage) console.log('WAITING_FOR_CHROME_STORAGE');
       waitingForStorage = true;
       ready = false;
       await delay(10000);
       continue;
+    }
+    if (waitingForStorage && confirmedEmail) {
+      console.log('BROWSER_WORKER_READY');
+      ready = true;
     }
     waitingForStorage = false;
     if (expectedEmail && confirmedEmail && !once) {

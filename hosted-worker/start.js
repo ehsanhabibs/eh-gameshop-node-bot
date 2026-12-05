@@ -106,6 +106,7 @@ async function main() {
   if (!process.env.CRUNCHYROLL_STOCK_ID) throw Error('Missing CRUNCHYROLL_STOCK_ID');
   const chromeDir = process.env.CRUNCHYROLL_CHROME_DIR;
   gateway = startGateway({ chromeDir, chromeDebugPort, health: () => !stopping, storage: () => browserStorage('/data'),
+    reclaimStorage: () => clearBrowserCaches('/data', { activeChrome: chromeDir }),
     desktop: () => desktopStatus, restartDesktop: () => stop(1), comparison });
   try {
     for (const dir of [chromeDir, process.env.HOME, process.env.XDG_CONFIG_HOME]) {
@@ -117,8 +118,6 @@ async function main() {
     desktopStatus = 'PROFILE_STORAGE_FAILED';
     return;
   }
-  try { clearBrowserCaches('/data'); }
-  catch (error) { console.error('Chrome cache cleanup:', error.code || error.name); }
   const busSocket = join(mkdtempSync(join(tmpdir(), 'cr-desktop-bus-')), 'session');
   const busAddress = 'unix:path=' + busSocket;
   start('dbus-daemon', ['--session', '--nofork', '--nopidfile', '--address=' + busAddress]);

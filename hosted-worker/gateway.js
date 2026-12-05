@@ -60,7 +60,7 @@ async function body(req) {
   return new URLSearchParams(data);
 }
 
-function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', storage = () => null, restartDesktop, comparison,
+function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', storage = () => null, reclaimStorage, restartDesktop, comparison,
   port = Number(process.env.PORT || 8080), home = process.env.HOME }) {
   const stockId = process.env.CRUNCHYROLL_STOCK_ID;
   const bridge = process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE || '';
@@ -94,6 +94,26 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let pendingLogin = 0;
   let checkingQueue = false;
   let stopGeneration = 0;
+  let lastCleanup = 0;
+
+  function storageReady() {
+    const before = storage();
+    if (!before?.low) return true;
+    if (reclaimStorage && Date.now() - lastCleanup >= 60000) {
+      lastCleanup = Date.now();
+      try {
+        reclaimStorage();
+        const after = storage();
+        if (after) console.log('CHROME_CACHE_CLEANUP', before.freeMiB, after.freeMiB, after.totalMiB);
+        if (after && !after.critical) return true;
+      } catch (error) { console.warn('CHROME_CACHE_CLEANUP_FAILED', error.code || error.name); }
+    }
+    if (storage()?.critical) {
+      status = 'WAITING_FOR_CHROME_STORAGE';
+      return false;
+    }
+    return true;
+  }
 
   function readSavedKey() {
     try {
@@ -171,7 +191,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function switchAccount(nextStock, key) {
-    if (!restartDesktop || switching || shuttingDown) return false;
+    if (!restartDesktop || switching || shuttingDown || !storageReady()) return false;
     switching = true;
     const finishSwitch = () => {
       try {
@@ -179,7 +199,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         restartDesktop();
       } catch (error) {
         switching = false;
-        status = 'WORKER_KEY_CHECK_FAILED';
+        status = error.code === 'ENOSPC' ? 'WAITING_FOR_CHROME_STORAGE' : 'WORKER_KEY_CHECK_FAILED';
         console.warn('Could not open queued Stock:', error.code || error.name);
       }
     };
@@ -200,6 +220,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       return;
     }
     if (desktop() !== 'DESKTOP_RUNNING') { status = 'CHROME_DESKTOP_UNAVAILABLE'; return; }
+    if (!storageReady()) return;
     status = 'CONNECTING_TO_CHROME';
     lastQueueCheck = 0;
     queueHadJob = false;
@@ -274,7 +295,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       WAITING_FOR_CRUNCHYROLL_CORRECT_PIN: 'Crunchyroll চেষ্টা করা প্রোফাইলগুলোর সেভ করা PIN গ্রহণ করেনি। Stock-এ সঠিক PIN আপডেট করো।',
       WAITING_FOR_CRUNCHYROLL_PIN_FORM: 'Crunchyroll-এর PIN স্ক্রিনে ঢোকা যাচাই হয়নি। Chrome ডেস্কটপে দেখে নাও।',
       RECOVERING_CHROME_TAB: 'Crunchyroll পেজ ক্র্যাশ করেছে। Chrome নতুন করে পেজ খুলছে।',
-      WAITING_FOR_CHROME_STORAGE: 'Chrome-এর স্টোরেজে জায়গা কম। জায়গা না হওয়া পর্যন্ত কিউয়ের কাজ নেওয়া বন্ধ আছে।',
+      WAITING_FOR_CHROME_STORAGE: 'Chrome-এর সেশন সেভ করার মতো জায়গা নেই। ক্যাশ খালি হলে কিউ আবার চলবে।',
       CHROME_PROFILE_REVIEW: 'কাজের ফল যাচাই বাকি। Telegram-এ কাজের অবস্থা দেখে Crunchyroll-এর সাথে মিলিয়ে নাও।',
       SIGNING_IN_TO_CRUNCHYROLL: 'View Stock-এর সেভ করা পাসওয়ার্ড দিয়ে Crunchyroll-এ লগইন হচ্ছে।',
       WAITING_FOR_CRUNCHYROLL_SIGN_IN: 'লগইন এখনও শেষ হয়নি। View Stock-এ পাসওয়ার্ড আপডেট করলে নিচের বাটন দিয়ে আবার চেষ্টা করো।',
@@ -548,7 +569,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   // The gateway watches for approved work even while its Chrome worker is stopped.
   async function wakeForCommand() {
     if ((worker && queueHadJob) || stoppingWorker || switching || shuttingDown ||
-        checkingQueue || desktop() !== 'DESKTOP_RUNNING') return;
+        checkingQueue || desktop() !== 'DESKTOP_RUNNING' || !storageReady()) return;
     checkingQueue = true;
     try {
       const pauseTime = paused ? Math.floor(fs.statSync(pausedFile).mtimeMs) : 0;

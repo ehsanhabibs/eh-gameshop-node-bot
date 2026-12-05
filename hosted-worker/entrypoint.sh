@@ -5,6 +5,7 @@ if [ "${RAILWAY_VOLUME_MOUNT_PATH:-}" != "/data" ]; then
   exit 1
 fi
 export CRUNCHYROLL_RUNNER_STATE_DIR=/data/runner
+gosu desktop node /app/hosted-worker/chrome-storage.js /data
 install -d -m 0700 -o desktop -g desktop "$CRUNCHYROLL_RUNNER_STATE_DIR"
 selection_key=
 if [ -s "$CRUNCHYROLL_RUNNER_STATE_DIR/selection" ]; then

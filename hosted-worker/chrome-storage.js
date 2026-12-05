@@ -3,7 +3,10 @@
 const { lstatSync, readdirSync, rmSync, statfsSync } = require('node:fs');
 const { join } = require('node:path');
 
-const caches = ['Cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'GrShaderCache', 'DawnGraphiteCache', 'DawnWebGPUCache'];
+const caches = ['Cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'GrShaderCache',
+  'GraphiteDawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'Media Cache'];
+const browserCaches = ['Crash Reports', 'Crashpad', 'BrowserMetrics', 'component_crx_cache',
+  'extensions_crx_cache', 'OptimizationHints', 'optimization_guide_model_store', 'OnDeviceHeadSuggestModel'];
 const MiB = 1024 * 1024;
 
 function directoryExists(path) {
@@ -11,7 +14,7 @@ function directoryExists(path) {
   catch (error) { if (error.code === 'ENOENT') return false; throw error; }
 }
 
-function clearBrowserCaches(volume) {
+function clearBrowserCaches(volume, { activeChrome } = {}) {
   const accounts = join(volume, 'accounts');
   const roots = [volume];
   if (directoryExists(accounts)) {
@@ -22,11 +25,16 @@ function clearBrowserCaches(volume) {
   for (const root of roots) {
     const chrome = join(root, 'chrome');
     const home = join(root, 'home');
+    if (chrome === activeChrome) continue;
     const oldCache = join(home, '.cache', 'google-chrome');
     if (directoryExists(home) && directoryExists(join(home, '.cache')) && directoryExists(oldCache)) {
       rmSync(oldCache, { recursive: true, force: true });
     }
     if (!directoryExists(chrome)) continue;
+    for (const name of browserCaches) {
+      const cache = join(chrome, name);
+      if (directoryExists(cache)) rmSync(cache, { recursive: true, force: true });
+    }
     const profiles = readdirSync(chrome, { withFileTypes: true }).filter(entry => entry.isDirectory() &&
       /^(?:Default|Profile \d+|Guest Profile|System Profile)$/.test(entry.name));
     for (const profile of [chrome, ...profiles.map(entry => join(chrome, entry.name))]) {
@@ -34,18 +42,38 @@ function clearBrowserCaches(volume) {
         const cache = join(profile, name);
         if (directoryExists(cache)) rmSync(cache, { recursive: true, force: true });
       }
+      const workerCache = join(profile, 'Service Worker');
+      if (directoryExists(workerCache)) {
+        for (const name of ['CacheStorage', 'ScriptCache']) {
+          const cache = join(workerCache, name);
+          if (directoryExists(cache)) rmSync(cache, { recursive: true, force: true });
+        }
+      }
     }
   }
 }
 
-function browserStorage(volume) {
+function browserStorage(volume, stat = statfsSync) {
   try {
-    const { blocks, bavail, bsize } = statfsSync(volume);
+    const { blocks, bavail, bsize } = stat(volume);
     const total = blocks * bsize;
     const free = bavail * bsize;
     return { freeMiB: Math.floor(free / MiB), totalMiB: Math.floor(total / MiB),
-      low: total > 0 && free < Math.min(2 * 1024 * MiB, total / 10) };
+      low: total > 0 && free < Math.min(2 * 1024 * MiB, total / 10),
+      critical: total > 0 && free < 5 * MiB };
   } catch { return null; }
+}
+
+if (require.main === module) {
+  const volume = process.argv[2];
+  try {
+    const before = browserStorage(volume);
+    clearBrowserCaches(volume);
+    const after = browserStorage(volume);
+    if (before && after) console.log('CHROME_CACHE_CLEANUP', before.freeMiB, after.freeMiB, after.totalMiB);
+  } catch (error) {
+    console.error('CHROME_CACHE_CLEANUP_FAILED', error.code || error.name);
+  }
 }
 
 module.exports = { browserStorage, clearBrowserCaches };
