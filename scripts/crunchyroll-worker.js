@@ -5,8 +5,11 @@ const { browserStorage } = require('../hosted-worker/chrome-storage');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const profileEditRoute = /^\/profiles\/manage\/[\w-]{1,128}$/;
-const workerVersion = 9;
+const workerVersion = 10;
 const isRename = mode => mode === 'rename' || mode === 'rename-live';
+const isAdd = mode => mode === 'add' || mode === 'add-live';
+const isRemove = mode => mode === 'remove' || mode === 'remove-live';
+const createProgress = () => ({ added: new Map(), removed: new Map(), renamed: new Map(), completed: new Map() });
 const loginOrigin = 'https://sso.crunchyroll.com';
 const loginPath = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome\/)?(?:login|signin)\/?$/i;
 const knownLogin = url => [origin, loginOrigin].includes(url.origin) && loginPath.test(url.pathname);
@@ -69,6 +72,8 @@ function controller(page) {
     .locator('xpath=ancestor::*[.//input][1]').locator('input')).filter({ visible: true });
   const done = text(/^done$/i);
   const save = page.getByRole('button', { name: /^(save(?: changes| profile)?|create(?: profile)?|add profile)$/i });
+  const changeAvatar = page.locator('[aria-label="Change avatar image" i]').filter({ visible: true });
+  const avatarPicker = page.getByRole('dialog').filter({ has: text(/^avatar selection$/i), visible: true });
   const pinPrompt = page.getByText(/\b(?:enter|type)\b[^\n]{0,45}\bpin\b/i).filter({ visible: true })
     .or(page.getByRole('dialog').filter({ hasText: /\bpin\b/i, visible: true }));
   const profilePicker = text(/^who['’]s going on an adventure\?$/i);
@@ -354,16 +359,48 @@ function controller(page) {
     }
   }
 
+  async function chooseAvatar() {
+    if (await count(changeAvatar) !== 1) return false;
+    await dismissCookieNotice();
+    await changeAvatar.click();
+    await avatarPicker.waitFor({ timeout: 5000 });
+    const choices = avatarPicker.locator('[role="radio"], button:has(img[src]), [role="button"]:has(img[src])')
+      .filter({ visible: true });
+    await choices.first().waitFor({ timeout: 5000 }).catch(() => {});
+    await guard();
+    const available = await count(choices);
+    if (!available) {
+      // Crunchyroll preselects an avatar on the create form.
+      await avatarPicker.getByRole('button', { name: /^cancel$/i }).click();
+      return false;
+    }
+    await choices.nth(Math.floor(Math.random() * available)).click();
+    if (await count(avatarPicker)) await avatarPicker.getByRole('button', { name: /^save$/i }).click();
+    await avatarPicker.waitFor({ state: 'hidden' });
+    return true;
+  }
+
   async function createProfile(name, beforeSubmit) {
     await done.click();
     await text(/^who['’]s going on an adventure\?$/i).waitFor();
     const add = text(/^add new(?: profile)?$/i);
     stopUnless(await add.count() === 1, 'NO_FREE_CRUNCHYROLL_PROFILE_SLOT');
     await add.click();
+    await field.waitFor();
+    const createUrl = page.url();
+    let avatarChosen = false;
+    try { avatarChosen = await chooseAvatar(); }
+    catch (error) {
+      if (chromeCrash(error)) throw error;
+      await guard();
+      await page.goto(createUrl, { waitUntil: 'domcontentloaded' });
+      await guard();
+    }
     await field.fill(name);
     await save.click({ trial: true });
     await guard();
-    beforeSubmit();
+    await beforeSubmit(avatarChosen);
+    await guard();
     await save.click();
     await text(name).waitFor();
     return readTile(name);
@@ -529,18 +566,54 @@ function controller(page) {
     })) };
   }
 
-  async function replace(job, report = async () => {}, { verifiedEmail, renameProgress = new Map() } = {}) {
+  async function replace(job, report = async () => {}, { verifiedEmail, renameProgress = new Map(), progress = createProgress() } = {}) {
     const emit = async (code, target, name, checkpoint) => {
       try { await report({ code, profileId: target?.profileId, name,
-        ...(checkpoint ? { profileRoute: checkpoint.route, primary: checkpoint.primary } : {}) }); }
+        ...(checkpoint?.route ? { profileRoute: checkpoint.route, primary: checkpoint.primary } : {}),
+        ...(checkpoint?.addAttempt ? { addAttempt: checkpoint.addAttempt } : {}) }); }
       catch {
         if (job.claimId && ['adding', 'renaming', 'deleting'].includes(code)) throw Error('WORKER_PROGRESS_NOT_CONFIRMED');
         console.error('PROGRESS_DELIVERY_FAILED', code);
       }
     };
     let sentMutation = false;
+    let replaySafe = true;
     let rejectedDeleteTarget;
+    let rejectedDeleteProfileId;
     let stage = 'VERIFY_ACCOUNT';
+    const { added, removed, renamed, completed } = progress;
+    const finish = (target, change) => completed.set(target.profileId, { profileId: target.profileId, ...change });
+    async function addAndVerify(target, name) {
+      stage = 'OPEN_ADD_PROFILE';
+      await showManage();
+      let copies = await count(text(name));
+      const pending = added.get(target.profileId);
+      if (pending && !copies) {
+        // A Save can finish just after its tab crashes. Read a fresh list before sending it again.
+        await delay(1000);
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await showManage();
+        copies = await count(text(name));
+      }
+      stopUnless(copies === 0 || (copies === 1 && pending?.name === name), 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+      let created;
+      if (copies === 1) {
+        created = await readTile(name);
+      } else {
+        stopUnless(!pending || pending.attempts < 2, 'CREATION_NOT_VERIFIED');
+        created = await createProfile(name, async avatarChosen => {
+          const attempts = (pending?.attempts || 0) + 1;
+          if (avatarChosen) await emit('avatarChosen', target, name);
+          await emit('adding', target, name, isAdd(job.mode) ? { addAttempt: attempts } : undefined);
+          stage = 'CREATE_PROFILE';
+          sentMutation = true;
+          added.set(target.profileId, { name, attempts });
+        });
+      }
+      stopUnless(!created.primary && created.route !== target.route, 'CREATION_NOT_VERIFIED');
+      finish(target, { name, primary: false });
+      await emit('created', target, name);
+    }
     try {
       await guard();
       stopUnless(!await needsProfile(), 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
@@ -551,90 +624,59 @@ function controller(page) {
         return await renameProfiles(job, emit, renameProgress);
       }
       await showManage();
-      const remove = job.mode === 'remove';
+      const remove = isRemove(job.mode);
       const removeLive = job.mode === 'remove-live';
       const primaryFirst = job.all && !remove;
-      if (job.mode === 'add') {
-        const [target] = job.targets;
-        const [name] = job.names;
-        stage = 'OPEN_ADD_PROFILE';
-        if (target.oldName) {
-          stopUnless(await text(target.oldName).count() === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
+      if (isAdd(job.mode)) {
+        stage = 'READ_ADD_PROFILES';
+        if (job.targets[0].oldName) {
+          const oldName = job.targets[0].oldName;
+          stopUnless(await count(text(oldName)) === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
           for (const current of job.roster) {
-            if (current !== target.oldName) stopUnless(await text(current).count() === 1, 'OTHER_STOCK_PROFILE_MISMATCH');
+            if (current !== oldName) stopUnless(await count(text(current)) === 1, 'OTHER_STOCK_PROFILE_MISMATCH');
           }
           await emit('roster');
         }
-        stopUnless(await text(name).count() === 0, 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
-        await emit('adding', target, name);
-        const created = await createProfile(name, () => { stage = 'CREATE_PROFILE'; sentMutation = true; });
-        stopUnless(!created.primary, 'CREATION_NOT_VERIFIED');
-        await emit('created', target, name);
-        await emit('verified');
-        return { outcome: 'success', changes: [{ profileId: target.profileId, name, primary: false }] };
-      }
-      if (removeLive) {
-        const target = job.targets[0];
-        const oldName = String(target?.liveName || target?.oldName || '').trim();
-        stopUnless(target?.profileId && oldName && await text(oldName).count() === 1, 'LIVE_PROFILE_NAME_NOT_UNIQUE');
-        stage = 'OPEN_EDIT_PROFILE';
-        const liveTarget = { ...target, ...await readTile(oldName) };
-        stopUnless(!liveTarget.primary, 'PRIMARY_PROFILE_CANNOT_BE_REMOVED');
-        if (job.retryTarget) {
-          stopUnless(liveTarget.route === job.retryTarget, 'REAUTH_DELETE_NOT_RETRIED');
-          await emit('retryDelete', liveTarget);
+        for (const [index, target] of job.targets.entries()) {
+          const copies = await count(text(job.names[index]));
+          if (completed.has(target.profileId)) stopUnless(copies === 1, 'CREATION_NOT_VERIFIED');
+          else stopUnless(copies === 0 || (copies === 1 && added.has(target.profileId)), 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
         }
-        await emit('roster');
-        await emit('opened', liveTarget);
-        stage = 'OPEN_DELETE_DIALOG';
-        stopUnless(await edit(liveTarget.route) === oldName && await deleteProfile.count() === 1, 'EDIT_TARGET_MISMATCH');
-        await dismissCookieNotice();
-        await deleteProfile.click();
-        const dialog = text(/^delete this profile\?$/i);
-        stage = 'FIND_DELETE_DIALOG';
-        await dialog.waitFor();
-        const roleDialog = page.getByRole('dialog').filter({ has: dialog, visible: true });
-        const dialogCount = await roleDialog.count();
-        stopUnless(dialogCount <= 1, 'DELETE_DIALOG_AMBIGUOUS');
-        const confirm = (dialogCount === 1 ? roleDialog : page).getByRole('button', { name: /^delete$/i });
-        await confirm.click({ trial: true, timeout: 8000 });
-        await emit('deleting', liveTarget);
-        await guard();
-        stage = 'SEND_DELETE_CONFIRMATION';
-        sentMutation = true;
-        const deleteResponse = page.waitForResponse(response => {
-          const url = new URL(response.url());
-          return url.origin === origin && response.request().method() === 'DELETE' &&
-            url.pathname === '/accounts/v1/me/multiprofile/' + liveTarget.route.split('/').at(-1);
-        }, { timeout: 10000 }).catch(() => null);
-        try {
-          await confirm.click({ timeout: 8000 });
-          stage = 'WAIT_DELETE_DIALOG_CLOSE';
-          await waitForDeleteResult(dialog);
-        }
-        catch (error) {
-          const response = await deleteResponse;
-          if (response?.status() === 401) {
-            rejectedDeleteTarget = liveTarget.route;
-            error.message = 'SITE_DELETE_AUTH_REQUIRED';
+        for (const [index, target] of job.targets.entries()) {
+          if (!completed.has(target.profileId)) {
+            await addAndVerify(target, job.names[index]);
           }
-          throw error;
         }
-        stage = 'VERIFY_PROFILE_REMOVAL';
         await showManage();
-        stopUnless(await text(oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
-        await emit('removed', liveTarget);
+        for (const name of job.names) stopUnless(await count(text(name)) === 1, 'CREATION_NOT_VERIFIED');
         await emit('verified');
-        return { outcome: 'success', changes: [{ profileId: target.profileId, removed: true }] };
+        return { outcome: 'success', changes: [...completed.values()] };
       }
       stage = 'READ_STOCK_PROFILES';
       const targets = [];
       for (const [index, target] of job.targets.entries()) {
-        if (target.liveName) {
+        const oldName = target.liveName || target.oldName;
+        const saved = completed.get(target.profileId);
+        const deletion = removed.get(target.profileId);
+        const primaryRename = renamed.get(target.profileId);
+        if (saved) {
+          stopUnless(await count(text(oldName)) === 0 && (saved.removed || await count(text(saved.name)) === 1),
+            'PROFILE_RESULT_CHANGED');
+          targets.push({ ...target, primary: Boolean(saved.primary), completed: true });
+        } else if (deletion) {
+          stopUnless(await count(text(oldName)) === 0, 'REMOVAL_NOT_VERIFIED');
+          targets.push({ ...target, route: deletion.route, primary: false, deleted: true });
+        } else if (primaryRename && await count(text(primaryRename.name)) === 1) {
+          stopUnless(await count(text(oldName)) === 0, 'RENAME_NOT_VERIFIED');
+          const profile = await readTile(primaryRename.name);
+          stopUnless(profile.route === primaryRename.route && profile.primary, 'RENAME_PROFILE_ID_CHANGED');
+          targets.push({ ...target, ...profile, savedPrimary: true });
+        } else if (target.liveName) {
           stopUnless(target.liveName === target.oldName || await text(target.oldName).count() === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
+          if (removeLive) stopUnless(await count(text(oldName)) === 1, 'LIVE_PROFILE_NAME_NOT_UNIQUE');
           targets.push({ ...target, ...await readTile(target.liveName) });
         } else if (await text(target.oldName).count() === 0) {
-          stopUnless(!remove, 'STOCK_NAME_MISMATCH');
+          stopUnless(!remove && job.mode !== 'replace-live', 'STOCK_NAME_MISMATCH');
           const name = job.names[index];
           stopUnless(!primaryFirst && await text(name).count() === 1, 'STOCK_NAME_MISMATCH');
           targets.push({ ...target, ...await readTile(name), adopted: true });
@@ -643,32 +685,49 @@ function controller(page) {
         }
         await showManage();
       }
-      if (remove) stopUnless(targets.every(target => !target.primary), 'PRIMARY_PROFILE_CANNOT_BE_REMOVED');
+      if (remove || job.mode === 'replace-live') stopUnless(targets.every(target => !target.primary), 'PRIMARY_PROFILE_CANNOT_BE_REMOVED');
       if (job.retryTarget) {
-        stopUnless(targets.length === 1 && !targets[0].adopted && !targets[0].primary &&
-          targets[0].route === job.retryTarget, 'REAUTH_DELETE_NOT_RETRIED');
-        await emit('retryDelete');
+        const id = job.retryProfileId || job.targets[0].profileId;
+        const target = targets.find(item => item.profileId === id);
+        stopUnless(target && !target.adopted && !target.primary && target.route === job.retryTarget,
+          'REAUTH_DELETE_NOT_RETRIED');
+        await emit('retryDelete', target);
       }
-      for (const name of job.names) {
-        stopUnless(await text(name).count() === Number(targets.some((t, index) => t.adopted && job.names[index] === name)),
-          'NEW_NAME_ALREADY_EXISTS_ON_SITE');
-      }
-      stopUnless(new Set(targets.map(target => target.route)).size === targets.length, 'EDIT_TARGETS_AMBIGUOUS');
+      const routes = targets.flatMap(target => target.route ? [target.route] : []);
+      stopUnless(new Set(routes).size === routes.length, 'EDIT_TARGETS_AMBIGUOUS');
       if (primaryFirst) {
         stopUnless(targets.length === 5 && targets.filter(target => target.primary).length === 1, 'PRIMARY_PROFILE_AMBIGUOUS');
         targets.sort((a, b) => Number(b.primary) - Number(a.primary));
       }
+      for (const [index, name] of job.names.entries()) {
+        const target = targets[index];
+        const copies = await count(text(name));
+        const saved = completed.get(target.profileId);
+        const allowed = target.adopted || target.savedPrimary || saved?.name === name || added.get(target.profileId)?.name === name;
+        stopUnless(copies === 0 || (copies === 1 && allowed), 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+      }
       await emit('roster');
-      const changes = [];
       for (const [index, target] of targets.entries()) {
         const name = job.names[index];
         stage = 'OPEN_EDIT_PROFILE';
+        if (target.completed) continue;
+        if (target.deleted) {
+          await emit('removed', target);
+          if (remove) finish(target, { removed: true });
+          else await addAndVerify(target, name);
+          continue;
+        }
+        if (target.savedPrimary) {
+          finish(target, { name, primary: true });
+          await emit('renamed', target, name);
+          continue;
+        }
         if (target.adopted) {
           await showManage();
           stopUnless(await text(target.oldName).count() === 0, 'EDIT_TARGET_CHANGED');
           stopUnless(await edit(target.route) === name, 'ADOPTED_NAME_CHANGED');
           await emit('adopted', target, name);
-          changes.push({ profileId: target.profileId, name, primary: target.primary });
+          finish(target, { name, primary: target.primary });
           continue;
         }
         const oldName = target.liveName || target.oldName;
@@ -677,13 +736,17 @@ function controller(page) {
         await emit('opened', target);
         if (target.primary) {
           stage = 'SAVE_PROFILE_NAME';
+          const previous = renamed.get(target.profileId);
+          stopUnless(!previous || previous.route === target.route, 'RENAME_PROFILE_ID_CHANGED');
           await field.fill(name);
           await guard();
           await emit('renaming', target, name);
           sentMutation = true;
+          renamed.set(target.profileId, { name, route: target.route });
           await save.click();
           await showManage();
           stopUnless(await edit(target.route) === name && await deleteProfile.count() === Number(!target.primary), 'RENAME_NOT_VERIFIED');
+          finish(target, { name, primary: true });
           await emit('renamed', target, name);
         } else {
           stage = 'OPEN_DELETE_DIALOG';
@@ -703,6 +766,7 @@ function controller(page) {
           await guard();
           stage = 'SEND_DELETE_CONFIRMATION';
           sentMutation = true;
+          replaySafe = false;
           const deleteResponse = page.waitForResponse(response => {
             const url = new URL(response.url());
             return url.origin === origin && response.request().method() === 'DELETE' &&
@@ -712,30 +776,31 @@ function controller(page) {
             await confirm.click({ timeout: 8000 });
             stage = 'WAIT_DELETE_DIALOG_CLOSE';
             await waitForDeleteResult(dialog);
-          }
-          catch (error) {
+            stage = 'VERIFY_PROFILE_REMOVAL';
+            await showManage();
+            stopUnless(await count(text(oldName)) === 0, 'REMOVAL_NOT_VERIFIED');
+          } catch (error) {
             const response = await deleteResponse;
-            if (response?.status() === 401 && targets.length === 1) {
+            if (response?.status() === 401) {
               rejectedDeleteTarget = target.route;
+              rejectedDeleteProfileId = target.profileId;
+              replaySafe = true;
               error.message = 'SITE_DELETE_AUTH_REQUIRED';
+            } else if ((tabCrashed || chromeCrash(error)) && response?.ok()) {
+              removed.set(target.profileId, { route: target.route });
+              replaySafe = true;
             }
             throw error;
           }
-          stage = 'VERIFY_PROFILE_REMOVAL';
-          await showManage();
-          stopUnless(await text(oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
+          removed.set(target.profileId, { route: target.route });
+          replaySafe = true;
           await emit('removed', target);
           if (remove) {
-            changes.push({ profileId: target.profileId, removed: true });
+            finish(target, { removed: true });
             continue;
           }
-          await emit('adding', target, name);
-          stage = 'OPEN_ADD_PROFILE';
-          const newProfile = await createProfile(name, () => { stage = 'CREATE_PROFILE'; });
-          stopUnless(!newProfile.primary && newProfile.route !== target.route, 'CREATION_NOT_VERIFIED');
-          await emit('created', target, name);
+          await addAndVerify(target, name);
         }
-        changes.push({ profileId: target.profileId, name, primary: target.primary });
       }
       stage = 'VERIFY_FINAL_NAMES';
       await showManage();
@@ -744,7 +809,7 @@ function controller(page) {
         for (const target of targets) stopUnless(await text(target.oldName).count() === 0, 'REMOVAL_NOT_VERIFIED');
       }
       await emit(remove ? 'removalVerified' : 'verified');
-      return { outcome: 'success', changes };
+      return { outcome: 'success', changes: [...completed.values()] };
     } catch (error) {
       let reason = rejectedDeleteTarget ? 'SITE_DELETE_AUTH_REQUIRED' : tabCrashed || chromeCrash(error) ? 'CHROME_TAB_CRASHED' :
         /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : stage + '_FAILED';
@@ -753,8 +818,11 @@ function controller(page) {
       }
       const diagnostic = error.diagnostic || (sentMutation && /^(SEND_DELETE_CONFIRMATION|WAIT_DELETE_DIALOG_CLOSE)$/.test(stage)
         ? await captureDeleteFeedback().catch(() => ({})) : {});
-      const outcome = sentMutation || renameProgress.size || job.verifiedRenameIds?.length ? 'review' : 'stopped';
-      return { outcome, reason, ...diagnostic, ...(rejectedDeleteTarget ? { rejectedDeleteTarget } : {}) };
+      const outcome = sentMutation || renameProgress.size || job.verifiedRenameIds?.length || added.size ||
+        removed.size || completed.size || renamed.size ? 'review' : 'stopped';
+      return { outcome, reason, ...diagnostic, ...(completed.size ? { changes: [...completed.values()] } : {}),
+        ...(rejectedDeleteTarget ? { rejectedDeleteTarget, rejectedDeleteProfileId } : {}),
+        ...(replaySafe && outcome === 'review' && !isRename(job.mode) && reason === 'CHROME_TAB_CRASHED' ? { replaySafe } : {}) };
     }
   }
 
@@ -900,12 +968,12 @@ async function run() {
   const failureCode = (error, fallback) => /^[A-Z][A-Z0-9_]{0,55}$/.test(error?.message || '') ? error.message : fallback;
   const tabFailure = error => chromeCrash(error) || session.hasCrashed() || error.message === 'CHROME_TAB_RECOVERY_FAILED';
 
-  async function renewDeleteLogin(job, credentials, verifiedEmail, report) {
+  async function renewDeleteLogin(target, credentials, verifiedEmail, report) {
     const renewal = { report: async code => {
       try { await report({ code }); }
       catch { console.error('PROGRESS_DELIVERY_FAILED', code); }
     } };
-    const options = { avoidProfile: job.targets[0].liveName || job.targets[0].oldName, autoSignIn: false };
+    const options = { avoidProfile: target.liveName || target.oldName, autoSignIn: false };
     for (let attempt = 0; ; attempt++) {
       try {
         if (attempt > 0 || session.hasCrashed()) {
@@ -932,22 +1000,33 @@ async function run() {
   async function runProfileJob(job, verifiedEmail, report) {
     const rename = isRename(job.mode);
     const renameProgress = new Map((job.renameCheckpoints || []).map(checkpoint => [checkpoint.profileId, { ...checkpoint }]));
+    const progress = createProgress();
+    if (isAdd(job.mode)) {
+      for (const [index, target] of job.targets.entries()) {
+        const checkpoint = job.addAttempts?.find(item => item.profileId === target.profileId);
+        if (checkpoint) progress.added.set(target.profileId, { name: job.names[index], attempts: checkpoint.attempts });
+      }
+    }
+    const reauthenticated = new Set();
     let lastRejection;
     let recoveryAttempts = 0;
     let completedNames = [...renameProgress.values()].filter(item => item.verified).length;
-    let result = await session.replace(job, report, { verifiedEmail, renameProgress });
+    let result = await session.replace(job, report, { verifiedEmail, renameProgress, progress });
     for (;;) {
       if (result.reason === 'SITE_DELETE_AUTH_REQUIRED' && result.rejectedDeleteTarget) {
-        if (lastRejection) return { ...result, reason: 'SITE_DELETE_AUTH_REJECTED_AFTER_RELOGIN' };
+        const target = job.targets.find(item => item.profileId === result.rejectedDeleteProfileId);
+        if (!target) return { ...result, reason: 'REAUTH_DELETE_NOT_RETRIED' };
+        if (reauthenticated.has(target.profileId)) return { ...result, reason: 'SITE_DELETE_AUTH_REJECTED_AFTER_RELOGIN' };
         if (once || !pinBridge || expectedEmail !== job.email || !job.claimId) {
           return { ...result, reason: 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED' };
         }
         lastRejection = result;
         try {
-          const credentials = await post('delete-reauth', { id: job.id, claimId: job.claimId });
+          const credentials = await post('delete-reauth', { id: job.id, claimId: job.claimId, profileId: target.profileId });
           stopUnless(credentials.email === job.email && typeof credentials.password === 'string', 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+          reauthenticated.add(target.profileId);
           await report({ code: 'reauthenticating' });
-          verifiedEmail = await renewDeleteLogin(job, credentials, verifiedEmail, report);
+          verifiedEmail = await renewDeleteLogin(target, credentials, verifiedEmail, report);
           await report({ code: 'reauthenticated' });
           recoveryAttempts = 0;
         } catch (error) {
@@ -957,23 +1036,25 @@ async function run() {
           return { ...lastRejection, reason, ...(screenshot ? { deleteScreenshot: screenshot } : {}) };
         }
       } else {
-        const confirmed = [...renameProgress.values()].filter(item => item.verified).length;
+        const confirmed = [...renameProgress.values()].filter(item => item.verified).length + progress.completed.size;
         if (confirmed > completedNames) {
           completedNames = confirmed;
           recoveryAttempts = 0;
         }
         const tabCrashed = ['CHROME_TAB_CRASHED', 'CHROME_TAB_RECOVERY_FAILED'].includes(result.reason);
-        if (once || !tabCrashed || (!rename && result.outcome !== 'stopped') || recoveryAttempts >= 3) {
+        if (once || !tabCrashed || (!rename && result.outcome !== 'stopped' && !result.replaySafe) || recoveryAttempts >= 3) {
           if (lastRejection && result.outcome === 'stopped') return { ...lastRejection, reason: result.reason || 'REAUTH_DELETE_NOT_RETRIED' };
           return result;
         }
         recoveryAttempts++;
         console.log('PROFILE_JOB_RECOVERY', job.id, job.mode || 'replace', recoveryAttempts, completedNames);
+        await report({ code: 'recovering' }).catch(() => {});
         try {
           await recoverTab();
-          const options = lastRejection ? {
-            avoidProfile: job.targets[0].liveName || job.targets[0].oldName, autoSignIn: false, allowPartialRoster: true
-          } : {};
+          const rejected = job.targets.find(target => target.profileId === lastRejection?.rejectedDeleteProfileId);
+          const options = rejected ? {
+            avoidProfile: rejected.liveName || rejected.oldName, autoSignIn: false, allowPartialRoster: true
+          } : { allowPartialRoster: isAdd(job.mode) };
           verifiedEmail = await confirmAccount(false, options);
         } catch (error) {
           const reason = tabFailure(error) ? 'CHROME_TAB_RECOVERY_FAILED' : failureCode(error, 'CHROME_TAB_RECOVERY_FAILED');
@@ -981,8 +1062,10 @@ async function run() {
           continue;
         }
       }
-      const attempt = lastRejection ? { ...job, retryTarget: lastRejection.rejectedDeleteTarget } : job;
-      result = await session.replace(attempt, report, { verifiedEmail, renameProgress });
+      const retryProfileId = lastRejection?.rejectedDeleteProfileId;
+      const attempt = retryProfileId && !progress.removed.has(retryProfileId) ?
+        { ...job, retryProfileId, retryTarget: lastRejection.rejectedDeleteTarget } : job;
+      result = await session.replace(attempt, report, { verifiedEmail, renameProgress, progress });
     }
   }
   let ready = false;
@@ -1039,6 +1122,8 @@ async function run() {
       };
       let result = await runProfileJob(job, email, report);
       delete result.rejectedDeleteTarget;
+      delete result.rejectedDeleteProfileId;
+      delete result.replaySafe;
       if (!once && job.claimId && !progressReported && result.outcome === 'stopped' &&
           ['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED'].includes(result.reason)) {
         result = { ...result, claimId: job.claimId, outcome: 'waiting' };
