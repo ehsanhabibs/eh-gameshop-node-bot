@@ -7,7 +7,7 @@ const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { join } = require('node:path');
 const { createProxyServer } = require('http-proxy');
-const { scopedEmail, maskEmail } = require('../scripts/crunchyroll-worker');
+const { scopedEmail, maskEmail, workerVersion } = require('../scripts/crunchyroll-worker');
 const { comparisonWebPort } = require('./chrome-comparison');
 
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
@@ -176,7 +176,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
         else if (line === 'RECOVERING_CHROME_TAB' && status !== 'CHROME_PROFILE_REVIEW') status = line;
       }
-      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
     };
     createInterface({ input: worker.stdout }).on('line', output);
     createInterface({ input: worker.stderr }).on('line', output);
@@ -470,7 +470,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const response = await fetch(botUrl + '/api/cr-worker/queue', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: 8, after: pauseTime })
+        body: JSON.stringify({ version: workerVersion, after: pauseTime })
       });
       if (!response.ok || !(await response.json()).pending || worker || stoppingWorker || switching || shuttingDown) return;
       if (generation !== stopGeneration) return;

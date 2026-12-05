@@ -4,6 +4,9 @@ const path = require('node:path');
 const { browserStorage } = require('../hosted-worker/chrome-storage');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
+const profileEditRoute = /^\/profiles\/manage\/[\w-]{1,128}$/;
+const workerVersion = 9;
+const isRename = mode => mode === 'rename' || mode === 'rename-live';
 const loginOrigin = 'https://sso.crunchyroll.com';
 const loginPath = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome\/)?(?:login|signin)\/?$/i;
 const knownLogin = url => [origin, loginOrigin].includes(url.origin) && loginPath.test(url.pathname);
@@ -70,17 +73,31 @@ function controller(page) {
     .or(page.getByRole('dialog').filter({ hasText: /\bpin\b/i, visible: true }));
   const profilePicker = text(/^who['’]s going on an adventure\?$/i);
   const profileGate = profilePicker.or(pinPrompt);
+  const signInChallenge = page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"]')
+    .filter({ visible: true });
+  async function tabRead(operation) {
+    let timer;
+    const deadline = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => {
+        tabCrashed = true;
+        reject(Error('CHROME_TAB_CRASHED'));
+      }, 8000);
+    });
+    try { return await Promise.race([operation, deadline]); }
+    finally { clearTimeout(timer); }
+  }
+  const count = locator => tabRead(locator.count());
   const needsSignIn = () => !signedInUrl(new URL(page.url()));
   const needsProfile = async () => /^\/account\/email\/?$/.test(new URL(page.url()).pathname)
-    ? await profileGate.count() > 0 : await pinPrompt.count() > 0;
+    ? await count(profileGate) > 0 : await count(pinPrompt) > 0;
   const waitForProfile = () => profileGate.first().waitFor({ state: 'hidden', timeout: 0 });
   const waitForSignIn = () => page.waitForURL(signedInUrl, { timeout: 0 });
 
   async function guard() {
-    stopUnless(!tabCrashed, 'CHROME_TAB_CRASHED');
+    stopUnless(!tabCrashed && !page.isClosed(), 'CHROME_TAB_CRASHED');
     stopUnless(!needsSignIn(), 'SIGN_IN_REQUIRED');
-    stopUnless(!/^just a moment/i.test(await page.title()) &&
-      !await text(/^(verify you are human|performing security verification|automated browser detected)$/i).count(),
+    stopUnless(!/^just a moment/i.test(await tabRead(page.title())) &&
+      !await count(text(/^(verify you are human|performing security verification|automated browser detected)$/i)),
     'VERIFICATION_REQUIRED');
   }
   async function open(route) {
@@ -95,10 +112,10 @@ function controller(page) {
     const emailText = page.getByText(/@[a-z\d.-]+\.[a-z]{2,}/i).filter({ visible: true });
     await emailText.or(profileGate).first().waitFor({ timeout: 10000 }).catch(() => {});
     await guard();
-    stopUnless(!await profileGate.count(), 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
+    stopUnless(!await count(profileGate), 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
     stopUnless(/^\/account\/email\/?$/.test(new URL(page.url()).pathname), 'OPEN_A_PROFILE_BEFORE_ACCOUNT_SETTINGS');
     const main = page.getByRole('main').filter({ visible: true });
-    const content = await (await main.count() === 1 ? main : page.locator('body')).innerText();
+    const content = await (await count(main) === 1 ? main : page.locator('body')).innerText();
     const addresses = new Set(content.split(/[\s<>()\[\],:]+/)
       .map(word => word.replace(/^["']+|["'.]+$/g, '').toLowerCase())
       .filter(word => /^[a-z\d.!#$%&'+/=?^_`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(word)));
@@ -146,13 +163,13 @@ function controller(page) {
   async function readTile(name) {
     await showManage();
     const tile = text(name);
-    stopUnless(await tile.count() === 1, 'STOCK_PROFILE_NOT_FOUND_ON_SITE');
+    stopUnless(await count(tile) === 1, 'STOCK_PROFILE_NOT_FOUND_ON_SITE');
     await tile.click();
     await text(/^edit profile$/i).waitFor();
     await guard();
     const route = new URL(page.url()).pathname;
-    stopUnless(/^\/profiles\/manage\/[\w-]+$/.test(route) && (await field.inputValue()).trim() === name, 'EDIT_TARGET_MISMATCH');
-    return { route, primary: await deleteProfile.count() === 0 };
+    stopUnless(profileEditRoute.test(route) && (await field.inputValue()).trim() === name, 'EDIT_TARGET_MISMATCH');
+    return { route, primary: await count(deleteProfile) === 0 };
   }
 
   async function enterProfilePin(pin) {
@@ -270,7 +287,7 @@ function controller(page) {
       title.waitFor({ state: 'hidden' }).then(() => 'closed'),
       deleteError.first().waitFor().then(() => 'error')
     ]);
-    if (result === 'error' || await deleteError.count()) {
+    if (result === 'error' || await count(deleteError)) {
       const error = Error('SITE_DELETE_REJECTED');
       error.diagnostic = await captureDeleteFeedback().catch(() => ({}));
       throw error;
@@ -292,7 +309,7 @@ function controller(page) {
     const candidates = notice && !/@|\b(?:pin|password|worker key)\b/i.test(notice) ? [alert, panel] : [panel];
     for (const candidate of candidates) {
       try {
-        if (await candidate.count() !== 1) continue;
+        if (await count(candidate) !== 1) continue;
         const bounds = await candidate.boundingBox({ timeout: 700 });
         if (!bounds || bounds.width < 1 || bounds.height < 1 || bounds.width > 1600 || bounds.height > 640) continue;
         const image = await candidate.screenshot({ type: 'jpeg', quality: 65, scale: 'css', timeout: 1800,
@@ -303,9 +320,9 @@ function controller(page) {
     return { deleteMessage };
   }
 
-  async function checkProfileReview(job) {
+  async function checkProfileReview(job, verifiedEmail) {
     try {
-      stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
+      stopUnless((verifiedEmail || await accountEmail()) === job.email, 'ACCOUNT_EMAIL_MISMATCH');
       await showManage();
       const target = job.targets[0];
       const oldName = target.liveName || target.oldName;
@@ -349,34 +366,35 @@ function controller(page) {
     return readTile(name);
   }
 
-  async function renewDeleteSession(credentials) {
-    if (!knownLogin(new URL(page.url()))) {
-      stopUnless(await accountEmail() === credentials.email, 'ACCOUNT_EMAIL_MISMATCH');
+  async function renewDeleteSession(credentials, renewal = {}, verifiedEmail) {
+    if (!renewal.signedOut && !knownLogin(new URL(page.url()))) {
+      stopUnless((verifiedEmail || await accountEmail()) === credentials.email, 'ACCOUNT_EMAIL_MISMATCH');
       await showManage();
       await done.click();
       await profilePicker.waitFor({ timeout: 6000 });
       const logout = text(/^(?:log|sign) out$/i);
-      stopUnless(await logout.count() === 1, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+      stopUnless(await count(logout) === 1, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
       await logout.click();
       const signedOut = page.waitForURL(knownLogin, { timeout: 6000 }).then(() => true).catch(() => false);
       const loginLink = page.getByRole('link', { name: /^(?:log|sign) in$/i }).filter({ visible: true }).first();
       const signInAvailable = loginLink.waitFor({ timeout: 6000 }).then(() => true).catch(() => false);
-      stopUnless(await Promise.any([signedOut.then(ok => { if (!ok) throw Error(); return ok; }),
-        signInAvailable.then(ok => { if (!ok) throw Error(); return ok; })]).catch(() => false),
-      'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+      const confirmed = await Promise.any([signedOut.then(ok => { if (!ok) throw Error(); return ok; }),
+        signInAvailable.then(ok => { if (!ok) throw Error(); return ok; })]).catch(() => false);
+      stopUnless(!tabCrashed, 'CHROME_TAB_CRASHED');
+      stopUnless(confirmed, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
     }
-    await signIn(credentials);
+    renewal.signedOut = true;
+    await signIn(credentials, () => { renewal.loginSubmitted = true; });
   }
 
-  async function signIn(credentials) {
+  async function signIn(credentials, beforeSubmit = () => {}) {
     const userSelector = 'input[type="email"], input[autocomplete="username"], input[name="email"]';
     let user = page.locator(userSelector).filter({ visible: true });
     let password = page.locator('input[type="password"]').filter({ visible: true });
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
       await password.waitFor({ timeout: 6000 }).catch(() => {});
-      const challenge = /^just a moment/i.test(await page.title()) ||
-        await page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"]').filter({ visible: true }).count();
+      const challenge = /^just a moment/i.test(await tabRead(page.title())) || await count(signInChallenge);
       if (challenge) throw Error('VERIFICATION_REQUIRED');
       if (knownLogin(new URL(page.url())) && await user.count() === 1 && await password.count() === 1) break;
       if (attempt === 1) throw Error('MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
@@ -395,14 +413,89 @@ function controller(page) {
     await user.fill(credentials.email);
     await password.fill(credentials.password);
     stopUnless(knownLogin(new URL(page.url())), 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+    beforeSubmit();
     await submit.click({ timeout: 5000 });
     await page.waitForURL(signedInUrl, { timeout: 12000 }).catch(() => {});
+    stopUnless(!tabCrashed, 'CHROME_TAB_CRASHED');
+    stopUnless(!await count(signInChallenge), 'VERIFICATION_REQUIRED');
     stopUnless(signedInUrl(new URL(page.url())), 'CRUNCHYROLL_SIGN_IN_NOT_COMPLETED');
   }
 
-  async function replace(job, report = async () => {}) {
-    const emit = async (code, target, name) => {
-      try { await report({ code, profileId: target?.profileId, name }); }
+  async function renameProfiles(job, emit, progress) {
+    const targets = job.targets.map((target, index) => ({
+      ...target, currentName: target.liveName || target.oldName, name: job.names[index]
+    }));
+    const legacyVerified = new Set(job.verifiedRenameIds || []);
+
+    // Check the whole batch from the list before opening an editor. The edit
+    // route is recorded when Save is first sent and reused after a crash.
+    await showManage();
+    await text(targets[0].currentName).or(text(targets[0].name)).first().waitFor();
+    for (const target of targets) {
+      const { profileId, currentName, oldName, name } = target;
+      const checkpoint = progress.get(profileId);
+      const wasVerified = checkpoint?.verified || legacyVerified.has(profileId);
+      const oldCount = await count(text(currentName));
+      const newCount = await count(text(name));
+      if (currentName !== oldName) {
+        stopUnless(await count(text(oldName)) === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
+      }
+      stopUnless(newCount === 0 || checkpoint || wasVerified, 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+      stopUnless(oldCount + newCount === 1 && (!wasVerified || newCount === 1), 'RENAME_PROFILE_NAME_MISMATCH');
+    }
+    await emit('roster');
+
+    for (const target of targets) {
+      const { profileId, currentName, name } = target;
+      let checkpoint = progress.get(profileId);
+      if (checkpoint?.verified) continue;
+      await showManage();
+      const alreadySaved = await count(text(name)) === 1;
+      stopUnless(!alreadySaved || checkpoint || legacyVerified.has(profileId), 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+      const profile = await readTile(alreadySaved ? name : currentName);
+      stopUnless(!checkpoint || (profile.route === checkpoint.route && profile.primary === checkpoint.primary),
+        'RENAME_PROFILE_ID_CHANGED');
+      await emit('opened', target);
+      checkpoint ||= { profileId, ...profile, verified: false };
+      if (!alreadySaved) {
+        await dismissCookieNotice();
+        await field.fill(name);
+        await save.click({ trial: true });
+        await guard();
+        await emit('renaming', target, name, checkpoint);
+        progress.set(profileId, checkpoint);
+        await guard();
+        await save.click();
+        // Give the site's Save handler time to return to the list before
+        // navigating away. Most saves land on the list without a full reload.
+        await page.waitForURL(url => url.origin === origin && url.pathname !== profile.route,
+          { waitUntil: 'domcontentloaded', timeout: 5000 }).catch(error => {
+          if (error.name !== 'TimeoutError') throw error;
+        });
+      }
+      await showManage();
+      await text(name).waitFor();
+      stopUnless(await count(text(name)) === 1 && await count(text(currentName)) === 0, 'RENAME_NOT_VERIFIED');
+      checkpoint.verified = true;
+      progress.set(profileId, checkpoint);
+      await emit('renamed', target, name, checkpoint);
+    }
+
+    await guard();
+    for (const target of targets) {
+      stopUnless(await count(text(target.name)) === 1 && await count(text(target.currentName)) === 0,
+        'FINAL_NAMES_NOT_VERIFIED');
+    }
+    await emit('verified');
+    return { outcome: 'success', changes: targets.map(({ profileId, name }) => ({
+      profileId, name, primary: progress.get(profileId).primary
+    })) };
+  }
+
+  async function replace(job, report = async () => {}, { verifiedEmail, renameProgress = new Map() } = {}) {
+    const emit = async (code, target, name, checkpoint) => {
+      try { await report({ code, profileId: target?.profileId, name,
+        ...(checkpoint ? { profileRoute: checkpoint.route, primary: checkpoint.primary } : {}) }); }
       catch {
         if (job.claimId && ['adding', 'renaming', 'deleting'].includes(code)) throw Error('WORKER_PROGRESS_NOT_CONFIRMED');
         console.error('PROGRESS_DELIVERY_FAILED', code);
@@ -412,13 +505,18 @@ function controller(page) {
     let rejectedDeleteTarget;
     let stage = 'VERIFY_ACCOUNT';
     try {
-      stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
+      await guard();
+      stopUnless(!await needsProfile(), 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
+      stopUnless((verifiedEmail || await accountEmail()) === job.email, 'ACCOUNT_EMAIL_MISMATCH');
       await emit('account');
+      if (isRename(job.mode)) {
+        stage = 'RENAME_PROFILES';
+        return await renameProfiles(job, emit, renameProgress);
+      }
       await showManage();
-      const rename = ['rename', 'rename-live'].includes(job.mode);
       const remove = job.mode === 'remove';
       const removeLive = job.mode === 'remove-live';
-      const primaryFirst = job.all && !rename && !remove;
+      const primaryFirst = job.all && !remove;
       if (job.mode === 'add') {
         const [target] = job.targets;
         const [name] = job.names;
@@ -472,9 +570,11 @@ function controller(page) {
           return url.origin === origin && response.request().method() === 'DELETE' &&
             url.pathname === '/accounts/v1/me/multiprofile/' + liveTarget.route.split('/').at(-1);
         }, { timeout: 10000 }).catch(() => null);
-        await confirm.click({ timeout: 8000 });
-        stage = 'WAIT_DELETE_DIALOG_CLOSE';
-        try { await waitForDeleteResult(dialog); }
+        try {
+          await confirm.click({ timeout: 8000 });
+          stage = 'WAIT_DELETE_DIALOG_CLOSE';
+          await waitForDeleteResult(dialog);
+        }
         catch (error) {
           const response = await deleteResponse;
           if (response?.status() === 401) {
@@ -494,21 +594,12 @@ function controller(page) {
       const targets = [];
       for (const [index, target] of job.targets.entries()) {
         if (target.liveName) {
-          if (target.liveName !== target.oldName) {
-            stopUnless(await text(target.oldName).count() === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
-          }
-          const liveCount = await text(target.liveName).count();
-          if (liveCount === 1) {
-            targets.push({ ...target, ...await readTile(target.liveName) });
-          } else {
-            const name = job.names[index];
-            stopUnless(liveCount === 0 && rename && await text(name).count() === 1, 'STOCK_NAME_MISMATCH');
-            targets.push({ ...target, ...await readTile(name), adopted: true });
-          }
+          stopUnless(target.liveName === target.oldName || await text(target.oldName).count() === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
+          targets.push({ ...target, ...await readTile(target.liveName) });
         } else if (await text(target.oldName).count() === 0) {
+          stopUnless(!remove, 'STOCK_NAME_MISMATCH');
           const name = job.names[index];
-          stopUnless(rename && await text(name).count() === 1 || !remove && !primaryFirst && await text(name).count() === 1,
-            'STOCK_NAME_MISMATCH');
+          stopUnless(!primaryFirst && await text(name).count() === 1, 'STOCK_NAME_MISMATCH');
           targets.push({ ...target, ...await readTile(name), adopted: true });
         } else {
           targets.push({ ...target, ...await readTile(target.oldName) });
@@ -539,7 +630,7 @@ function controller(page) {
           await showManage();
           stopUnless(await text(target.oldName).count() === 0, 'EDIT_TARGET_CHANGED');
           stopUnless(await edit(target.route) === name, 'ADOPTED_NAME_CHANGED');
-          await emit(rename ? 'renamed' : 'adopted', target, name);
+          await emit('adopted', target, name);
           changes.push({ profileId: target.profileId, name, primary: target.primary });
           continue;
         }
@@ -547,7 +638,7 @@ function controller(page) {
         stopUnless(await edit(target.route) === oldName, 'EDIT_TARGET_CHANGED');
         stopUnless(await deleteProfile.count() === Number(!target.primary), 'PROFILE_TYPE_CHANGED');
         await emit('opened', target);
-        if (target.primary || rename) {
+        if (target.primary) {
           stage = 'SAVE_PROFILE_NAME';
           await field.fill(name);
           await guard();
@@ -580,9 +671,11 @@ function controller(page) {
             return url.origin === origin && response.request().method() === 'DELETE' &&
               url.pathname === '/accounts/v1/me/multiprofile/' + target.route.split('/').at(-1);
           }, { timeout: 10000 }).catch(() => null);
-          await confirm.click({ timeout: 8000 });
-          stage = 'WAIT_DELETE_DIALOG_CLOSE';
-          try { await waitForDeleteResult(dialog); }
+          try {
+            await confirm.click({ timeout: 8000 });
+            stage = 'WAIT_DELETE_DIALOG_CLOSE';
+            await waitForDeleteResult(dialog);
+          }
           catch (error) {
             const response = await deleteResponse;
             if (response?.status() === 401 && targets.length === 1) {
@@ -616,14 +709,15 @@ function controller(page) {
       await emit(remove ? 'removalVerified' : 'verified');
       return { outcome: 'success', changes };
     } catch (error) {
-      let reason = tabCrashed || chromeCrash(error) ? 'CHROME_TAB_CRASHED' :
+      let reason = rejectedDeleteTarget ? 'SITE_DELETE_AUTH_REQUIRED' : tabCrashed || chromeCrash(error) ? 'CHROME_TAB_CRASHED' :
         /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : stage + '_FAILED';
-      if (reason !== 'CHROME_TAB_CRASHED') {
+      if (!rejectedDeleteTarget && reason !== 'CHROME_TAB_CRASHED') {
         try { await guard(); } catch (guardError) { reason = chromeCrash(guardError) ? 'CHROME_TAB_CRASHED' : guardError.message; }
       }
       const diagnostic = error.diagnostic || (sentMutation && /^(SEND_DELETE_CONFIRMATION|WAIT_DELETE_DIALOG_CLOSE)$/.test(stage)
         ? await captureDeleteFeedback().catch(() => ({})) : {});
-      return { outcome: sentMutation ? 'review' : 'stopped', reason, ...diagnostic, ...(rejectedDeleteTarget ? { rejectedDeleteTarget } : {}) };
+      const outcome = sentMutation || renameProgress.size || job.verifiedRenameIds?.length ? 'review' : 'stopped';
+      return { outcome, reason, ...diagnostic, ...(rejectedDeleteTarget ? { rejectedDeleteTarget } : {}) };
     }
   }
 
@@ -677,7 +771,7 @@ async function run() {
   let session = controller(page);
   const once = process.argv.includes('--once');
   const autoSelect = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT && !once);
-  async function confirmAccount(waitForUser = true, avoidProfile = '') {
+  async function confirmAccount(waitForUser = true, { avoidProfile = '', autoSignIn = true } = {}) {
     let waiting;
     let attemptedSelection = false;
     let attemptedSignIn = false;
@@ -691,7 +785,7 @@ async function run() {
       } catch (error) {
         if (once || !['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED'].includes(error.message)) throw error;
         const signIn = error.message === 'SIGN_IN_REQUIRED';
-        if (signIn && autoSelect && pinBridge && !attemptedSignIn) {
+        if (signIn && autoSignIn && autoSelect && pinBridge && !attemptedSignIn) {
           attemptedSignIn = true;
           try {
             const credentials = await post('session-login', { email: expectedEmail });
@@ -700,7 +794,7 @@ async function run() {
             await session.signIn(credentials);
             continue;
           } catch (signInError) {
-            if (chromeCrash(signInError)) throw signInError;
+            if (chromeCrash(signInError) || session.hasCrashed() || signInError.message === 'VERIFICATION_REQUIRED') throw signInError;
           }
         }
         if (!signIn && autoSelect && !attemptedSelection) {
@@ -732,7 +826,7 @@ async function run() {
           ({ rejected: 'WAITING_FOR_CRUNCHYROLL_CORRECT_PIN', form: 'WAITING_FOR_CRUNCHYROLL_PIN_FORM',
             unmatched: 'WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE' }[pinResult] || 'WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE') :
           'WAITING_FOR_CRUNCHYROLL_PROFILE';
-        if (!waitForUser) throw Error('CHROME_RECOVERY_PROFILE_REQUIRED');
+        if (!waitForUser) throw Error(signIn ? 'SIGN_IN_REQUIRED' : 'CHROME_RECOVERY_PROFILE_REQUIRED');
         ready = false;
         if (waiting !== status) console.log(status);
         waiting = status;
@@ -752,7 +846,7 @@ async function run() {
       await previous.close().catch(() => {});
       page.setDefaultTimeout(12000);
       session = controller(page);
-      await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded', timeout: 20000 });
+      await page.goto(origin + '/account/email', { waitUntil: 'domcontentloaded', timeout: 20000 });
     } catch { throw Error('CHROME_TAB_RECOVERY_FAILED'); }
   }
   async function checkAccount() {
@@ -763,6 +857,84 @@ async function run() {
     }
     await recoverTab();
     return confirmAccount();
+  }
+  const failureCode = (error, fallback) => /^[A-Z][A-Z0-9_]{0,55}$/.test(error?.message || '') ? error.message : fallback;
+  const tabFailure = error => chromeCrash(error) || session.hasCrashed() || error.message === 'CHROME_TAB_RECOVERY_FAILED';
+
+  async function renewDeleteLogin(job, credentials, verifiedEmail) {
+    const renewal = {};
+    const options = { avoidProfile: job.targets[0].liveName || job.targets[0].oldName, autoSignIn: false };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (attempt > 0 || session.hasCrashed()) {
+          await recoverTab();
+          verifiedEmail = undefined;
+          if (!session.needsSignIn()) {
+            const email = await confirmAccount(false, options);
+            if (renewal.loginSubmitted) return email;
+            verifiedEmail = email;
+          }
+        }
+        await session.renewDeleteSession(credentials, renewal, verifiedEmail);
+        return await confirmAccount(false, options);
+      } catch (error) {
+        if (attempt >= 2 || !tabFailure(error)) throw error;
+      }
+    }
+  }
+
+  async function runProfileJob(job, verifiedEmail, report) {
+    const rename = isRename(job.mode);
+    const renameProgress = new Map((job.renameCheckpoints || []).map(checkpoint => [checkpoint.profileId, { ...checkpoint }]));
+    let lastRejection;
+    let recoveryAttempts = 0;
+    let completedNames = [...renameProgress.values()].filter(item => item.verified).length;
+    let result = await session.replace(job, report, { verifiedEmail, renameProgress });
+    for (;;) {
+      if (result.reason === 'SITE_DELETE_AUTH_REQUIRED' && result.rejectedDeleteTarget) {
+        if (lastRejection) return { ...result, reason: 'SITE_DELETE_AUTH_REJECTED_AFTER_RELOGIN' };
+        if (once || !pinBridge || expectedEmail !== job.email || !job.claimId) {
+          return { ...result, reason: 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED' };
+        }
+        lastRejection = result;
+        try {
+          const credentials = await post('delete-reauth', { id: job.id, claimId: job.claimId });
+          stopUnless(credentials.email === job.email && typeof credentials.password === 'string', 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+          await report({ code: 'reauthenticating' });
+          verifiedEmail = await renewDeleteLogin(job, credentials, verifiedEmail);
+          await report({ code: 'reauthenticated' });
+          recoveryAttempts = 0;
+        } catch (error) {
+          const reason = failureCode(error, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+          console.warn('DELETE_REAUTH_FAILED', job.id, reason);
+          return { ...lastRejection, reason };
+        }
+      } else {
+        const confirmed = [...renameProgress.values()].filter(item => item.verified).length;
+        if (confirmed > completedNames) {
+          completedNames = confirmed;
+          recoveryAttempts = 0;
+        }
+        const tabCrashed = ['CHROME_TAB_CRASHED', 'CHROME_TAB_RECOVERY_FAILED'].includes(result.reason);
+        if (once || !tabCrashed || (!rename && result.outcome !== 'stopped') || recoveryAttempts >= 3) {
+          if (lastRejection && result.outcome === 'stopped') return { ...lastRejection, reason: result.reason || 'REAUTH_DELETE_NOT_RETRIED' };
+          return result;
+        }
+        recoveryAttempts++;
+        console.log('PROFILE_JOB_RECOVERY', job.id, job.mode || 'replace', recoveryAttempts, completedNames);
+        try {
+          await recoverTab();
+          const options = lastRejection ? { avoidProfile: job.targets[0].liveName || job.targets[0].oldName, autoSignIn: false } : {};
+          verifiedEmail = await confirmAccount(false, options);
+        } catch (error) {
+          const reason = tabFailure(error) ? 'CHROME_TAB_RECOVERY_FAILED' : failureCode(error, 'CHROME_TAB_RECOVERY_FAILED');
+          result = { ...result, reason };
+          continue;
+        }
+      }
+      const attempt = lastRejection ? { ...job, retryTarget: lastRejection.rejectedDeleteTarget } : job;
+      result = await session.replace(attempt, report, { verifiedEmail, renameProgress });
+    }
   }
   let ready = false;
   let waitingForStorage = false;
@@ -779,7 +951,7 @@ async function run() {
     }
     waitingForStorage = false;
     if (expectedEmail && confirmedEmail && !once) {
-      const { pending } = await post('queue', { version: 8 });
+      const { pending } = await post('queue', { version: workerVersion });
       if (!pending) {
         console.log('QUEUE_CHECK_OK');
         if (!draining) await delay(5000);
@@ -789,16 +961,16 @@ async function run() {
     const email = await checkAccount();
     confirmedEmail = email;
     claimOrJobInProgress = true;
-    const { job } = await post('claim', { email, version: 8 });
+    const { job } = await post('claim', { email, version: workerVersion });
     if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
     console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
     if (job) {
       if (job.mode === 'review-check') {
-        let result = await session.checkProfileReview(job);
+        let result = await session.checkProfileReview(job, email);
         if (result.reason === 'CHROME_TAB_CRASHED') {
           try {
             await recoverTab();
-            result = await session.checkProfileReview(job);
+            result = await session.checkProfileReview(job, await confirmAccount(false));
           } catch { result = { outcome: 'uncertain', reason: 'CHROME_TAB_RECOVERY_FAILED' }; }
         }
         await post('review-result', { id: job.id, checkId: job.checkId, ...result });
@@ -813,70 +985,8 @@ async function run() {
         progressReported = true;
         return post('progress', { id: job.id, claimId: job.claimId, ...step });
       };
-      let result = await session.replace(job, report);
-      if (!once && ['rename', 'rename-live'].includes(job.mode)) {
-        // A renderer can crash after Crunchyroll saves a name but before Playwright
-        // verifies it. Reopen a tab and replay the idempotent rename plan; targets
-        // already carrying their requested names are verified and skipped.
-        for (let retry = 0; retry < 5 && result.reason === 'CHROME_TAB_CRASHED'; retry++) {
-          try {
-            await recoverTab();
-            await confirmAccount(false);
-            result = await session.replace(job, report);
-          } catch (error) {
-            result = { outcome: 'review', reason: /^[A-Z][A-Z0-9_]{0,55}$/.test(error.message)
-              ? error.message : 'CHROME_TAB_RECOVERY_FAILED' };
-          }
-        }
-      }
-      const finishDeleteRetry = async original => {
-        await report({ code: 'reauthenticated' });
-        const retried = await session.replace({ ...job, retryTarget: original.rejectedDeleteTarget }, report);
-        return retried.outcome === 'stopped'
-          ? { ...original, reason: 'REAUTH_DELETE_NOT_RETRIED' }
-          : retried;
-      };
-      if (!once && pinBridge && expectedEmail === job.email && job.claimId &&
-          result.reason === 'SITE_DELETE_AUTH_REQUIRED' && result.rejectedDeleteTarget) {
-        const original = result;
-        try {
-          const credentials = await post('delete-reauth', { id: job.id, claimId: job.claimId });
-          stopUnless(credentials.email === job.email && typeof credentials.password === 'string', 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
-          await report({ code: 'reauthenticating' });
-          await session.renewDeleteSession(credentials);
-          await confirmAccount(false, job.targets[0].liveName || job.targets[0].oldName);
-          result = await finishDeleteRetry(original);
-        } catch (error) {
-          if (chromeCrash(error) || session.hasCrashed()) {
-            try {
-              await recoverTab();
-              await confirmAccount(false, job.targets[0].liveName || job.targets[0].oldName);
-              result = await finishDeleteRetry(original);
-            } catch (recoveryError) {
-              const reason = /^[A-Z][A-Z0-9_]{0,55}$/.test(recoveryError.message)
-                ? recoveryError.message : 'CHROME_TAB_RECOVERY_FAILED';
-              result = { ...original, reason };
-            }
-          } else {
-            const reason = /^[A-Z][A-Z0-9_]{0,55}$/.test(error.message)
-              ? error.message : 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED';
-            result = { ...original, reason };
-          }
-        }
-      }
+      let result = await runProfileJob(job, email, report);
       delete result.rejectedDeleteTarget;
-      let repaired = false;
-      if (result.outcome === 'stopped' && result.reason === 'CHROME_TAB_CRASHED') {
-        try {
-          await recoverTab();
-          repaired = true;
-          await confirmAccount(false);
-          result = await session.replace(job, report);
-        } catch (error) {
-          const reason = /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : 'CHROME_TAB_RECOVERY_FAILED';
-          result = { outcome: 'stopped', reason };
-        }
-      }
       if (!once && job.claimId && !progressReported && result.outcome === 'stopped' &&
           ['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED'].includes(result.reason)) {
         result = { ...result, claimId: job.claimId, outcome: 'waiting' };
@@ -898,17 +1008,18 @@ async function run() {
         }
       }
       const needsReview = result.outcome === 'review' || finalStatus === 'review';
-      if (result.reason === 'CHROME_TAB_CRASHED' || result.reason === 'CHROME_TAB_RECOVERY_FAILED') {
-        if (!repaired || session.hasCrashed()) {
-          try { await recoverTab(); }
-          catch (error) {
-            console.error('WORKER_STOPPED', error.message);
-            return;
-          }
+      if (session.hasCrashed() && !draining) {
+        try { await recoverTab(); }
+        catch (error) {
+          console.error('WORKER_STOPPED', error.message);
+          return;
         }
-        if (session.hasCrashed()) return;
       }
       if (needsReview) ready = false;
+      else if (!ready && result.outcome === 'success' && !session.hasCrashed()) {
+        console.log('BROWSER_WORKER_READY');
+        ready = true;
+      }
     }
     claimOrJobInProgress = false;
     if (!once && !draining) await delay(5000);
@@ -922,4 +1033,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { controller, scopedEmail, maskEmail };
+module.exports = { controller, scopedEmail, maskEmail, workerVersion };
