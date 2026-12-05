@@ -1429,7 +1429,12 @@ async function runAutoStockQueue(){
     for(const item of order.items||[]){
      if(customerFulfillmentLocks.has(item.id))continue;
      const choice=autoStockQueue.pick(data,order,item,dhakaToday());
-     if(!choice)continue;
+     if(!choice){
+      if(autoStockQueue.eligible(data,order,item)&&item.status==='Processing'&&!item.stockId&&!item.stockProfileId){
+       item.status='Awaiting Stock';order.status=domain.aggregateOrderStatus(order);order.updatedAt=new Date().toISOString();await saveData({strict:true});try{await syncOrderTelegramMessages(order);}catch{}
+      }
+      continue;
+     }
      await deliverQueuedStockItem(order,item,choice);
     }
    }finally{resellerAutoOrderLocks.delete(order.id);}
