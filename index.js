@@ -1630,6 +1630,9 @@ async function startApplication() {
   if(process.env.WEB_APP_URL){try{const miniAppUrl=new URL(process.env.WEB_APP_URL);miniAppUrl.searchParams.set("v",APP_VERSION);await bot.telegram.setChatMenuButton({menu_button:{type:"web_app",text:"Open EH Gameshop",web_app:{url:miniAppUrl.toString()}}});console.log("Telegram Mini App menu button configured:",miniAppUrl.toString());}catch(e){console.error("Mini App menu button setup failed:",e.message);}}
   void syncCommandMenus(bot.telegram, ADMIN_IDS, data.resellers, logCommandMenuError).catch(logCommandMenuError);
   console.log("EH Gameshop Bot running with MongoDB storage.");
+  // Set up real private admin topics before the first scheduled notifications.
+  // If Telegram refuses topic creation, continue serving the existing chat.
+  for(const adminId of ADMIN_IDS){try{await adminTopics.setup(bot.telegram,adminId);}catch(e){console.error("Admin topic setup incomplete:",String(e?.response?.description||e?.message||"Telegram error").slice(0,160));}}
   runExpiryChecks().catch(e => console.error("Initial expiry check:", e.message));
   runReminderAccountChecks().catch(e => console.error("Initial reminder-only account check:", e.message));
   runTicketHoldChecks().catch(e => console.error("Initial ticket reminder:", e.message));
