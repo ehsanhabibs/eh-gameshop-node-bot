@@ -1055,7 +1055,13 @@ async function run() {
     const context = page.context();
     try {
       page = await context.newPage();
-      await previous.close().catch(() => {});
+      // The current job owns the Crunchyroll tab. Preserve the Google Family tab
+      // and any unrelated tabs while removing leftover Crunchyroll renderers.
+      const stale = context.pages().filter(candidate => candidate !== page &&
+        (candidate === previous || authOrigin(new URL(candidate.url()))));
+      for (const candidate of stale) await candidate.close().catch(() => {});
+      stopUnless(!context.pages().some(candidate => candidate !== page && authOrigin(new URL(candidate.url()))),
+        'CHROME_TAB_RECOVERY_FAILED');
       page.setDefaultTimeout(12000);
       session = controller(page);
       await page.goto(origin + '/account/email', { waitUntil: 'domcontentloaded', timeout: 20000 });
