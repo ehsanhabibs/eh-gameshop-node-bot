@@ -99,13 +99,33 @@ async function invite(page, manager, recipient) {
   }
 }
 
+// Only explicit cancellation messages count as success. A question or a generic
+// "Done" button is not proof of cancellation.
+const cancellationSuccessName = /^(?:(?:the |your )?invitation(?: to [^\r\n?!]+?)? (?:has been |was )?cancell?ed(?: successfully)?|(?:you(?:'ve| have) |you )cancell?ed (?:the |your |an )?invitation(?: to [^\r\n?!]+)?)[.!]?$/i;
+const cancellationConfirmName = /^(?:yes,?\s*)?cancel (?:the )?invit(?:e|ation)$|^yes,?\s*cancel$/i;
+function safeCancellationPrompt(prompt, recipient, manager) {
+  const value = String(prompt || '').toLowerCase();
+  if (!/invit(?:e|ation)/i.test(value) || !/cancel/i.test(value) ||
+      /remove (?:a |the )?(?:family )?member|delete (?:the |your )?family group/i.test(value)) return false;
+  const emails = value.match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) || [];
+  return !emails.some(email => email !== recipient && email !== manager);
+}
+function cancellationConfirmation(scope) {
+  const role = scope.getByRole('button', { name: cancellationConfirmName }).filter({ visible: true });
+  // Google may give the button a different accessible name from its visible label.
+  // Match only an actual button, not the dialog heading or a generic Cancel button.
+  const text = scope.getByText(cancellationConfirmName).filter({ visible: true })
+    .locator('xpath=ancestor-or-self::*[self::button or @role="button"][1]').filter({ visible: true });
+  return { role, text };
+}
 // Only revoke a pending invitation, never remove an accepted family member.
 async function cancelInvite(page, manager, recipient) {
   let attempted = false;
+  let stage = 'TARGET';
+  const trace = code => console.log('YOUTUBE_FAMILY_CANCEL_' + code);
   const address = () => page.getByText(recipient, { exact: true }).filter({ visible: true });
   const cancelName = /^cancel (?:the )?invit(?:e|ation)$/i;
-  const successName = /^(?:(?:the |your )?invitation (?:has been )?cancell?ed|you(?:'ve| have) cancell?ed (?:the |your )?invitation)[.!]?$/i;
-  const success = page.getByText(successName).filter({ visible: true });
+  const success = page.getByText(cancellationSuccessName).filter({ visible: true });
   try {
     if (!await verifyManager(page, manager)) return failure('MANAGER_NOT_VERIFIED');
     await address().first().waitFor({ timeout: 8000 }).catch(() => {});
@@ -125,24 +145,50 @@ async function cancelInvite(page, manager, recipient) {
     const cancel = controls(scope);
     if (await cancel.count() !== 1 || !await cancel.isEnabled()) return failure('PENDING_INVITE_NOT_VERIFIED');
     // An explicit Cancel invitation control in the verified recipient's detail is required.
+    if (await success.count()) return failure('CANCEL_PAGE_UNAVAILABLE');
+    stage = 'FIRST_CLICK';
+    trace('TARGET_VERIFIED');
     attempted = true;
     await cancel.click({ timeout: 5000 });
+    trace('FIRST_CLICK_DONE');
+    stage = 'CONFIRMATION';
     const confirmDialog = page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({ visible: true });
-    const confirm = confirmDialog.getByRole('button', { name: /^(?:yes,?\s*)?cancel (?:the )?invit(?:e|ation)$|^yes,?\s*cancel$/i }).filter({ visible: true });
-    await success.or(confirm).first().waitFor({ timeout: 8000 });
+    const { role, text } = cancellationConfirmation(confirmDialog);
+    await success.or(role).or(text).first().waitFor({ timeout: 12000 });
     if (await success.count() !== 1) {
-      if (!trustedFamilyPage(page) || await confirmDialog.count() !== 1 || await confirm.count() !== 1 || !await confirm.isEnabled()) return failure('CANCEL_RESULT_UNKNOWN', 'review');
-      const prompt = (await confirmDialog.innerText()).toLowerCase();
-      if (!/invit(?:e|ation)/i.test(prompt) || /remove (?:a |the )?member/i.test(prompt)) return failure('CANCEL_RESULT_UNKNOWN', 'review');
-      const confirmEmails = prompt.match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) || [];
-      if (confirmEmails.some(email => email !== recipient && email !== manager)) return failure('CANCEL_RESULT_UNKNOWN', 'review');
+      if (!trustedFamilyPage(page) || await confirmDialog.count() !== 1) {
+        trace('CONFIRM_DIALOG_UNVERIFIED');
+        return failure('CANCEL_RESULT_UNKNOWN', 'review');
+      }
+      const roleCount = await role.count(), textCount = await text.count();
+      // If both matches exist they must refer to the same actual button.
+      const confirm = roleCount === 1 && textCount <= 1 && (!textCount || await role.or(text).count() === 1) ? role :
+        roleCount === 0 && textCount === 1 ? text : null;
+      if (!confirm || !await confirm.isEnabled()) {
+        trace('CONFIRM_CONTROL_UNVERIFIED');
+        return failure('CANCEL_RESULT_UNKNOWN', 'review');
+      }
+      const prompt = await confirmDialog.innerText();
+      if (!safeCancellationPrompt(prompt, recipient, manager)) {
+        trace('CONFIRM_PROMPT_UNVERIFIED');
+        return failure('CANCEL_RESULT_UNKNOWN', 'review');
+      }
+      stage = 'CONFIRM_CLICK';
+      trace('CONFIRM_CONTROL_VERIFIED');
       await confirm.click({ timeout: 5000 });
+      trace('CONFIRM_CLICK_DONE');
+      stage = 'SUCCESS_MESSAGE';
       await success.first().waitFor({ timeout: 12000 });
     }
-    if (!trustedFamilyPage(page) || await success.count() !== 1) return failure('CANCEL_RESULT_UNKNOWN', 'review');
+    if (!trustedFamilyPage(page) || await success.count() !== 1) {
+      trace('SUCCESS_UNVERIFIED');
+      return failure('CANCEL_RESULT_UNKNOWN', 'review');
+    }
+    trace('SUCCESS_VERIFIED');
     await dismissInviteConfirmation(page, success);
     return { outcome: 'cancelled' };
   } catch {
+    trace(stage + '_FAILED');
     return attempted ? failure('CANCEL_RESULT_UNKNOWN', 'review') : failure('CANCEL_PAGE_UNAVAILABLE');
   }
 }
@@ -258,4 +304,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { invite, cancelInvite, verifyManager };
+module.exports = { invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt };
