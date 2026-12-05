@@ -78,10 +78,28 @@ async function main() {
   const browser = debugPort ? await chromium.connectOverCDP('http://127.0.0.1:' + debugPort) : null;
   const context = browser ? browser.contexts()[0] :
     await chromium.launchPersistentContext(directory, { channel: 'chrome', headless: false });
-  const page = debugPort ? await context.newPage() : (context.pages()[0] || await context.newPage());
+  const hosted = Boolean(debugPort && process.connected);
+  const isFamilyTab = page => {
+    const url = new URL(page.url());
+    if (trustedFamilyPage(page)) return /^\/famil(?:y|ies)(?:\/|$)/.test(url.pathname);
+    return url.origin === auth && [url.searchParams.get('continue'), url.searchParams.get('followup')]
+      .some(target => target?.startsWith(google + '/family/'));
+  };
+  const page = (hosted ? context.pages().find(isFamilyTab) : !debugPort && context.pages()[0]) || await context.newPage();
+  if (hosted && process.env.YOUTUBE_FAMILY_FOCUS_ON_START === '1') await page.bringToFront();
   page.setDefaultTimeout(12000);
   let stopped = false;
+  let draining = false;
+  let busy = false;
+  page.on('close', () => { stopped = true; });
+  page.on('crash', () => { stopped = true; });
   context.on('close', () => { stopped = true; });
+  if (hosted) process.on('message', message => {
+    if (message === 'focus') void page.bringToFront().catch(() => {});
+    if (message !== 'drain') return;
+    draining = true;
+    if (!busy) process.exit(0);
+  });
   async function post(action, payload = {}) {
     const response = await fetch(new URL('/api/youtube-family/' + action, base), {
       method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -93,7 +111,7 @@ async function main() {
 
   let result;
   let waiting;
-  while (!stopped) {
+  while (!stopped && !draining) {
     try {
       if (result) {
         await post('result', result);
@@ -117,8 +135,11 @@ async function main() {
       }
       if (waiting !== 'ready') console.log('YOUTUBE_FAMILY_WORKER_READY');
       waiting = 'ready';
+      if (draining || stopped) break;
+      busy = true;
       const { job } = await post('claim');
       if (job) {
+        if (hosted) process.send('family-job-started');
         let outcome;
         try {
           await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
@@ -131,14 +152,18 @@ async function main() {
     } catch (error) {
       const code = /^YOUTUBE_FAMILY_BOT_HTTP_\d+$/.test(error.message) ? error.message : 'YOUTUBE_FAMILY_WORKER_RETRY';
       console.warn(code);
+    } finally {
+      busy = false;
+      if (hosted) process.send('family-job-idle');
     }
-    await delay(5000);
+    if (!stopped && !draining) await delay(5000);
   }
 }
 
 if (require.main === module) {
-  main().catch(error => {
+  main().then(() => { if (process.connected) process.exit(0); }).catch(error => {
     console.error(error.message === 'SET_YOUTUBE_FAMILY_WORKER_SETTINGS' ? error.message : 'YOUTUBE_FAMILY_WORKER_START_FAILED');
+    if (process.connected) process.exit(1);
     process.exitCode = 1;
   });
 }
