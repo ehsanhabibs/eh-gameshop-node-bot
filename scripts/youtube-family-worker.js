@@ -130,10 +130,56 @@ function cancellationConfirmation(scope) {
     .locator('xpath=ancestor-or-self::*[self::button or @role="button"][1]').filter({ visible: true });
   return { role, text, yes, yesText };
 }
+// A missing email alone is not proof: the list may be loading, the manager
+// may have changed, or the recipient may have accepted. Require an explicit
+// one-slot increase on the same verified Family overview as well.
+const familySlotLabel = /^(?:[+＋]\s*)?send invitations?\s*\(([1-5])\s+left\)$/i;
+function availableFamilySlots(labels) {
+  const values = [...new Set(labels.map(label => String(label).trim().match(familySlotLabel)?.[1]).filter(Boolean))];
+  return values.length === 1 ? Number(values[0]) : null;
+}
+function cancellationListProof(before, after) {
+  return Boolean(before?.verified && after?.verified && before.recipientCount === 1 &&
+    after.recipientCount === 0 && Number.isInteger(before.slots) &&
+    before.slots >= 1 && before.slots < 5 && after.slots === before.slots + 1);
+}
+async function familyOverviewSnapshot(page, manager, recipient) {
+  try {
+    const url = new URL(page.url());
+    if (url.origin !== google || url.pathname.replace(/\/$/, '') !== '/family/details' ||
+        !await verifyManager(page, manager)) return null;
+    const main = page.locator('main, [role="main"]').filter({ visible: true });
+    if (await main.count() !== 1) return null;
+    const marker = main.getByText(/^family manager$/i, { exact: true }).filter({ visible: true });
+    const labels = main.getByText(familySlotLabel).filter({ visible: true });
+    await marker.first().waitFor({ timeout: 5000 });
+    await labels.first().waitFor({ timeout: 5000 });
+    if (await page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({ visible: true }).count()) return null;
+    const slots = availableFamilySlots(await labels.allInnerTexts());
+    if (slots === null || !await verifyManager(page, manager)) return null;
+    const recipientCount = await main.getByText(recipient, { exact: true }).filter({ visible: true }).count();
+    return { verified: true, slots, recipientCount };
+  } catch { return null; }
+}
+async function verifyCancellationOnOverview(page, manager, recipient, before) {
+  if (!before?.verified || before.recipientCount !== 1 || !Number.isInteger(before.slots) || before.slots >= 5) return false;
+  try {
+    if (!trustedFamilyPage(page)) return false;
+    await page.goto(familyUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+    const first = await familyOverviewSnapshot(page, manager, recipient);
+    if (!cancellationListProof(before, first)) return false;
+    // Require the same completed state after a second server navigation.
+    await page.goto(familyUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+    const second = await familyOverviewSnapshot(page, manager, recipient);
+    return cancellationListProof(before, second);
+  } catch { return false; }
+}
 // Only revoke a pending invitation, never remove an accepted family member.
 async function cancelInvite(page, manager, recipient) {
   let attempted = false;
   let stage = 'TARGET';
+  let before = null;
+  let confirmClicked = false;
   const trace = code => console.log('YOUTUBE_FAMILY_CANCEL_' + code);
   const address = () => page.getByText(recipient, { exact: true }).filter({ visible: true });
   const cancelName = /^cancel (?:the )?invit(?:e|ation)$/i;
@@ -142,6 +188,8 @@ async function cancelInvite(page, manager, recipient) {
     if (!await verifyManager(page, manager)) return failure('MANAGER_NOT_VERIFIED');
     await address().first().waitFor({ timeout: 8000 }).catch(() => {});
     if (await address().count() !== 1) return failure('CANCEL_TARGET_NOT_UNIQUE');
+    before = await familyOverviewSnapshot(page, manager, recipient);
+    trace(before ? 'OVERVIEW_BASELINE_VERIFIED' : 'OVERVIEW_BASELINE_UNAVAILABLE');
     const entry = address().locator('xpath=ancestor-or-self::*[self::a or self::button or @role="link" or @role="button"][1]');
     await (await entry.count() === 1 ? entry : address()).click({ timeout: 5000 });
     const dialog = page.getByRole('dialog').filter({ has: address(), visible: true });
@@ -190,12 +238,18 @@ async function cancelInvite(page, manager, recipient) {
       stage = 'CONFIRM_CLICK';
       trace(useYes ? 'YES_CONTROL_VERIFIED' : 'CONFIRM_CONTROL_VERIFIED');
       await confirm.click({ timeout: 5000 });
+      confirmClicked = true;
       trace('CONFIRM_CLICK_DONE');
       stage = 'SUCCESS_MESSAGE';
       await success.first().waitFor({ timeout: 12000 });
     }
     if (!trustedFamilyPage(page) || await success.count() !== 1) {
       trace('SUCCESS_UNVERIFIED');
+      if (confirmClicked && await verifyCancellationOnOverview(page, manager, recipient, before)) {
+        trace('OVERVIEW_RESULT_VERIFIED');
+        return { outcome: 'cancelled' };
+      }
+      trace('OVERVIEW_RESULT_UNVERIFIED');
       return failure('CANCEL_RESULT_UNKNOWN', 'review');
     }
     trace('SUCCESS_VERIFIED');
@@ -203,6 +257,13 @@ async function cancelInvite(page, manager, recipient) {
     return { outcome: 'cancelled' };
   } catch {
     trace(stage + '_FAILED');
+    if (confirmClicked) {
+      if (await verifyCancellationOnOverview(page, manager, recipient, before)) {
+        trace('OVERVIEW_RESULT_VERIFIED');
+        return { outcome: 'cancelled' };
+      }
+      trace('OVERVIEW_RESULT_UNVERIFIED');
+    }
     return attempted ? failure('CANCEL_RESULT_UNKNOWN', 'review') : failure('CANCEL_PAGE_UNAVAILABLE');
   }
 }
@@ -318,4 +379,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt };
+module.exports = { invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
