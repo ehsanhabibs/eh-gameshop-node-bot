@@ -128,7 +128,18 @@ async function requireAdmin(ctx) {
   return false;
 }
 function forgetTrackedTelegramMessage(chatId,messageId){const same=ref=>String(ref?.chatId)===String(chatId)&&Number(ref?.messageId)===Number(messageId);const scan=owner=>{if(owner&&Array.isArray(owner.telegramMessages))owner.telegramMessages=owner.telegramMessages.filter(ref=>!same(ref));};for(const value of Object.values(data||{})){if(Array.isArray(value))value.forEach(scan);else if(value&&typeof value==='object')Object.values(value).forEach(scan);}stocks.forEach(scan);}
-function isProtectedPreview(chatId,messageId){const seen=new WeakSet();const match=owner=>{if(!owner||typeof owner!=="object"||seen.has(owner))return false;seen.add(owner);if(Array.isArray(owner.telegramMessages)&&owner.telegramMessages.some(ref=>String(ref?.chatId)===String(chatId)&&Number(ref?.messageId)===Number(messageId)))return true;return Object.values(owner).some(match);};return match(data);}
+function isProtectedPreview(chatId, messageId) {
+  if (crunchyrollStock.isJobTimeline(data, chatId, messageId)) return true;
+  const seen = new WeakSet();
+  const match = owner => {
+    if (!owner || typeof owner !== 'object' || seen.has(owner)) return false;
+    seen.add(owner);
+    if (Array.isArray(owner.telegramMessages) && owner.telegramMessages.some(ref =>
+      String(ref?.chatId) === String(chatId) && Number(ref?.messageId) === Number(messageId))) return true;
+    return Object.values(owner).some(match);
+  };
+  return match(data);
+}
 const screenCleanup = screenCleanupLib.createScreenCleanup({ isProtected: isProtectedPreview, store: () => (data.screenPreviews ||= {}), saveData: () => saveData(), labels: screenMenuLabels, onDeleted: (chatId, messageId) => { screenCleanupLib.forgetMessage(data.screenPreviews || {}, chatId, messageId); forgetTrackedTelegramMessage(chatId, messageId); } });
 screenCleanup.patch(require("telegraf").Telegram);
 bot.use(screenCleanup.middleware);

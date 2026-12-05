@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const sc = require('../lib/screen-cleanup');
+const { isJobTimeline } = require('../lib/crunchyroll-stock');
 
-function harness({ failDelete = false } = {}) {
+function harness({ failDelete = false, isProtected } = {}) {
   const calls = [];
   let nextId = 100;
   class FakeTelegram {
@@ -21,13 +22,27 @@ function harness({ failDelete = false } = {}) {
   const store = {};
   const labels = new Set(['📦 STOCK CENTER', '📋 VIEW HISTORY']);
   const deleted = [];
-  const cleanup = sc.createScreenCleanup({ store: () => store, labels, onDeleted: (c, m) => deleted.push([c, m]), logger: { warn() {}, error() {} } });
+  const cleanup = sc.createScreenCleanup({ store: () => store, labels, isProtected,
+    onDeleted: (c, m) => deleted.push([c, m]), logger: { warn() {}, error() {} } });
   assert.equal(cleanup.patch(FakeTelegram), true);
   const tg = new FakeTelegram();
   const tap = (chatId, text, handler) => cleanup.middleware({ chat: { id: chatId, type: 'private' }, message: { text } }, () => handler(tg, chatId));
   const deletes = () => calls.filter(c => c[0] === 'deleteMessage').map(c => c[1].message_id);
   return { tg, tap, store, deleted, deletes, calls };
 }
+
+test('a completed Crunchyroll timeline survives another use of the same command', async () => {
+  const data = { crunchyrollProfileJobs: {} };
+  const h = harness({ isProtected: (chat, id) => isJobTimeline(data, chat, id) });
+  const send = () => h.tap(7, '/pradd', (tg, chat) => tg.sendMessage(chat, 'Add preview'));
+  const first = await send();
+  data.crunchyrollProfileJobs.add = { chatId: 7, messageId: first.message_id, status: 'running' };
+  assert.equal(isJobTimeline(data, 8, first.message_id), false);
+  data.crunchyrollProfileJobs.add.status = 'done';
+  const second = await send();
+  await send();
+  assert.deepEqual(h.deletes(), [second.message_id]);
+});
 
 test('reopening the same screen deletes only its previous preview', async () => {
   const h = harness();

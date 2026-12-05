@@ -25,9 +25,18 @@ test('slots use the displayed stock order and preserve names containing spaces',
   account.profiles[1].customerLinked = true;
   assert.throws(() => buildPlan(account, '2 New'), /linked customer is active or expiry is unknown/);
   assert.throws(() => buildPlan(account, '2', [], 'remove'), /linked customer is active/);
-  assert.throws(() => buildPlan(account, '2,3', [], 'remove'), /one Stock slot/);
+  assert.throws(() => buildPlan(account, '2,3', [], 'remove'), /linked customer is active/);
   assert.throws(() => buildPlan(account, 'Free slot', [], 'add'), /five active profiles/);
   account.profiles[1].customerLinked = false;
+  assert.deepEqual(buildPlan(account, '2 3', [], 'remove').targets.map(p => p.slot), [2, 3]);
+  assert.deepEqual(buildPlan(account, '2 New Name\n4 Another Name', [], 'rename').names, ['New Name', 'Another Name']);
+  assert.throws(() => buildPlan(account, '2 New Name\nAnother Name', [], 'rename'), /প্রতি লাইনে/);
+  const live = buildPlan(account, 'Bela to New Name\nDrew to Another Name', [], 'rename-live', true);
+  assert.equal(live.explicitLive, true);
+  assert.deepEqual(live.targets.map(target => target.oldName), ['Bela', 'Drew']);
+  const slots = { ...account, profiles: account.profiles.slice(0, 3) };
+  assert.deepEqual(buildPlan(slots, 'New Name\nAnother Name', [], 'add').targets.map(p => p.slot), [4, 5]);
+  assert.throws(() => buildPlan(slots, 'New\nAnother\nExtra', [], 'add'), /২|2টি/);
   account.profiles[1].reservedForItemId = 'crrep-test';
   assert.throws(() => buildPlan(account, '2 New'), /reserved by a profile replacement job/);
   account.profiles[1].reservedForItemId = 'order-item';
@@ -115,8 +124,9 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal((await call('desktop-access', { action: 'select', ticket: grant, email: account.email }, '', bridge)).code, 401);
     assert.equal((await call('session-login', { email: account.email }, scoped)).code, 403);
     assert.equal((await call('session-login', { email: 'other@example.test' }, scoped, bridge)).code, 404);
+    account.password = 'updated-fixture-password';
     assert.deepEqual((await call('session-login', { email: account.email }, scoped, bridge)).body,
-      { email: account.email, password: 'fixture-password' });
+      { email: account.email, password: 'updated-fixture-password' });
     account.profiles[0].pin = '';
     account.profiles[2].pin = '';
     account.profiles[0].customerLinked = true;
@@ -413,7 +423,7 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal((await call('delete-reauth', credentialsRequest, token, bridge)).code, 403);
     assert.equal((await call('delete-reauth', { ...credentialsRequest, claimId: firstClaim.claimId }, scoped, bridge)).code, 409);
     assert.deepEqual((await call('delete-reauth', credentialsRequest, scoped, bridge)).body,
-      { email: account.email, password: 'fixture-password' });
+      { email: account.email, password: 'updated-fixture-password' });
     assert.equal((await call('delete-reauth', credentialsRequest, scoped, bridge)).code, 409);
     const deleteScreenshot = Buffer.from([255, 216, 255, 224, 255, 217]).toString('base64');
     const failedDelete = { id: rejected.id, outcome: 'review', reason: 'SITE_DELETE_REJECTED', deleteScreenshot, deleteMessage: 'Unable to delete. Try again.' };
@@ -457,6 +467,33 @@ test('stock button and /rep share the current email and wait for verified worker
     const changes = resumed.targets.map((target, index) => ({ profileId: target.profileId, name: resumed.names[index], primary: false }));
     assert.equal((await call('result', { id: resumed.id, claimId: resumed.claimId, outcome: 'success', changes }, scoped)).body.status, 'done');
     assert.deepEqual(changes.map(change => account.profiles.find(p => p.id === change.profileId).profile), ['Riku', 'Aster']);
+
+    const storedProfiles = structuredClone(account.profiles);
+    ctx.callbackQuery.message.message_id = 43;
+    ctx.message.text = '/crlive new@example.test add\nMira & Yuki\nNova';
+    await commands.get('crlive')(ctx);
+    await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    assert.equal((await call('claim', recoveredWorker, scoped)).body.job, null);
+    const currentWorker = { ...recoveredWorker, version: 10 };
+    const add = (await call('claim', currentWorker, scoped)).body.job;
+    assert.equal(add.mode, 'add-live');
+    const addStart = { id: add.id, claimId: add.claimId, profileId: add.targets[0].profileId, name: 'Mira & Yuki', code: 'adding' };
+    assert.equal((await call('progress', { ...addStart, addAttempt: 2 }, scoped)).code, 409);
+    assert.equal((await call('progress', { ...addStart, addAttempt: 1 }, scoped)).body.ok, true);
+    data.crunchyrollProfileJobs[add.id].lastProgressAt = Date.now() - 11 * 60 * 1000;
+    assert.equal((await call('queue', currentWorker, scoped)).body.pending, true);
+    const resumedAdd = (await call('claim', currentWorker, scoped)).body.job;
+    assert.equal(resumedAdd.id, add.id);
+    assert.notEqual(resumedAdd.claimId, add.claimId);
+    assert.deepEqual(resumedAdd.addAttempts, [{ profileId: add.targets[0].profileId, attempts: 1 }]);
+    const added = resumedAdd.targets.map((target, index) => ({
+      profileId: target.profileId, name: resumedAdd.names[index], primary: false
+    }));
+    const addResult = { id: resumedAdd.id, claimId: resumedAdd.claimId, outcome: 'success', changes: added };
+    assert.equal((await call('result', addResult, scoped)).body.status, 'done');
+    assert.deepEqual(account.profiles, storedProfiles);
+    assert.equal(timelineEdits.at(-1)[0], 43);
+    assert.match(timelineEdits.at(-1)[1], /<pre>[\s\S]*Mira &amp; Yuki[\s\S]*✅ শেষ[\s\S]*<\/pre>/);
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
