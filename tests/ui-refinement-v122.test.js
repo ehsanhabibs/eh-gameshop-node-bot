@@ -87,8 +87,12 @@ test('Premium Black and semantic category button colors are applied in the Mini 
   assert.match(portal, /\.category-choice\.category-amazon\{background:#1b467f/);
   assert.match(portal, /\.category-choice\.category-crunchyroll\{background:#fff;color:#111/);
   assert.match(portal, /categoryIcon=c=>/);
-  assert.match(searchPage, /color-scheme:light/);
-  assert.doesNotMatch(searchPage, /color-scheme:dark|#070a10/);
+  assert.match(searchPage, /color-scheme:dark;--ink:#f1f5f9/);
+  assert.match(portal, /--bg:#222832;--surface:#2d3541/);
+  assert.match(searchPage, /body\{background:#222832/);
+  assert.doesNotMatch(searchPage, /#070a10/);
+  assert.match(portal, /brand-logos\.js/);
+  assert.match(searchPage, /brand-logos\.js/);
 });
 
 test('View Stock account details navigate between stock accounts in the same Rich Message and show expired account badge', () => {
