@@ -533,7 +533,16 @@ test('stock button and /rep share the current email and wait for verified worker
     }
     const dispatch = body => call('dispatch', { version: 10, ...body }, '', bridge);
     assert.equal((await call('dispatch', { version: 10 }, scoped)).code, 403);
-    assert.deepEqual((await dispatch({ after: Date.now() + 60000 })).body, { stockId: null });
+    const pause = Date.now() - 1000;
+    for (const job of Object.values(data.crunchyrollProfileJobs).filter(item => item.status === 'queued')) {
+      job.queuedAt = pause - 1000;
+    }
+    assert.deepEqual((await dispatch({ after: pause })).body, { stockId: null });
+    await action('crrep:status:STK-0400');
+    const wake = messages.at(-1)[1].reply_markup.inline_keyboard.flat().find(button => button.callback_data.startsWith('crrep:wake:'));
+    assert.ok(wake);
+    await action(wake.callback_data);
+    assert.deepEqual((await dispatch({ after: pause })).body, { stockId: account.id, key: scoped });
     assert.deepEqual((await dispatch({ stockId: secondAccount.id })).body, { stockId: account.id, key: scoped });
     const secondWorker = { email: secondAccount.email, version: 10, hosted: true };
     assert.equal((await call('queue', secondWorker, second, bridge)).body.pending, false);
