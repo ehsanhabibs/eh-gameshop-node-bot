@@ -29,6 +29,25 @@ function startupFailure(error) {
   return /^[A-Z][A-Z0-9_]+$/.test(error?.message) ? error.message : 'CHECK_CHROME_SESSION_AND_WORKER_SETTINGS';
 }
 
+// A recovery hold survives a hosted worker/Chrome restart. No PINs or account data are stored.
+function recoveryGuard(file) {
+  let pending = Boolean(file && fs.existsSync(file));
+  return {
+    get pending() { return pending; },
+    enter() {
+      pending = true;
+      if (file) try { fs.writeFileSync(file, 'recovery\n', { mode: 0o600 }); }
+      catch (error) { console.warn('CHROME_RECOVERY_HOLD_WRITE_FAILED', error.code || error.name); }
+    },
+    verified() {
+      if (!pending) return;
+      if (file) try { fs.rmSync(file, { force: true }); }
+      catch (error) { console.warn('CHROME_RECOVERY_HOLD_CLEAR_FAILED', error.code || error.name); return; }
+      pending = false;
+    }
+  };
+}
+
 function stopUnless(condition, code) {
   if (!condition) throw Error(code);
 }
@@ -924,6 +943,7 @@ async function run() {
   let session = controller(page);
   const once = process.argv.includes('--once');
   const autoSelect = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT && !once);
+  const recovery = recoveryGuard(hostedQueue && process.env.HOME ? path.join(process.env.HOME, 'crunchyroll-recovery-hold') : null);
   async function waitForSignIn(deadline) {
     for (;;) {
       stopUnless(!draining && Date.now() < deadline, 'VERIFICATION_REQUIRED');
@@ -956,12 +976,13 @@ async function run() {
         if (process.connected) process.send({ type: 'account', email: maskEmail(email) });
         stopUnless(!expectedEmail || email === expectedEmail, 'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
         signInRefreshRequested = '';
+        recovery.verified();
         return email;
       } catch (error) {
         if (once || !['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED', 'VERIFICATION_REQUIRED'].includes(error.message)) throw error;
         let approval = error.message === 'VERIFICATION_REQUIRED';
         const signIn = error.message !== 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED';
-        if (signIn && !approval && autoSignIn && autoSelect && pinBridge && !attemptedSignIn) {
+        if (signIn && !approval && autoSignIn && autoSelect && !recovery.pending && pinBridge && !attemptedSignIn) {
           attemptedSignIn = true;
           console.log('SIGNING_IN_TO_CRUNCHYROLL');
           try {
@@ -977,7 +998,7 @@ async function run() {
             approval = signInError.message === 'VERIFICATION_REQUIRED';
           }
         }
-        if (!signIn && autoSelect) {
+        if (!signIn && autoSelect && !recovery.pending) {
           const options = await post('profile-options', {});
           const optionsKey = JSON.stringify(options);
           if (attemptedProfileOptions !== optionsKey) {
@@ -1006,7 +1027,7 @@ async function run() {
             }
           }
         }
-        const status = approval ? 'WAITING_FOR_CRUNCHYROLL_APPROVAL' : signIn ? 'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : autoSelect ?
+        const status = approval ? 'WAITING_FOR_CRUNCHYROLL_APPROVAL' : signIn ? 'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : autoSelect && !recovery.pending ?
           ({ rejected: 'WAITING_FOR_CRUNCHYROLL_CORRECT_PIN', form: 'WAITING_FOR_CRUNCHYROLL_PIN_FORM',
             unmatched: 'WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE' }[pinResult] || 'WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE') :
           'WAITING_FOR_CRUNCHYROLL_PROFILE';
@@ -1027,6 +1048,7 @@ async function run() {
     }
   }
   async function recoverTab() {
+    recovery.enter();
     ready = false;
     console.log('RECOVERING_CHROME_TAB');
     const previous = page;
@@ -1039,14 +1061,45 @@ async function run() {
       await page.goto(origin + '/account/email', { waitUntil: 'domcontentloaded', timeout: 20000 });
     } catch { throw Error('CHROME_TAB_RECOVERY_FAILED'); }
   }
-  async function checkAccount() {
+  // A second crash before account verification must not restart the profile/PIN loop.
+  // Wait for an operator's reload/new Crunchyroll tab (or a deliberate stop/start).
+  async function waitForManualRecovery() {
+    ready = false;
+    console.log('WAITING_FOR_CRUNCHYROLL_PROFILE');
+    const previous = page;
+    const context = previous.context();
+    let navigated = false;
+    const onNavigation = frame => { if (frame === previous.mainFrame()) navigated = true; };
+    previous.on('framenavigated', onNavigation);
     try {
-      if (!session.hasCrashed()) return await confirmAccount();
-    } catch (error) {
-      if (!session.hasCrashed() && !chromeCrash(error)) throw error;
+      while (!draining) {
+        const candidates = context.pages().filter(candidate => !candidate.isClosed() && authOrigin(new URL(candidate.url())));
+        if (candidates.length === 1 && (candidates[0] !== previous || navigated)) {
+          page = candidates[0];
+          page.setDefaultTimeout(12000);
+          session = controller(page);
+          return;
+        }
+        await delay(1000);
+      }
+      throw Error('CHROME_RECOVERY_PROFILE_REQUIRED');
+    } finally { previous.off('framenavigated', onNavigation); }
+  }
+  async function checkAccount() {
+    for (;;) {
+      try {
+        if (!session.hasCrashed()) return await confirmAccount();
+      } catch (error) {
+        if (!session.hasCrashed() && !chromeCrash(error)) throw error;
+      }
+      try {
+        await recoverTab();
+        return await confirmAccount();
+      } catch (error) {
+        if (once || !tabFailure(error)) throw error;
+        await waitForManualRecovery();
+      }
     }
-    await recoverTab();
-    return confirmAccount();
   }
   const failureCode = (error, fallback) => /^[A-Z][A-Z0-9_]{0,55}$/.test(error?.message || '') ? error.message : fallback;
   const tabFailure = error => chromeCrash(error) || session.hasCrashed() || error.message === 'CHROME_TAB_RECOVERY_FAILED';
@@ -1272,4 +1325,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { controller, scopedEmail, maskEmail, workerVersion };
+module.exports = { controller, scopedEmail, maskEmail, workerVersion, recoveryGuard };
