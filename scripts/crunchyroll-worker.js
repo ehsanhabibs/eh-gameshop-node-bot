@@ -868,6 +868,8 @@ async function run() {
   const primaryPin = process.env.CRUNCHYROLL_PRIMARY_PROFILE_PIN || '';
   stopUnless(base.protocol === 'https:' && token.length >= 32, 'SET_HTTPS_BOT_URL_AND_WORKER_TOKEN');
   const expectedEmail = scopedEmail(token);
+  const hostedQueue = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT &&
+    process.connected && pinBridge.length >= 32 && !process.argv.includes('--once'));
   let draining = false;
   let claimOrJobInProgress = false;
   let signInRefreshRequested = false;
@@ -879,13 +881,15 @@ async function run() {
     if (!claimOrJobInProgress) process.exit(0);
   });
   async function post(action, body) {
+    const hosted = hostedQueue && ['queue', 'claim'].includes(action);
+    const bridgeRequest = hosted || (pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login'].includes(action));
     let response;
     try {
       response = await fetch(new URL('/api/cr-worker/' + action, base), {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
-          ...(pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login'].includes(action) ? { 'X-Cr-Profile-Bridge': pinBridge } : {}) },
-        body: JSON.stringify(body)
+          ...(bridgeRequest ? { 'X-Cr-Profile-Bridge': pinBridge } : {}) },
+        body: JSON.stringify(hosted ? { ...body, hosted: true } : body)
       });
     } catch { throw Error('WORKER_NETWORK_FAILED'); }
     if (!response.ok) throw Error('WORKER_HTTP_' + response.status);
@@ -1125,6 +1129,7 @@ async function run() {
   let ready = false;
   let waitingForStorage = false;
   let confirmedEmail;
+  let queueFailures = 0;
   const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
   do {
     if (volume === '/data' && browserStorage(volume)?.low) {
@@ -1137,7 +1142,16 @@ async function run() {
     }
     waitingForStorage = false;
     if (expectedEmail && confirmedEmail && !once) {
-      const { pending } = await post('queue', { version: workerVersion });
+      let pending;
+      try {
+        ({ pending } = await post('queue', { version: workerVersion }));
+        queueFailures = 0;
+      } catch (error) {
+        if (!/^WORKER_(?:NETWORK_FAILED|HTTP_(?:408|429|5\d\d))$/.test(error.message)) throw error;
+        if (queueFailures === 0) console.warn('QUEUE_POLL_RETRY', error.message);
+        if (!draining) await delay(Math.min(15000, ++queueFailures * 2000));
+        continue;
+      }
       if (!pending) {
         console.log('QUEUE_CHECK_OK');
         if (!draining) await delay(5000);

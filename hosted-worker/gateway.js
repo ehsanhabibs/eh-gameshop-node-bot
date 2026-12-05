@@ -69,7 +69,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const pausedFile = join(home, 'crunchyroll-worker-paused');
   const chromeRecoveryFile = join(home, 'crunchyroll-chrome-recovery');
   const selectionFile = join(stateDir, 'selection');
-  const sessionDir = stock => join(stateDir, 'dashboard-sessions', stock);
+  const dashboardSessions = join(stateDir, 'dashboard-sessions');
+  const sessionDir = stock => join(dashboardSessions, stock);
+  const adminSessions = join(dashboardSessions, 'admins');
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(sessionDir(stockId), { recursive: true, mode: 0o700 });
   const proxy = createProxyServer({ target: 'http://127.0.0.1:6080', ws: true });
@@ -93,20 +95,40 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let checkingQueue = false;
   let stopGeneration = 0;
 
+  function readSavedKey() {
+    try {
+      const key = fs.readFileSync(keyFile, 'utf8').trim();
+      return stockForKey(key) === stockId ? key : '';
+    } catch (error) {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    }
+  }
+
   function readSession(req) {
     const cookie = (req.headers.cookie || '').match(new RegExp('(?:^|;\\s*)' + cookieName + '=([a-f0-9]{64})'))?.[1];
     if (!cookie) return null;
-    for (const directory of [sessionDir(stockId), join(home, 'dashboard-sessions')]) {
+    const previousAccounts = fs.readdirSync(dashboardSessions, { withFileTypes: true }).filter(entry =>
+      entry.isDirectory() && /^STK-\d{4}$/.test(entry.name) && entry.name !== stockId);
+    for (const directory of [adminSessions, sessionDir(stockId), join(home, 'dashboard-sessions'),
+      ...previousAccounts.map(entry => sessionDir(entry.name))]) {
       try {
         const session = JSON.parse(fs.readFileSync(join(directory, cookie), 'utf8'));
-        if (session.expires > Date.now() && typeof session.key === 'string' && stockForKey(session.key) === stockId) return session;
+        if (!(session.expires > Date.now()) || typeof session.key !== 'string') return null;
+        if (stockForKey(session.key) === stockId) return session;
+        // Telegram admin links remain usable when a queued job switches the desktop.
+        if (session.admin && stockForKey(session.key)) {
+          const key = readSavedKey();
+          if (key) return { ...session, key };
+        }
+        return null;
       } catch (error) { if (error.code !== 'ENOENT') return null; }
     }
     return null;
   }
 
   function saveSession(key, stock = stockId, admin) {
-    const directory = sessionDir(stock);
+    const directory = admin ? adminSessions : sessionDir(stock);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const now = Date.now();
     for (const file of fs.readdirSync(directory)) {
@@ -131,10 +153,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     launch(key);
   }
 
-  function stopRunner() {
-    writePrivateFile(pausedFile, 'paused\n');
-    paused = true;
-    stopGeneration++;
+  function drainChild() {
     clearTimeout(restart);
     if (!worker) { status = 'STOPPED'; return; }
     stoppingWorker = true;
@@ -142,6 +161,34 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     if (worker.connected) worker.send('drain', error => {
       if (error) console.error('Worker stop request could not be delivered:', error.code);
     });
+  }
+
+  function stopRunner() {
+    writePrivateFile(pausedFile, 'paused\n');
+    paused = true;
+    stopGeneration++;
+    drainChild();
+  }
+
+  function switchAccount(nextStock, key) {
+    if (!restartDesktop || switching || shuttingDown) return false;
+    switching = true;
+    const finishSwitch = () => {
+      try {
+        writePrivateFile(selectionFile, `${nextStock}\n${key}\n`);
+        restartDesktop();
+      } catch (error) {
+        switching = false;
+        status = 'WORKER_KEY_CHECK_FAILED';
+        console.warn('Could not open queued Stock:', error.code || error.name);
+      }
+    };
+    if (worker) {
+      worker.once('close', finishSwitch);
+      drainChild();
+    } else setTimeout(finishSwitch, 500);
+    status = 'SWITCHING_ACCOUNT';
+    return true;
   }
 
   function launch(key) {
@@ -164,8 +211,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     });
     const output = line => {
       if (line === 'QUEUE_CHECK_OK' || line === 'QUEUE_JOB_CLAIMED') {
+        const finished = queueHadJob && line === 'QUEUE_CHECK_OK';
         lastQueueCheck = Date.now();
         queueHadJob = line === 'QUEUE_JOB_CLAIMED';
+        if (finished) void wakeForCommand();
         return;
       }
       if (!stoppingWorker) {
@@ -177,7 +226,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
         else if (line === 'RECOVERING_CHROME_TAB' && status !== 'CHROME_PROFILE_REVIEW') status = line;
       }
-      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|SIGNING_IN_TO_CRUNCHYROLL|SIGN_IN_REFRESH_FAILED|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|SIGNING_IN_TO_CRUNCHYROLL|SIGN_IN_REFRESH_FAILED|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|QUEUE_POLL_RETRY|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
     };
     createInterface({ input: worker.stdout }).on('line', output);
     createInterface({ input: worker.stderr }).on('line', output);
@@ -217,6 +266,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const info = {
       STOPPING_AFTER_CURRENT_JOB: 'চলতি কাজ শেষ হলে runner থামবে।',
       STOPPED: paused ? 'Runner থেমেছে। এই Stock-এ নতুন কাজ বা যাচাই দিলেই আবার চালু হবে।' : '',
+      WAITING_FOR_TELEGRAM_JOB: 'Telegram-এ কাজ কিউতে গেলে runner নিজে চালু হবে।',
       SWITCHING_ACCOUNT: 'নতুন অ্যাকাউন্টের Chrome খোলা হচ্ছে।',
       WAITING_FOR_CRUNCHYROLL_PROFILE: 'Crunchyroll লগইন আছে। Chrome ডেস্কটপে একটি প্রোফাইল বেছে নাও। PIN চাইলে সেখানে দাও। তারপর runner নিজেই কিউ দেখবে।',
       WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE: 'বটের Stock তালিকায় মেলে এমন PIN-ছাড়া প্রোফাইল খুলতে পারেনি। একটি PIN-ছাড়া প্রোফাইল থাকলে পরেরবার runner নিজেই সেটি খুলতে পারবে।',
@@ -392,18 +442,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           }
           return redirect(res);
         }
-        switching = true;
-        const finishSwitch = () => {
-          writePrivateFile(selectionFile, `${nextStock}\n${access.key}\n`);
-          restartDesktop();
-        };
-        if (worker) {
-          worker.once('close', finishSwitch);
-          stopRunner();
-        } else {
-          setTimeout(finishSwitch, 500);
-        }
-        status = 'SWITCHING_ACCOUNT';
+        if (!switchAccount(nextStock, access.key)) return redirect(res);
         sessionCookie(res, saveSession(access.key, nextStock, session.admin));
         return switchingPage(res, nextStock);
       }
@@ -414,8 +453,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         const info = statusInfo(session.key);
         return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code id="worker-status">' + status + '</code></p>' +
           '<p id="worker-detail" role="status">' + info.detail + '</p>' +
-          '<p>Railway-তে চালু Stock <code>' + stockId + '</code></p>' +
-          '<p>এই Stock-এর ইমেইল <code>' + info.stockEmail + '</code></p>' +
+          '<p>Railway-তে চালু Stock <code id="active-stock">' + stockId + '</code></p>' +
+          '<p>এই Stock-এর ইমেইল <code id="stock-email">' + info.stockEmail + '</code></p>' +
           '<p>Chrome-এ যাচাই করা ইমেইল <code id="chrome-account">' + (info.chromeEmail || 'যাচাই বাকি') + '</code></p>' +
           '<p>ডেস্কটপ <code id="desktop-status">' + info.desktop + '</code></p>' +
           '<p>Chrome স্টোরেজ <code id="chrome-storage">' + info.storageText + '</code></p>' +
@@ -434,6 +473,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             '<p>ইমেইল দিয়ে অ্যাকাউন্ট বাছতে Telegram-এ <code>/crlink</code> দাও।</p>') +
           '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
           'document.getElementById("worker-status").textContent=s.status;document.getElementById("worker-detail").textContent=s.detail;' +
+          'document.getElementById("active-stock").textContent=s.stockId;document.getElementById("stock-email").textContent=s.stockEmail;' +
           'document.getElementById("chrome-account").textContent=s.chromeEmail||"যাচাই বাকি";' +
           'document.getElementById("chrome-storage").textContent=s.storageText;' +
           'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=!s.canStart;' +
@@ -472,11 +512,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   });
 
   async function resumeSavedKey() {
-    if (paused || switching) return;
+    if (paused || switching || shuttingDown || worker) return;
     try {
-      const savedKey = fs.readFileSync(keyFile, 'utf8').trim();
-      if (await keyWorks(savedKey, stockId)) launch(savedKey);
-      else if (!paused && !switching && !worker) status = 'WORKER_STOPPED WORKER_HTTP_401';
+      const key = readSavedKey();
+      if (key && await keyWorks(key, stockId)) launch(key);
+      else if (!paused && !switching && !worker) status = 'WAITING_FOR_TELEGRAM_JOB';
     } catch (error) {
       if (error.code !== 'ENOENT' && !paused && !switching && !worker) {
         status = 'WORKER_KEY_CHECK_FAILED';
@@ -485,29 +525,51 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }
   }
 
-  // A stopped child cannot poll Telegram. Peek without claiming, even after a dashboard stop.
+  async function nextQueuedStock(after) {
+    if (bridge.length >= 32) {
+      const response = await fetch(botUrl + '/api/cr-worker/dispatch', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { 'X-Cr-Profile-Bridge': bridge, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: workerVersion, after })
+      }).catch(() => null);
+      if (response?.ok) return response.json();
+    }
+    // A runner can still wake for its selected Stock during a bot rollout.
+    const key = !worker && readSavedKey();
+    if (!key) return null;
+    const response = await fetch(botUrl + '/api/cr-worker/queue', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version: workerVersion, after })
+    });
+    return response.ok && (await response.json()).pending ? { stockId, key } : null;
+  }
+
+  // The gateway watches for approved work even while its Chrome worker is stopped.
   async function wakeForCommand() {
-    if (worker || stoppingWorker || switching || shuttingDown || checkingQueue || desktop() !== 'DESKTOP_RUNNING') return;
+    if ((worker && queueHadJob) || stoppingWorker || switching || shuttingDown ||
+        checkingQueue || desktop() !== 'DESKTOP_RUNNING') return;
     checkingQueue = true;
     try {
-      const key = fs.readFileSync(keyFile, 'utf8').trim();
       const pauseTime = paused ? Math.floor(fs.statSync(pausedFile).mtimeMs) : 0;
       const generation = stopGeneration;
-      const response = await fetch(botUrl + '/api/cr-worker/queue', {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
-        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: workerVersion, after: pauseTime })
-      });
-      if (!response.ok || !(await response.json()).pending || worker || stoppingWorker || switching || shuttingDown) return;
-      if (generation !== stopGeneration) return;
+      const next = await nextQueuedStock(pauseTime);
+      if (!next?.key || stockForKey(next.key) !== next.stockId || stoppingWorker || switching || shuttingDown ||
+          generation !== stopGeneration || (worker && queueHadJob)) return;
+      if (next.stockId !== stockId) {
+        if (switchAccount(next.stockId, next.key)) console.log('QUEUE_SWITCHED_STOCK', next.stockId);
+        return;
+      }
+      if (worker) return;
       fs.rmSync(pausedFile, { force: true });
       paused = false;
-      launch(key);
+      console.log('QUEUE_WOKE_WORKER', stockId);
+      rememberKey(next.key);
     } catch (error) {
       if (error.code !== 'ENOENT') console.warn('Queue wake check failed:', error.code || error.name);
     } finally { checkingQueue = false; }
   }
-  const wakeTimer = setInterval(wakeForCommand, 10000);
+  const wakeTimer = setInterval(wakeForCommand, 5000);
   wakeTimer.unref();
 
   server.listen(port, '0.0.0.0', () => {
