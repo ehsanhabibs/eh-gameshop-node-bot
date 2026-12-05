@@ -13,6 +13,8 @@ Give the next AI this guide and both GitHub branch ZIPs. The main branch contain
 | Stock and Crunchyroll jobs | `main` | `lib/crunchyroll-stock.js`, `lib/stock-purchase-cycles.js`, `tests/crunchyroll-stock.test.js` |
 | Chrome desktop and hosted queue dispatcher | `railway-crunchyroll-worker` | `Dockerfile`, `hosted-worker/entrypoint.sh`, `hosted-worker/start.js`, `hosted-worker/gateway.js` |
 | Crunchyroll actions, sign-in, and crash recovery | `railway-crunchyroll-worker` | `scripts/crunchyroll-worker.js`, `hosted-worker/account-profile.js`, `hosted-worker/chrome-storage.js` |
+| YouTube Family orders, invite queue, and five-slot tracking | `main` | `lib/youtube-requests.js`, `lib/youtube-family-invites.js`, `tests/youtube-family-invites.test.js` |
+| Google Family browser automation | `railway-crunchyroll-worker` | `scripts/youtube-family-worker.js`, `hosted-worker/gateway.js` |
 
 The bot owns admin authorization, Stock, job persistence, reservations, Telegram timelines and final outcomes. MongoDB stores bot state. The worker uses headful Chrome and Playwright over local CDP to operate the normal Crunchyroll UI. The gateway exposes the protected Chrome dashboard and noVNC views. Railway mounts the runner volume at `/data`. Its account directories are associated with the normalized email, so a new Stock cycle can reuse the saved Chrome session. Live browser state and bot database records are separate.
 
@@ -74,6 +76,14 @@ Neko to Mira
 - `/crlink account@example.com` prepares that account and returns its protected dashboard link. A saved session can continue straight to account verification. When automatic login is needed, the worker uses the current password from active Stock. When the site requires approval, approve through Crunchyroll's normal email flow and send `/crlink account@example.com approved`. For an expired link, send `/crlink account@example.com retry`.
 - Existing active Crunchyroll Stocks already provide the account list. Update changed passwords in the bot's Stock Center. Add a missing account as a Crunchyroll Stock there. Each account keeps its own saved Chrome session. If the bot and site disagree after a previous crash, consult the original job and verify the live result before adjusting Stock or confirming another job.
 
+## YouTube Family Invite
+
+- Send `/invite recipient@example.com` in the private admin chat. The email is the recipient on an open YouTube Family order. Append `ORDER_ID` if multiple open orders match.
+- Use `/invitestatus` to see invite status, worker readiness and used slots. `/invitemanager manager@example.com 1` registers an eligible Google sending account with one slot already occupied. Count existing members and pending invites, excluding the manager. A manager has five available member slots in total. A fully reserved manager is skipped for new jobs.
+- Open `/crlink` and choose **Google Family ট্যাব খোলো** on the protected runner dashboard. Sign in to the Google manager account in that tab. The runner remembers the selected Chrome profile. During this manual session, the current Crunchyroll job can finish and new Crunchyroll work stays queued. Use **Google Family শেষ · Crunchyroll কিউ চালাও** to resume or let the 20-minute window expire. Opening the dashboard alone leaves the Crunchyroll worker idle when there is no work.
+- Verify the manager email and Google confirmation before fulfilling a bot order. `sent` confirms Google sent the invite. The recipient accepts it separately. If a result is ambiguous, check Google Family before using `/invitereview recipient@example.com sent` or `unsent`.
+- `GOOGLE_INVITE_UNAVAILABLE` occurs before final Send when the worker cannot locate one usable invitation control. Google can label that button `Send invitations (4 left)`. Check the real button and available slots, then regression-test the label and confirm that the worker never sends to a different address. See [setup and operations](YOUTUBE-FAMILY-INVITES.md).
+
 ## Job lifecycle and invariants
 
 1. The bot previews the exact action. Admin confirmation creates a queued job and reserves applicable Stock slots.
@@ -92,7 +102,7 @@ Neko to Mira
 | `WORKER_KEY_CHECK_FAILED` | Verify the two Railway services are pointing to the correct bot origin and have matching authorized bridge configuration. Verify the scoped key's account is active without printing the key. Check storage for failed writes. |
 | `SITE_DELETE_AUTH_REQUIRED` or a repeated 401 | Inspect the recorded site result and whether a fresh sign-in was verified. Review remaining targets before retrying. |
 | `CHROME_TAB_RECOVERY_FAILED` | Inspect the logged stage and the live profile state before sending a new command. Check Railway memory, volume, browser logs and crash-recovery status. |
-| Low or full Chrome storage | Read free space on `/data`. Inspect generated cache sizes first. The runner automatically cleans or relocates allowed Chrome caches and distinguishes a low-space warning from a critical threshold. A volume wipe removes browser sessions and runner state. Obtain the owner's approval before a wipe. |
+| Low or full Chrome storage | Read free space on `/data` separately from the runner's RAM. The dashboard cache button clears allowed caches from inactive Chrome profiles and shows whole MiB before and after. The runner uses the primary Chrome image and has a separate persistent volume for saved sessions. A volume wipe removes browser sessions and runner state. Obtain the owner's approval before a wipe. |
 | Inactive Stock after a new cycle | Locate the new active Stock by the current email. Queue new work using that account and avoid reassigning an old job to a different identity. |
 
 ## Local checks and deployment
@@ -111,6 +121,7 @@ On the runner branch run:
 npm ci --prefix hosted-worker
 node --check hosted-worker/gateway.js
 node --check scripts/crunchyroll-worker.js
+node --check scripts/youtube-family-worker.js
 node --test tests/hosted-worker-*.test.js
 ```
 
@@ -120,6 +131,8 @@ Railway production builds the bot service from `main` and the runner service fro
 
 The bot's `.env.example` lists baseline setup placeholders. Configure `BOT_TOKEN`, `ADMIN_IDS`, `WEB_APP_URL`, `MONGODB_URI` and `MONGODB_DB` on the bot. For hosted Crunchyroll access, use the bot's `CRUNCHYROLL_WORKER_TOKEN` secret and the matching `CRUNCHYROLL_PROFILE_PIN_BRIDGE` on both services. Set `CRUNCHYROLL_BOT_URL` on the runner to the bot's HTTPS origin. Gateway-issued keys scope workers to the current Stock and email. Configure any authorized primary-profile PIN in the runner's private variables. Keep Chrome's debugging connection private to the runner. Use separate credentials for a test deployment. GitHub archives contain tracked source and example configuration. Railway variables, MongoDB contents, browser cookies and real account passwords stay in their respective services.
 
+For the hosted Google Family worker, set `YOUTUBE_FAMILY_WORKER_TOKEN` on the bot and reference it from the runner. Set `YOUTUBE_FAMILY_MANAGER_EMAIL` on the runner. The bot can register a first manager with `YOUTUBE_FAMILY_BOOTSTRAP_MANAGER` in `manager@example.com 1` format. The runner retains the Google session in an admin-selected Chrome profile. Google sign-in is performed by the admin in that profile.
+
 ## Prompt to paste into the next AI
 
-> Read AI-HANDOFF.md and both source trees first. My project is the EH Gameshop Telegram bot and its separate Railway Chrome runner. For the issue I describe, identify the failing lifecycle step using the current jobs, logs and deployed source revisions. Find and test the underlying code path before making changes. Preserve private-admin approval, exact account and profile verification, recovery without duplicate edits, and persistent Telegram results. Report the exact tests, commits and deployment state, and distinguish a verified job result from browser readiness.
+> দুইটা ZIP আগে দেখো। Bot ZIP-এর `docs/AI-HANDOFF.md` থেকে EH Gameshop Telegram bot, Railway Chrome runner, Crunchyroll আর YouTube Family Invite-এর কাজগুলো বুঝে নাও। তারপর আমি যে কমান্ড, স্ক্রিনশট বা এরর দেব, সেখান থেকে কাজটা কোন ধাপে আটকে আছে বের করো। সংশ্লিষ্ট কোড ঠিক করে টেস্ট করো। ব্যর্থ কাজ আবার চালানোর আগে আগের চেষ্টায় কোনো পরিবর্তন বা আমন্ত্রণ হয়েছিল কি না যাচাই করো। শেষে সহজ বাংলায় বলো কী ঠিক হয়েছে, কী টেস্ট হয়েছে, Railway-তে কোন ভার্সন চলছে আর কী যাচাই বাকি।

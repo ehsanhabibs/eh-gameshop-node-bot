@@ -30,6 +30,10 @@ Send either command after verifying the corresponding outcome in Google. Unsent 
 
 In the existing Railway Chrome runner, open an admin dashboard link from `/crlink`. Choose the Crunchyroll Chrome you want to keep the Google session in. Click **Google Family ট্যাব খোলো** and sign in to the registered Google Family Manager there. The runner remembers the first chosen Chrome and can return to it when a Family job is waiting. To view that Chrome, use an admin dashboard link. `/invitestatus` shows when Google account verification is complete.
 
+The dashboard holds new Crunchyroll work during a manual Google Family session. After signing in, use **Google Family শেষ · Crunchyroll কিউ চালাও** to release the hold or let its 20-minute window expire.
+
+When Google displays `Send invitations (4 left)`, the count describes the available slots. The worker accepts the count in the button name and still requires a single usable invitation control. `GOOGLE_INVITE_UNAVAILABLE` is reported before clicking the final Send. For `review` results, confirm the state in Google before retrying.
+
 ### Independent desktop worker
 
 Use Node 22 and Google Chrome in a desktop session. Set a new random secret of at least 32 characters as `YOUTUBE_FAMILY_WORKER_TOKEN` in the bot's Railway Variables. Set that same secret in the worker environment. Set `YOUTUBE_FAMILY_BOT_URL` to the bot's HTTPS origin, `YOUTUBE_FAMILY_MANAGER_EMAIL` to the registered sending email and `YOUTUBE_FAMILY_CHROME_DIR` to a separate absolute profile path for that manager.
