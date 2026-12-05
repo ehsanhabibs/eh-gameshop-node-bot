@@ -6,12 +6,10 @@ const { hostname, tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
-const { createChromeComparison } = require('./chrome-comparison');
 const { browserStorage, clearBrowserCaches, redirectBrowserCaches } = require('./chrome-storage');
 
 const chromeDebugPort = 9222;
 const children = new Set();
-const comparison = createChromeComparison();
 let stopping = false;
 let desktopStatus = 'STARTING';
 let debugStartup = 'NOT_ANNOUNCED';
@@ -41,7 +39,6 @@ function releaseStaleChromeLock(directory) {
 function stop(code) {
   if (stopping) return;
   stopping = true;
-  comparison.stop();
   void (async () => {
     await Promise.race([gateway?.drainWorker(), wait(7000, undefined, { ref: false })]);
     if (chromeProcess && children.has(chromeProcess)) {
@@ -108,7 +105,7 @@ async function main() {
   const chromeDir = process.env.CRUNCHYROLL_CHROME_DIR;
   gateway = startGateway({ chromeDir, chromeDebugPort, health: () => !stopping, storage: () => browserStorage('/data'),
     reclaimStorage: () => clearBrowserCaches('/data', { activeChrome: chromeDir }),
-    desktop: () => desktopStatus, restartDesktop: () => stop(1), comparison });
+    desktop: () => desktopStatus, restartDesktop: () => stop(1) });
   try {
     for (const dir of [chromeDir, process.env.HOME, process.env.XDG_CONFIG_HOME]) {
       accessSync(dir, constants.R_OK | constants.W_OK | constants.X_OK);
@@ -160,7 +157,6 @@ async function main() {
       probe = 'HTTP_' + response.status;
       const version = response.ok && await response.json();
       if (version?.webSocketDebuggerUrl && version.Browser) {
-        await comparison.checkDeployment();
         desktopStatus = 'DESKTOP_RUNNING';
         return;
       }

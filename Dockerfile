@@ -9,13 +9,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -U -u 1234 -m desktop
-RUN curl -fsSL --retry 3 -o /tmp/chrome-comparison.deb \
-      https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_158.0.8127.88-1_amd64.deb \
- && echo 'a656b2db00a8cb7f13a1d754f6aad91f84014906452c6dfb7f3ead93035da03b  /tmp/chrome-comparison.deb' | sha256sum -c - \
- && dpkg-deb -x /tmp/chrome-comparison.deb /opt/cr-chrome-comparison \
- && chmod 0755 /opt/cr-chrome-comparison \
- && gosu desktop /opt/cr-chrome-comparison/opt/google/chrome/chrome --version | grep -Ex 'Google Chrome 158[.]0[.]8127[.]88[[:space:]]*' \
- && rm /tmp/chrome-comparison.deb
 WORKDIR /app
 COPY hosted-worker/package*.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund

@@ -8,15 +8,12 @@ const { createInterface } = require('node:readline');
 const { join } = require('node:path');
 const { createProxyServer } = require('http-proxy');
 const { scopedEmail, maskEmail, workerVersion } = require('../scripts/crunchyroll-worker');
-const { comparisonWebPort } = require('./chrome-comparison');
 
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
 const cookieName = '__Host-crdesktop';
 const cookieLifetime = 12 * 60 * 60;
 const familyWindowMs = 20 * 60 * 1000;
 const desktopPath = '/vnc.html?autoconnect=1&resize=scale&path=websockify';
-const comparisonSocketPath = '/websockify-comparison';
-const comparisonViewer = '/vnc.html?autoconnect=1&resize=scale&path=websockify-comparison';
 const viewerLinks = [
   ['noVNC HTML5 · Connect চাপো', '/vnc.html?autoconnect=0&resize=scale&path=websockify'],
   ['noVNC Auto · সরাসরি খুলবে', desktopPath],
@@ -61,7 +58,7 @@ async function body(req) {
   return new URLSearchParams(data);
 }
 
-function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', storage = () => null, reclaimStorage, restartDesktop, comparison,
+function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DESKTOP_RUNNING', storage = () => null, reclaimStorage, restartDesktop,
   port = Number(process.env.PORT || 8080), home = process.env.HOME }) {
   const stockId = process.env.CRUNCHYROLL_STOCK_ID;
   const bridge = process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE || '';
@@ -478,7 +475,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (route === '/ready' && req.method === 'GET') {
         const state = desktop();
         const space = storage();
-        if (comparison?.deploymentCheck) res.setHeader('X-Chrome-88-Check', comparison.deploymentCheck());
         res.setHeader('X-Runner-Storage', !space ? 'unknown' : space.low ? 'low' : 'normal');
         res.writeHead(state === 'DESKTOP_RUNNING' ? 200 : 503);
         return res.end(state);
@@ -535,23 +531,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify(statusInfo(session.key)));
       }
-      if (comparison && req.method === 'POST' && route === '/chrome-comparison/open') {
-        if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown) {
-          return html(res, 503, '<p>ডেস্কটপ এখনও প্রস্তুত হচ্ছে। ড্যাশবোর্ডে DESKTOP_RUNNING দেখালে .88 টেস্ট খোলো।</p><a href="/">ড্যাশবোর্ড খোলো</a>');
-        }
-        if (!await comparison.start()) {
-          const failure = comparison.failure?.();
-          const code = typeof failure === 'string' && /^[A-Z][A-Z0-9_]{0,48}$/.test(failure) ? failure : 'COMPARISON_START_FAILED';
-          return html(res, 503, '<h1>Chrome .88 টেস্ট খোলা যায়নি</h1><p>স্টার্টের কোড <code>' + code +
-            '</code></p><a href="/">ড্যাশবোর্ডে ফেরো</a>');
-
-        }
-        return redirect(res, comparisonViewer);
-      }
-      if (comparison && req.method === 'POST' && route === '/chrome-comparison/close') {
-        comparison.stop();
-        return redirect(res);
-      }
       if (route === '/start' && req.method === 'POST') {
         if (!statusInfo().canStart) return redirect(res);
         if (!await keyWorks(session.key, stockId)) return login(res, 401, 'এই Stock-এর নতুন key দিয়ে আবার ঢোকো।');
@@ -598,8 +577,15 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (route === '/storage/cleanup' && req.method === 'POST' && reclaimStorage) {
         if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
+        const before = storage();
         reclaimStorage();
-        return redirect(res);
+        const after = storage();
+        if (!before || !after) return redirect(res);
+        console.log('CHROME_CACHE_CLEANUP', before.freeMiB, after.freeMiB, after.totalMiB);
+        return html(res, 200, '<h1>Chrome ক্যাশ পরিষ্কার হয়েছে</h1>' +
+          '<p>আগে ' + before.freeMiB + ' MiB খালি ছিল। এখন ' + after.freeMiB + ' MiB খালি।</p>' +
+          (before.freeMiB === after.freeMiB ? '<p>MiB হিসাবে খালি জায়গার পরিমাণ একই আছে।</p>' : '') +
+          '<p><a href="/">Runner ড্যাশবোর্ডে ফেরো</a></p>');
       }
       if (route === '/switch' && req.method === 'POST') {
         if (!session.admin) return login(res, 401);
@@ -643,10 +629,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             '<p>Google Family <code id="family-status">' + info.familyStatus + '</code></p>' +
             '<form id="family-done" method="post" action="/youtube-family/done"' + (info.familyManual ? '' : ' hidden') +
             '><button>Google Family শেষ · Crunchyroll কিউ চালাও</button></form>' : '') +
-          (comparison ? '<form method="post" action="/chrome-comparison/open" target="_blank"><button>Chrome .88 টেস্ট খোলো</button></form>' +
-            '<form method="post" action="/chrome-comparison/close"><button>Chrome .88 টেস্ট বন্ধ করো</button></form>' +
-            '<p>প্রথমে About Version খুলবে। ওই উইন্ডোর ঠিকানার ঘরে crunchyroll.com লিখে টেস্ট করো। ২০ মিনিট পরে টেস্ট ব্রাউজার বন্ধ হয়।</p>' +
-            (comparison.status() === 'failed' ? '<p>টেস্ট Chrome খোলা যায়নি।</p>' : '') : '') +
           '<form id="start-worker" method="post" action="/start"' + (info.canStart ? '' : ' hidden') + '><button>Start runner</button></form>' +
           '<form id="stop-worker" method="post" action="/stop"' + (info.canStop ? '' : ' hidden') + '><button>Stop runner</button></form>' +
           '<form id="refresh-sign-in" method="post" action="/refresh-sign-in"' + (info.canRefreshSignIn ? '' : ' hidden') +
@@ -685,25 +667,19 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
 
   server.on('upgrade', (req, socket, head) => {
     const path = req.url?.split('?')[0];
-    const useComparison = path === comparisonSocketPath;
     const session = readSession(req);
-    if ((!useComparison && path !== '/websockify') || !session ||
-      (!useComparison && !session.admin && familyBinding()?.stock === stockId) ||
+    if (path !== '/websockify' || !session ||
+      (!session.admin && familyBinding()?.stock === stockId) ||
       req.headers.origin !== 'https://' + req.headers.host) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
-    if (!useComparison && !session.admin) {
+    if (!session.admin) {
       scopedViewerSockets.add(socket);
       socket.once('close', () => scopedViewerSockets.delete(socket));
     }
-    if (useComparison && comparison?.status() !== 'open') {
-      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-      return;
-    }
     delete req.headers.cookie;
-    if (useComparison) proxy.ws(req, socket, head, { target: `http://127.0.0.1:${comparisonWebPort}` });
-    else proxy.ws(req, socket, head);
+    proxy.ws(req, socket, head);
   });
 
   async function nextQueuedStock(after) {
