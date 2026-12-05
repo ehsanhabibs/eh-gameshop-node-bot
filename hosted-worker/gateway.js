@@ -2,7 +2,7 @@
 
 const http = require('node:http');
 const fs = require('node:fs');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { join } = require('node:path');
@@ -386,6 +386,23 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (shuttingDown && req.method === 'POST') return html(res, 503, '<p>Chrome রিস্টার্ট হচ্ছে। একটু পরে ড্যাশবোর্ড খোলো।</p>');
       if (req.method === 'POST' && req.headers.origin && req.headers.origin !== 'https://' + req.headers.host) {
         return html(res, 403, '<h1>Chrome runner</h1><p>এই পেজ থেকে ফর্ম জমা দেওয়া যায়নি। ড্যাশবোর্ড আবার খুলে চেষ্টা করো।</p><a href="/">ড্যাশবোর্ড খোলো</a>');
+      }
+      if (route === '/ops/runner' && req.method === 'POST') {
+        const credential = Buffer.from(String(req.headers['x-cr-profile-bridge'] || ''));
+        const secret = Buffer.from(bridge);
+        if (secret.length < 32 || credential.length !== secret.length || !timingSafeEqual(credential, secret)) {
+          return res.writeHead(403).end();
+        }
+        const params = await body(req);
+        const action = params.get('action');
+        if (action === 'stop') {
+          if (params.get('stockId') !== stockId || !statusInfo().canStop) return res.writeHead(409).end();
+          stopRunner();
+        } else if (action !== 'status') {
+          return res.writeHead(400).end();
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ stockId, status, paused, workerOnline: Boolean(worker), canStop: statusInfo().canStop }));
       }
       if (route === '/access' && req.method === 'GET') {
         return html(res, 200, '<h1>Chrome runner</h1><p id="access-status">Telegram লিংক যাচাই হচ্ছে…</p>' +
