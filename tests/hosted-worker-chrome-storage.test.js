@@ -1,11 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
+const { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const test = require('node:test');
-const { browserStorage, clearBrowserCaches } = require('../hosted-worker/chrome-storage');
+const { browserStorage, clearBrowserCaches, redirectBrowserCaches } = require('../hosted-worker/chrome-storage');
 
 test('low storage warns without blocking work until the remaining space is critical', () => {
   const space = free => browserStorage('/data', () => ({ blocks: 433, bavail: free, bsize: 1024 ** 2 }));
@@ -50,5 +50,33 @@ test('Chrome cache cleanup leaves account identities, cookies, and browsing sess
     assert.equal(existsSync(linkedCache), true);
   } finally {
     rmSync(volume, { recursive: true, force: true });
+  }
+});
+
+test('profile cache redirect preserves persistent sessions and external symlinks across a new container', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cr-profile-redirect-'));
+  const temp = mkdtempSync(join(tmpdir(), 'cr-browser-cache-'));
+  const next = mkdtempSync(join(tmpdir(), 'cr-browser-cache-'));
+  try {
+    const chrome = join(root, 'chrome');
+    const profile = join(chrome, 'Default');
+    const kept = ['Network/Cookies', 'Local Storage/leveldb', 'IndexedDB/db', 'Sessions/Session_1'];
+    for (const name of kept) {
+      const file = join(profile, name); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, 'fixture');
+    }
+    const oldCache = join(profile, 'Code Cache');
+    mkdirSync(oldCache); writeFileSync(join(oldCache, 'old'), 'fixture');
+    symlinkSync(join(profile, 'Network'), join(profile, 'GPUCache'));
+    redirectBrowserCaches(chrome, temp);
+    assert.ok(lstatSync(oldCache).isSymbolicLink());
+    assert.ok(readlinkSync(oldCache).startsWith(temp));
+    assert.equal(existsSync(join(oldCache, 'old')), false);
+    assert.equal(readlinkSync(join(profile, 'GPUCache')), join(profile, 'Network'));
+    rmSync(temp, { recursive: true, force: true });
+    redirectBrowserCaches(chrome, next);
+    assert.ok(readlinkSync(oldCache).startsWith(next));
+    for (const name of kept) assert.ok(existsSync(join(profile, name)));
+  } finally {
+    for (const folder of [root, temp, next]) rmSync(folder, { recursive: true, force: true });
   }
 });
