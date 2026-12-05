@@ -741,6 +741,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         headers: { 'X-Cr-Profile-Bridge': bridge, 'Content-Type': 'application/json' },
         body: JSON.stringify({ version: workerVersion, after, activeStockId: stockId,
           waitingForLogin: canRefreshSignIn(), waitingForProfile: waitingForProfile(),
+          workerPresent: Boolean(worker || stoppingWorker),
           loginReady: status === 'BROWSER_WORKER_READY', handledLogin })
       }).catch(() => null);
       if (response?.ok) {
