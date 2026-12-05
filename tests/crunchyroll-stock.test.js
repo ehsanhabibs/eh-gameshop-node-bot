@@ -53,6 +53,7 @@ test('stock button and /rep share the current email and wait for verified worker
   process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE = bridge;
   try {
     const account = { ...stock(), password: 'fixture-password' };
+    const secondAccount = { ...stock(), id: 'STK-0401', email: 'second@example.test' };
     const commands = new Map(), actions = new Map(), routes = new Map();
     const data = {}, flow = new Map(), messages = [], timelineEdits = [], photos = [];
     let observeEdit;
@@ -67,7 +68,7 @@ test('stock button and /rep share the current email and wait for verified worker
     };
     const handleText = mount({
       bot, app: { post: (route, ...fns) => routes.set(route, fns) }, data,
-      save: async () => {}, stocks: [account], requireAdmin: async () => true,
+      save: async () => {}, stocks: [account, secondAccount], requireAdmin: async () => true,
       syncStock: async () => {}, flow
     });
     const ctx = {
@@ -89,7 +90,7 @@ test('stock button and /rep share the current email and wait for verified worker
         set() {}
       };
       let next = false;
-      auth(req, res, () => { next = true; });
+      await auth(req, res, () => { next = true; });
       if (next) await function_(req, res);
       return response;
     }
@@ -520,6 +521,35 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.deepEqual(account.profiles, storedProfiles);
     assert.equal(timelineEdits.at(-1)[0], 43);
     assert.match(timelineEdits.at(-1)[1], /<pre>[\s\S]*Mira &amp; Yuki[\s\S]*✅ শেষ[\s\S]*<\/pre>/);
+
+    const second = (await call('desktop-access', {
+      action: 'select', ticket: opened.admin, email: secondAccount.email
+    }, '', bridge)).body.key;
+    for (const [index, email] of [account.email, secondAccount.email].entries()) {
+      ctx.callbackQuery.message.message_id = 44 + index;
+      ctx.message.text = `/crlive ${email} add\nQueued Profile ${index + 1}`;
+      await commands.get('crlive')(ctx);
+      await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    }
+    const dispatch = body => call('dispatch', { version: 10, ...body }, '', bridge);
+    assert.equal((await call('dispatch', { version: 10 }, scoped)).code, 403);
+    assert.deepEqual((await dispatch({ after: Date.now() + 60000 })).body, { stockId: null });
+    assert.deepEqual((await dispatch({ stockId: secondAccount.id })).body, { stockId: account.id, key: scoped });
+    const secondWorker = { email: secondAccount.email, version: 10, hosted: true };
+    assert.equal((await call('queue', secondWorker, second, bridge)).body.pending, false);
+    assert.equal((await call('claim', secondWorker, second, bridge)).body.job, null);
+    const firstJob = (await call('claim', { ...currentWorker, hosted: true }, scoped, bridge)).body.job;
+    assert.equal(firstJob.email, account.email);
+    assert.deepEqual((await dispatch()).body, { stockId: null });
+    assert.equal((await call('claim', secondWorker, second, bridge)).body.job, null);
+    const resultFor = job => ({ id: job.id, claimId: job.claimId, outcome: 'success',
+      changes: [{ profileId: job.targets[0].profileId, name: job.names[0], primary: false }] });
+    assert.equal((await call('result', resultFor(firstJob), scoped)).body.status, 'done');
+    assert.deepEqual((await dispatch()).body, { stockId: secondAccount.id, key: second });
+    const secondJob = (await call('claim', secondWorker, second, bridge)).body.job;
+    assert.equal(secondJob.email, secondAccount.email);
+    assert.equal((await call('result', resultFor(secondJob), second)).body.status, 'done');
+    assert.deepEqual((await dispatch()).body, { stockId: null });
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
