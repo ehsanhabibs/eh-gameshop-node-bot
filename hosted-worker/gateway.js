@@ -269,6 +269,27 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     drainChild();
   }
 
+  function resetDesktopTabs() {
+    if (!restartDesktop || switching || shuttingDown || familyWindowOpen() || familyBusy || (worker && queueHadJob)) return false;
+    switching = true;
+    stopGeneration++;
+    const drains = [];
+    if (worker) {
+      drains.push(new Promise(resolve => worker.once('close', resolve)));
+      drainChild();
+    }
+    if (familyWorker) {
+      drains.push(new Promise(resolve => familyWorker.once('close', resolve)));
+      familyMessage('drain');
+    }
+    status = 'RESETTING_CHROME_TABS';
+    void Promise.all(drains).then(() => {
+      console.log('CHROME_TAB_RESET_REQUESTED');
+      restartDesktop();
+    }).catch(() => { switching = false; status = 'CHROME_DESKTOP_UNAVAILABLE'; });
+    return true;
+  }
+
   function switchAccount(nextStock, key) {
     if (!restartDesktop || switching || shuttingDown || !storageReady()) return false;
     switching = true;
@@ -395,6 +416,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       STOPPED: paused ? 'Runner থেমেছে। এই Stock-এ নতুন কাজ বা যাচাই দিলেই আবার চালু হবে।' : '',
       WAITING_FOR_TELEGRAM_JOB: 'Telegram-এ কাজ কিউতে গেলে runner নিজে চালু হবে।',
       SWITCHING_ACCOUNT: 'নতুন অ্যাকাউন্টের Chrome খোলা হচ্ছে।',
+      RESETTING_CHROME_TABS: 'পুরোনো ট্যাব বন্ধ করে নতুন Chrome খোলা হচ্ছে।',
       WAITING_FOR_CRUNCHYROLL_PROFILE: 'Crunchyroll লগইন আছে। Chrome ডেস্কটপে একটি প্রোফাইল বেছে নাও। PIN চাইলে সেখানে দাও। তারপর runner নিজেই কিউ দেখবে।',
       WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE: 'বটের Stock তালিকায় মেলে এমন PIN-ছাড়া প্রোফাইল খুলতে পারেনি। একটি PIN-ছাড়া প্রোফাইল থাকলে পরেরবার runner নিজেই সেটি খুলতে পারবে।',
       WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE: 'Crunchyroll-এর প্রোফাইলগুলো Stock-এর নামের সঙ্গে মিলিয়ে দেখা দরকার। runner কোনো PIN দেয়নি।',
@@ -599,6 +621,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if (familyDesktopAvailable()) return redirect(res, desktopPath);
         return familyOpeningPage(res);
       }
+      if (route === '/tabs/reset' && req.method === 'POST') {
+        if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
+        if (!resetDesktopTabs()) return html(res, 409, '<h1>Chrome reset এখন করা যাবে না</h1><p>চলমান কাজ শেষ করো বা Google Family manual mode বন্ধ করো।</p><p><a href="/">ফিরে যাও</a></p>');
+        return html(res, 202, '<h1>Chrome নতুন করে খোলা হচ্ছে</h1><p>পুরোনো ট্যাব বন্ধ হবে। সেভ করা লগইন মুছবে না।</p><p><a href="/">ড্যাশবোর্ডে ফেরো</a></p>');
+      }
       if (route === '/storage/cleanup' && req.method === 'POST' && reclaimStorage) {
         if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
         const before = storage();
@@ -648,6 +675,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           '<p>ডেস্কটপ <code id="desktop-status">' + info.desktop + '</code></p>' +
           '<p>Chrome স্টোরেজ <code id="chrome-storage">' + info.storageText + '</code></p>' +
           (session.admin && reclaimStorage ? '<form method="post" action="/storage/cleanup"><button>পুরোনো Chrome ক্যাশ পরিষ্কার করো</button></form>' : '') +
+           (session.admin && restartDesktop ? '<form method="post" action="/tabs/reset"><button>Chrome Reset · পুরোনো ট্যাব বন্ধ করো</button></form>' : '') +
           '<p><a href="/viewer">Chrome ডেস্কটপের ভিউ বেছে নাও</a></p>' +
           (session.admin && familyEnabled ? '<form method="post" action="/youtube-family/open"><button>Google Family ট্যাব খোলো</button></form>' +
             '<p>Google Family <code id="family-status">' + info.familyStatus + '</code></p>' +
