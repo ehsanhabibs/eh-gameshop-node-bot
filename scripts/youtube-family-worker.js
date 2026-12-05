@@ -31,9 +31,13 @@ async function invite(page, manager, recipient) {
     const exactEmail = () => page.getByText(recipient, { exact: true }).filter({ visible: true });
     if (await exactEmail().count()) return failure('RECIPIENT_ALREADY_LISTED', 'review');
 
-    const inviteName = /^(?:send invitations|invite (?:a new member|family member(?:s)?|someone)|add family member)$/i;
-    const invite = page.getByRole('button', { name: inviteName }).or(page.getByRole('link', { name: inviteName }));
-    if (await invite.count() !== 1) return failure('GOOGLE_INVITE_UNAVAILABLE');
+    const inviteName = /^(?:send invitations?(?:\s*\(\d+\s+left\))?|invite (?:a new member|family member(?:s)?|someone)|add family member)$/i;
+    const invite = page.getByRole('button', { name: inviteName }).or(page.getByRole('link', { name: inviteName }))
+      .filter({ visible: true });
+    await invite.first().waitFor({ timeout: 8000 }).catch(error => {
+      if (error.name !== 'TimeoutError') throw error;
+    });
+    if (await invite.count() !== 1 || !await invite.isEnabled()) return failure('GOOGLE_INVITE_UNAVAILABLE');
     await invite.click();
     if (!trustedFamilyPage(page)) return failure('GOOGLE_APPROVAL_REQUIRED');
     const inputs = page.locator('input[type=email], input[placeholder*="email" i], input[aria-label*="email" i]').filter({ visible: true });
