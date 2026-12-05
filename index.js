@@ -1362,10 +1362,29 @@ Ticket: <code>${esc(t.id)}</code>
 Subject: ${esc(t.subject)}
 Status: <b>${esc(t.status)}</b>`,{parse_mode:"HTML"});}catch{}res.json({ok:true,ticket:{id:t.id,status:t.status,reviewAt:t.reviewAt||null}});});
 app.get("/api/me/ledger",(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});const id=String(u.id),admin=ADMIN_IDS.has(id),r=data.resellers?.[id];if(!admin&&(!r||!r.active))return res.status(403).json({ok:false,error:"Active reseller access required"});const rows=(data.ledger||[]).filter(x=>admin||String(x.resellerId)===id);const testRows=rows.filter(x=>x.isTest===true);res.json({ok:true,due:domain.dueForReseller(data,id),testActivity:{entries:testRows.length,amount:testRows.reduce((n,x)=>n+Number(x.debit||0)-Number(x.credit||0),0)},items:rows});});
+const autoStockQueue=require('./lib/auto-stock-queue');
+const resellerAutoOrderLocks=new Set();
+let autoStockQueueRunning=false;
 async function deliverResellerAutoOrder(order){
+ if(resellerAutoOrderLocks.has(order.id))return [];
+ resellerAutoOrderLocks.add(order.id);
+ try{return await deliverResellerAutoOrderUnlocked(order);}
+ finally{resellerAutoOrderLocks.delete(order.id);}
+}
+async function deliverResellerAutoOrderUnlocked(order){
  order.deliveryTemplateKey=order.deliveryTemplateKey||selectedDeliveryTemplate('reseller');
  const results=[];
  for(const item of order.items||[]){if(!direct.kind(item.product,data)||['Completed','Rejected','Processing'].includes(item.status))continue;if(direct.netflix(item.product)){item.status='Manual Delivery';continue;}let picked;try{picked=direct.prepare(data,order,item,dhakaToday());if(!picked){item.status='Manual Delivery';continue;}item.status='Processing';const deliveredToday=dhakaToday(),expiry=direct.datePlus(deliveredToday,Math.max(1,Number(item.durationDays)||30));await saveData({strict:true});const sent=await sendPreviewMessage(String(order.resellerId),direct.render(order,item,picked.payload,expiry));direct.complete(order,item,picked.payload,deliveredToday,picked.st);domain.trackTelegramMessage(item,{chatId:sent.chat.id,messageId:sent.message_id,kind:'delivery'});results.push({itemId:item.id,delivered:true});await saveData();}catch(e){if(item.status!=='Completed'){if(picked){picked.st.status='Available';picked.st.reservedForItemId=null;picked.st.testOrderId=null;}item.status='Manual Delivery';}results.push({itemId:item.id,delivered:item.status==='Completed'});}}
+ // Real subscription slots share the same durable delivery-attempt guard as admin fulfillment.
+ if(!order.isTest){
+  for(const item of order.items||[]){
+   if(!autoStockQueue.eligible(data,order,item)||customerFulfillmentLocks.has(item.id))continue;
+   const choice=autoStockQueue.pick(data,order,item,dhakaToday());
+   if(!choice){if(!item.stockId)item.status='Awaiting Stock';continue;}
+   const result=await deliverQueuedStockItem(order,item,choice);results.push(result);
+  }
+  order.status=domain.aggregateOrderStatus(order);order.updatedAt=new Date().toISOString();await saveData();return results;
+ }
  const prepared=domain.prepareResellerAutoDelivery(data,order,stocks,item=>direct.kind(item.product,data));
  for(const row of prepared){const {item,stock,profile,recipient}=row;if(order.isTest)profile.testOrderId=order.id;
   try{
@@ -1379,6 +1398,44 @@ async function deliverResellerAutoOrder(order){
  }
  order.status=domain.aggregateOrderStatus(order);order.updatedAt=new Date().toISOString();await saveData();return results;
 }
+async function deliverQueuedStockItem(order,item,{stock,profile}){
+ try{
+  if(!item.autoQueueAssigned){
+   item.autoQueueAssigned=true;
+   try{await assignFulfillment(order,item,stock,profile,'auto_stock_queue');}
+   catch(e){delete item.autoQueueAssigned;throw e;}
+  }
+  await deliverFulfillment(order,item,'auto_stock_queue');
+  delete item.autoQueueAssigned;
+  try{await saveData({strict:true});}catch{}
+  try{await ensureOrderStatusMessage(order,order.resellerId);await syncOrderTelegramMessages(order);}catch{}
+  return {itemId:item.id,delivered:true};
+ }catch(e){
+  // An ambiguous API response is never retried blindly. Preserve the reservation and durable attempt.
+  item.autoQueueReview={at:new Date().toISOString(),reason:item.deliveryAttempt?'Delivery result needs review':'Automatic delivery needs review'};
+  try{await saveData({strict:true});}catch{}
+  for(const adminId of ADMIN_IDS)try{await bot.telegram.sendMessage(Number(adminId),'⚠️ AUTO DELIVERY REVIEW\nOrder: '+order.id+'\nItem: '+item.id+'\nCheck the order and recipient chat before retrying.');}catch{}
+  return {itemId:item.id,delivered:false,error:'Automatic delivery needs admin review'};
+ }
+}
+async function runAutoStockQueue(){
+ if(autoStockQueueRunning)return;
+ autoStockQueueRunning=true;
+ try{
+  for(const order of autoStockQueue.pending(data)){
+   if(resellerAutoOrderLocks.has(order.id))continue;
+   resellerAutoOrderLocks.add(order.id);
+   try{
+    for(const item of order.items||[]){
+     if(customerFulfillmentLocks.has(item.id))continue;
+     const choice=autoStockQueue.pick(data,order,item,dhakaToday());
+     if(!choice)continue;
+     await deliverQueuedStockItem(order,item,choice);
+    }
+   }finally{resellerAutoOrderLocks.delete(order.id);}
+  }
+ }finally{autoStockQueueRunning=false;}
+}
 function resellerProductCatalog(){const configured=(data.products||[]).filter(p=>p.active!==false);if(configured.length)return configured;const names=[...new Set([...STOCK_PRODUCTS,...stocks.map(s=>s.product).filter(Boolean),'Netflix'])];return names.map(name=>({id:name,name,category:"Other",package:direct.netflix(name)?'1 Month':"Standard",durationDays:30,price:direct.netflix(name)?150:Number(stockPrices[name]||0),active:true}));}
 app.get("/api/reseller/catalog",(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false});const r=data.resellers?.[String(u.id)];if(!r?.active)return res.status(403).json({ok:false,error:"Active reseller access required"});const items=resellerProductCatalog().map(p=>({id:String(p.id||p.name),name:p.name,category:p.category||"Other",package:p.package||p.duration||"Standard",durationDays:Number(p.durationDays||0),price:tierPrice(r,p.name,Number(p.price||stockPrices[p.name]||0))}));res.json({ok:true,creditAuthorized:Boolean(r.creditAuthorized),items});});
 app.get('/api/reseller/report',(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false});if(u.role!=='reseller')return res.status(403).json({ok:false,error:'Reseller access required'});const id=String(u.id),orders=resellerFinance.chargedOrders(sandbox.preview(data,id),id),summary=resellerFinance.financialSummary(sandbox.preview(data,id),id),today=summary.today,daily=summary.daily,monthly=summary.monthly,lifetime=reports.sums(orders),todayOrders=orders.filter(o=>reports.dateKey(o.createdAt||o.date)===today).map(o=>({id:o.id,product:o.product||o.productName||((o.items||[]).map(i=>i.product).filter(Boolean).join(', ')),price:Number(o.price||0),status:o.status||'Pending',paymentStatus:o.paymentStatus||'Due',createdAt:o.createdAt||o.date,items:o.items||[]})),delivered=orders.reduce((n,o)=>n+(o.items||[]).filter(i=>i.status==='Completed').length,0),pending=orders.reduce((n,o)=>n+(o.items||[]).filter(i=>!['Completed','Rejected','Cancelled'].includes(i.status)).length,0);res.json({ok:true,today,daily,monthly,lifetime,todayOrders,due:summary.due,delivered,pending});});
@@ -1390,8 +1447,8 @@ app.get("/api/admin/report",(req,res)=>{const u=webUser(req);if(!u)return res.st
 app.get("/api/admin/lifetime-purchases",(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});if(!ADMIN_IDS.has(String(u.id)))return res.status(403).json({ok:false,error:"Admin only"});const items=reports.lifetimePurchases(data.orders,data.customers);const totals=items.reduce((a,x)=>({customers:a.customers+1,orders:a.orders+x.orders,quantity:a.quantity+x.quantity,purchase:a.purchase+x.purchase,received:a.received+x.received,due:a.due+x.due}),{customers:0,orders:0,quantity:0,purchase:0,received:0,due:0});return res.json({ok:true,totals,items});});
 app.post("/api/admin/orders/:id/payment",async(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false});if(!ADMIN_IDS.has(String(u.id)))return res.status(403).json({ok:false});const o=(data.orders||[]).find(x=>x.id===req.params.id);if(!o)return res.status(404).json({ok:false,error:"Order not found"});if(o.paymentStatus!=="Pending Verification")return res.status(409).json({ok:false,error:"Payment is not awaiting verification"});const decision=String(req.body?.decision||"");if(!["verify","reject"].includes(decision))return res.status(400).json({ok:false,error:"Decision must be verify or reject"});o.paymentStatus=decision==="verify"?"Verified":"Rejected";o.paymentVerifiedAt=new Date().toISOString();o.paymentVerifiedBy=String(u.id);recordOrderEvent(o,`PAYMENT_${decision.toUpperCase()}`,u.id,{paymentStatus:o.paymentStatus});o.status=decision==="verify"?(o.orderType==="Subscription"?"Awaiting Stock":(o.status==="Pending Payment Verification"||o.status==="Pending Purchase"||o.status==="Rejected"?"Accepted":o.status)):"Rejected";await saveData();await ensureOrderStatusMessage(o,o.customerId||o.resellerId);await syncOrderTelegramMessages(o);return res.json({ok:true,order:{id:o.id,paymentStatus:o.paymentStatus,status:o.status}});});
 app.get("/api/admin/orders",(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false});if(!ADMIN_IDS.has(String(u.id)))return res.status(403).json({ok:false});const items=(data.orders||[]).slice().reverse().map(o=>({...o,items:(o.items||[]).map(i=>({...i,accountPassword:undefined,accountEmail:undefined}))}));const stockRows=stocks.map(s=>({id:s.id,product:s.product,profiles:(s.profiles||[]).filter(p=>p.active!==false).map(p=>({id:p.id,profile:p.profile,customerId:p.customerId||null,available:!p.customerId&&!p.customerLinked&&domain.isAvailableProfile(p)&&stockView.capacity(s,dhakaToday()).usable}))}));res.json({ok:true,items,stocks:stockRows,resellers:Object.entries(data.resellers||{}).filter(([,r])=>r.active).map(([id,r])=>({id,name:r.name||id}))});});
-app.patch("/api/admin/orders/:id/status",async(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false});if(!ADMIN_IDS.has(String(u.id)))return res.status(403).json({ok:false});const o=(data.orders||[]).find(x=>x.id===req.params.id||x.orderCode===req.params.id);if(!o)return res.status(404).json({ok:false,error:"Order not found"});const next=String(req.body?.status||"");if(o.paymentTransfer&&o.status==="Cancelled")return res.status(409).json({ok:false,error:"Duplicate order closed by payment transfer."});if(!o.resellerId&&o.paymentStatus==="Verified"&&next==="Rejected")return res.status(409).json({ok:false,error:"Verified payment needs reconciliation before cancellation."});if(next==="Completed")return res.status(409).json({ok:false,error:"Complete each item only after its credential delivery succeeds"});const allowed={Pending:["Accepted","Rejected"],Accepted:["Processing","Rejected"],Processing:["Rejected"],"Awaiting Stock":["Processing","Rejected"],"Manual Delivery":["Processing","Rejected"],Completed:[],Rejected:[],"Partially Completed":[]};if(!(allowed[o.status]||[]).includes(next))return res.status(409).json({ok:false,error:`Invalid transition ${o.status} → ${next}`});for(const item of o.items||[])if(!["Completed","Rejected"].includes(item.status))item.status=next;o.status=domain.aggregateOrderStatus(o);recordOrderEvent(o,"ORDER_STATUS_UPDATED",u.id,{status:o.status});await saveData();await ensureOrderStatusMessage(o,o.customerId||o.resellerId);await syncOrderTelegramMessages(o);res.json({ok:true,order:o});});
-app.patch("/api/admin/orders/:id/items/:itemId/status",async(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false});if(!ADMIN_IDS.has(String(u.id)))return res.status(403).json({ok:false});const o=(data.orders||[]).find(x=>x.id===req.params.id);if(!o)return res.status(404).json({ok:false,error:"Order not found"});try{if(o.paymentTransfer&&o.status==="Cancelled")throw Error("Duplicate order closed by payment transfer.");if(!o.resellerId&&o.paymentStatus==="Verified"&&req.body?.status==="Rejected")throw Error("Verified payment needs reconciliation before cancellation.");const result=domain.setOrderItemStatus(o,req.params.itemId,String(req.body?.status||""));recordOrderEvent(o,"ITEM_STATUS_UPDATED",u.id,{itemId:result.item.id,status:result.item.status});await saveData();await ensureOrderStatusMessage(o,result.item.customerId||o.customerId||o.resellerId);await syncOrderTelegramMessages(o);return res.json({ok:true,orderStatus:o.status,item:{id:result.item.id,status:result.item.status}});}catch(e){return res.status(409).json({ok:false,error:e.message});}});
+app.patch("/api/admin/orders/:id/status",async(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false});if(!ADMIN_IDS.has(String(u.id)))return res.status(403).json({ok:false});const o=(data.orders||[]).find(x=>x.id===req.params.id||x.orderCode===req.params.id);if(!o)return res.status(404).json({ok:false,error:"Order not found"});const next=String(req.body?.status||"");if(resellerAutoOrderLocks.has(o.id)||(o.items||[]).some(i=>i.deliveryAttempt||customerFulfillmentLocks.has(i.id)))return res.status(409).json({ok:false,error:"Delivery is in progress or needs review."});if(o.paymentTransfer&&o.status==="Cancelled")return res.status(409).json({ok:false,error:"Duplicate order closed by payment transfer."});if(!o.resellerId&&o.paymentStatus==="Verified"&&next==="Rejected")return res.status(409).json({ok:false,error:"Verified payment needs reconciliation before cancellation."});if(next==="Completed")return res.status(409).json({ok:false,error:"Complete each item only after its credential delivery succeeds"});const allowed={Pending:["Accepted","Rejected"],Accepted:["Processing","Rejected"],Processing:["Rejected"],"Awaiting Stock":["Processing","Rejected"],"Manual Delivery":["Processing","Rejected"],Completed:[],Rejected:[],"Partially Completed":[]};if(!(allowed[o.status]||[]).includes(next))return res.status(409).json({ok:false,error:`Invalid transition ${o.status} → ${next}`});for(const item of o.items||[])if(!["Completed","Rejected"].includes(item.status))item.status=next;o.status=domain.aggregateOrderStatus(o);recordOrderEvent(o,"ORDER_STATUS_UPDATED",u.id,{status:o.status});await saveData();await ensureOrderStatusMessage(o,o.customerId||o.resellerId);await syncOrderTelegramMessages(o);res.json({ok:true,order:o});});
+app.patch("/api/admin/orders/:id/items/:itemId/status",async(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false});if(!ADMIN_IDS.has(String(u.id)))return res.status(403).json({ok:false});const o=(data.orders||[]).find(x=>x.id===req.params.id);if(!o)return res.status(404).json({ok:false,error:"Order not found"});try{if(resellerAutoOrderLocks.has(o.id)||o.items?.some(i=>String(i.id)===String(req.params.itemId)&&(i.deliveryAttempt||customerFulfillmentLocks.has(i.id))))throw Error("Delivery is in progress or needs review.");if(o.paymentTransfer&&o.status==="Cancelled")throw Error("Duplicate order closed by payment transfer.");if(!o.resellerId&&o.paymentStatus==="Verified"&&req.body?.status==="Rejected")throw Error("Verified payment needs reconciliation before cancellation.");const result=domain.setOrderItemStatus(o,req.params.itemId,String(req.body?.status||""));recordOrderEvent(o,"ITEM_STATUS_UPDATED",u.id,{itemId:result.item.id,status:result.item.status});await saveData();await ensureOrderStatusMessage(o,result.item.customerId||o.customerId||o.resellerId);await syncOrderTelegramMessages(o);return res.json({ok:true,orderStatus:o.status,item:{id:result.item.id,status:result.item.status}});}catch(e){return res.status(409).json({ok:false,error:e.message});}});
 app.get("/api/admin/orders/:id/payment-transfer",(req,res)=>{
  if(!adminAuth(req,res))return;try{res.set('Cache-Control','no-store');return res.json({ok:true,...customerPaymentTransfer.candidates(data,req.params.id)});}catch(e){return res.status(409).json({ok:false,error:e.message});}
 });
@@ -1459,11 +1516,11 @@ async function deliverFulfillment(o,item,actor,manual=null){
 }
 app.post("/api/admin/orders/:id/items/:itemId/assign",async(req,res)=>{
  if(!adminAuth(req,res))return;const {o,item}=fulfillmentOrder(req.params.id,req.params.itemId),st=stocks.find(x=>x.id===req.body?.stockId),p=st?.profiles?.find(x=>x.id===req.body?.profileId);
- try{await assignFulfillment(o,item,st,p,webUser(req).id);res.json({ok:true,item:{id:item.id,status:item.status,stockId:item.stockId,stockProfileId:item.stockProfileId}});}catch(e){res.status(409).json({ok:false,error:e.message});}
+ try{if(resellerAutoOrderLocks.has(o?.id))throw Error("Auto delivery is in progress.");await assignFulfillment(o,item,st,p,webUser(req).id);res.json({ok:true,item:{id:item.id,status:item.status,stockId:item.stockId,stockProfileId:item.stockProfileId}});}catch(e){res.status(409).json({ok:false,error:e.message});}
 });
 app.post("/api/admin/orders/:id/items/:itemId/deliver",async(req,res)=>{
  if(!adminAuth(req,res))return;const {o,item}=fulfillmentOrder(req.params.id,req.params.itemId);
- try{res.json(await deliverFulfillment(o,item,webUser(req).id));}catch(e){res.status(409).json({ok:false,error:e.message});}
+ try{if(resellerAutoOrderLocks.has(o?.id))throw Error("Auto delivery is in progress.");res.json(await deliverFulfillment(o,item,webUser(req).id));}catch(e){res.status(409).json({ok:false,error:e.message});}
 });
 app.post("/api/admin/orders/:id/items/:itemId/manual-deliver",async(req,res)=>{
  if(!adminAuth(req,res))return;const {o,item}=fulfillmentOrder(req.params.id,req.params.itemId);
@@ -1634,6 +1691,7 @@ async function startApplication() {
   runTicketHoldChecks().catch(e => console.error("Initial ticket reminder:", e.message));
   runResellerSlaChecks().catch(e => console.error("Initial reseller SLA check:", e.message));
   setInterval(()=>runResellerSlaChecks().catch(e=>console.error("Reseller SLA check:",e.message)),60*1000);
+  setInterval(()=>runAutoStockQueue().catch(e=>console.error("Auto stock queue:",e.message)),30*1000);
   setInterval(() => runExpiryChecks().catch(e => console.error("Scheduled expiry check:", e.message)), 5 * 60 * 1000);
   setInterval(() => runReminderAccountChecks().catch(e => console.error("Scheduled reminder-only account check:", e.message)), 30 * 60 * 1000);
   setInterval(() => runTicketHoldChecks().catch(e => console.error("Scheduled ticket reminder:", e.message)), 60 * 1000);
