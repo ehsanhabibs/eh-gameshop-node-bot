@@ -69,7 +69,7 @@ function tierPrice(reseller, product, basePrice) {
   return Number.isFinite(Number(tierValue)) && tierValue !== undefined ? Number(tierValue) : Number(basePrice || 0);
 }
 
-function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, sendPreviewMessage, getCatalog = () => [], placeOrder = null, submitYoutubeRequest = null, submitProductRequest = null }) {
+function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, sendPreviewMessage, getCatalog = () => [], adminTopicTelegram = () => bot.telegram, placeOrder = null, submitYoutubeRequest = null, submitProductRequest = null }) {
   const { Markup } = require('telegraf');
   const { setChatCommandMenu } = require('./lib/telegram-command-menu');
   const styledCallback = (text, callback_data, style) => ({ text, callback_data, ...(style ? { style } : {}) });
@@ -190,7 +190,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   function dueResellerStatusHtml(r){const due=domain.dueForReseller(data,r.resellerId);return `<h2>${r.status==='Confirmed'?'✅ PAYMENT CONFIRMED':'🤝 RESELLER DUE PAYMENT UPDATE'}</h2>${r.status==='Confirmed'?'<blockquote>Your payment has been received. Your remaining due has been updated.</blockquote>':''}<table bordered compact><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>AMOUNT</th><td>${money(r.amount)}</td></tr><tr><th>STATUS</th><td><tg-button type="disabled" style="${r.status==='Confirmed'?'success':r.status==='Rejected'?'danger':'primary'}">${safe(r.status.toUpperCase())}</tg-button></td></tr><tr><th>REMAINING DUE</th><td><b>${money(due)}</b></td></tr></table>${r.status==='Rejected'?`<p>${safe(r.adminNote||'Payment could not be verified')}</p>`:''}`;}
   async function sendDueRequestMessages(r){
     r.telegramMessages||=[];
-    for(const adminId of (process.env.ADMIN_IDS||'').split(/[ ,]+/).filter(Boolean))try{const sent=await bot.telegram.callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:dueReviewHtml(r)}});domain.trackTelegramMessage(r,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_due_review'});}catch{}
+    for(const adminId of (process.env.ADMIN_IDS||'').split(/[ ,]+/).filter(Boolean))try{const sent=await adminTopicTelegram('due').callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:dueReviewHtml(r)}});domain.trackTelegramMessage(r,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_due_review'});}catch{}
     try{const sent=await bot.telegram.callApi('sendRichMessage',{chat_id:Number(r.resellerId),rich_message:{html:dueResellerStatusHtml(r)}});domain.trackTelegramMessage(r,{chatId:sent.chat.id,messageId:sent.message_id,kind:'reseller_due_status'});}catch{}
     await persist();
   }
@@ -696,7 +696,7 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
           data.tickets.push(ticket);
         }
         ticket.messages.push({ from: String(ctx.from.id), text: input, at: new Date().toISOString() }); persist(); flows.delete(ctx.from.id);
-        for (const adminId of (process.env.ADMIN_IDS || '').split(/[ ,]+/).filter(Boolean)) { try { await bot.telegram.sendMessage(Number(adminId), `🛟 <b>SUPPORT TICKET ${ticket.id}</b>\nOrder: ${safe(ticket.orderId)}\nCustomer: ${safe(ticket.customerName)} (<code>${ticket.customerId}</code>)\nStatus: ${ticket.status}\nIssue: ${safe(ticket.issue)}`, { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('💬 Reply', `ticket:reply:${ticket.id}`), Markup.button.callback('⏸ Hold', `ticket:hold:${ticket.id}`)], [Markup.button.callback('✅ Resolve', `ticket:resolve:${ticket.id}`), Markup.button.callback('🔁 Reopen', `ticket:reopen:${ticket.id}`)]]) }); } catch { /* ignore unavailable admin chat */ } }
+        for (const adminId of (process.env.ADMIN_IDS || '').split(/[ ,]+/).filter(Boolean)) { try { await adminTopicTelegram('support').sendMessage(Number(adminId), `🛟 <b>SUPPORT TICKET ${ticket.id}</b>\nOrder: ${safe(ticket.orderId)}\nCustomer: ${safe(ticket.customerName)} (<code>${ticket.customerId}</code>)\nStatus: ${ticket.status}\nIssue: ${safe(ticket.issue)}`, { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('💬 Reply', `ticket:reply:${ticket.id}`), Markup.button.callback('⏸ Hold', `ticket:hold:${ticket.id}`)], [Markup.button.callback('✅ Resolve', `ticket:resolve:${ticket.id}`), Markup.button.callback('🔁 Reopen', `ticket:reopen:${ticket.id}`)]]) }); } catch { /* ignore unavailable admin chat */ } }
         return ctx.reply(`✅ আপনার Support Ticket তৈরি/আপডেট হয়েছে।\nTicket ID: <code>${ticket.id}</code>\nOrder ID: <code>${safe(ticket.orderId)}</code>\nStatus: ${ticket.status}\nএই Ticket-এ উত্তর দিতে /support আবার ব্যবহার করে Order ID দিন।`, { parse_mode: 'HTML' });
       }
     }
