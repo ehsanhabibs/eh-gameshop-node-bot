@@ -204,7 +204,8 @@ function controller(page) {
     return 'form';
   }
 
-  async function selectPinnedProfile({ roster, pinned, names, selectionCandidates, renameReview }, primaryPin, fetchPin) {
+  async function selectPinnedProfile({ roster, pinned, names, selectionCandidates, renameReview,
+    allowPartialRoster = false, avoidProfile = '' }, primaryPin, fetchPin) {
     async function returnToPicker() {
       await guard();
       if (await pinPrompt.count()) await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded' });
@@ -224,22 +225,23 @@ function controller(page) {
       !roster.includes(to) && typeof previous === 'string' && previous &&
       await text(from).count() === 0 && await text(previous).count() === 0;
     const liveName = name => useRename && name === from ? to : name;
-    if (hasRoster) {
+    if (hasRoster && !allowPartialRoster) {
       for (const name of roster) {
         if (typeof name !== 'string' || !name || await text(liveName(name)).count() !== 1) return 'unmatched';
       }
     }
-    if (useRename && names?.includes(from)) {
+    if (useRename && names?.includes(from) && liveName(from) !== avoidProfile) {
       if (await selectUnlockedProfile([to])) return 'selected';
       if (!await returnToPicker()) return 'unmatched';
     }
+    const allowed = new Set(candidateNames.filter(name => liveName(name) !== avoidProfile));
     let primary;
     if (/^\d{4}$/.test(primaryPin)) {
       const manageButton = text(/^manage profiles$/i);
       if (await manageButton.count() === 1) {
         await manageButton.click();
-        await showManage();
-        for (const name of candidateNames) {
+        for (const name of allowed) {
+          await showManage();
           if (await text(liveName(name)).count() !== 1) continue;
           const candidate = await readTile(liveName(name));
           if (candidate.primary) { primary = name; break; }
@@ -249,7 +251,6 @@ function controller(page) {
         await profilePicker.waitFor();
       }
     }
-    const allowed = new Set(candidateNames);
     const candidates = [...new Set([primary, ...(pinned || []), ...(names || [])].filter(name => allowed.has(name)))];
     let rejected = false;
     for (const profile of candidates) {
@@ -306,23 +307,20 @@ function controller(page) {
       .replace(/[^\s@]+@[^\s@]+/g, '[email]')
       .replace(/https?:\/\/\S+/gi, '[link]')
       .replace(/\b\d{4,}\b/g, '[number]').slice(0, 300);
-    const title = text(/^delete this profile\?$/i);
-    const buttons = 'descendant::*[self::button or @role="button"]';
-    const lowerText = 'translate(normalize-space(), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")';
-    const panel = title.locator(`xpath=ancestor::*[${buttons}[${lowerText}="delete"] and ${buttons}[${lowerText}="cancel"]][1]`);
-    const candidates = notice && !/@|\b(?:pin|password|worker key)\b/i.test(notice) ? [alert, panel] : [panel];
-    for (const candidate of candidates) {
-      try {
-        if (await count(candidate) !== 1) continue;
-        const bounds = await candidate.boundingBox({ timeout: 700 });
-        if (!bounds || bounds.width < 1 || bounds.height < 1 || bounds.width > 1600 || bounds.height > 640) continue;
-        if (Math.max(bounds.width, bounds.height) > 20 * Math.min(bounds.width, bounds.height)) continue;
-        const image = await candidate.screenshot({ type: 'jpeg', quality: 65, scale: 'css', timeout: 1800,
-          mask: [candidate.locator('input, textarea, [contenteditable]')] });
-        if (image.length <= 135000) return { deleteMessage, deleteScreenshot: image.toString('base64') };
-      } catch { /* An animated or short-lived alert can disappear before the image is captured. */ }
+    const deleteScreenshot = await captureBrowserView().catch(() => '');
+    return { deleteMessage, ...(deleteScreenshot ? { deleteScreenshot } : {}) };
+  }
+
+  async function captureBrowserView() {
+    if (tabCrashed || page.isClosed() || new URL(page.url()).origin !== origin) return '';
+    // Keep the context around an error or the profile picker visible in Telegram.
+    const mask = [page.locator('input, textarea, [contenteditable]'),
+      page.getByText(/[a-z\d._%+-]+@[a-z\d.-]+\.[a-z]{2,}/i)];
+    for (const quality of [65, 42]) {
+      const image = await page.screenshot({ type: 'jpeg', quality, scale: 'css', timeout: 3500, mask });
+      if (image.length <= 450000) return image.toString('base64');
     }
-    return { deleteMessage };
+    return '';
   }
 
   async function checkProfileReview(job, verifiedEmail) {
@@ -411,6 +409,7 @@ function controller(page) {
       await renewal.report?.('signingIn');
       renewal.loginSubmitted = true;
     });
+    renewal.loginCompleted = true;
   }
 
   async function signIn(credentials, beforeSubmit = () => {}) {
@@ -759,7 +758,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile,
+  return { accountEmail, checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile, captureBrowserView,
     selectPinnedProfile, hasCrashed: () => tabCrashed };
 }
 
@@ -809,7 +808,7 @@ async function run() {
   let session = controller(page);
   const once = process.argv.includes('--once');
   const autoSelect = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT && !once);
-  async function confirmAccount(waitForUser = true, { avoidProfile = '', autoSignIn = true } = {}) {
+  async function confirmAccount(waitForUser = true, { avoidProfile = '', autoSignIn = true, allowPartialRoster = false } = {}) {
     let waiting;
     let attemptedSelection = false;
     let attemptedSignIn = false;
@@ -830,6 +829,8 @@ async function run() {
             stopUnless(credentials.email === expectedEmail && typeof credentials.password === 'string',
               'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
             await session.signIn(credentials);
+            // This session was just opened with this Stock's sign-in form.
+            allowPartialRoster = true;
             continue;
           } catch (signInError) {
             if (chromeCrash(signInError) || session.hasCrashed() || signInError.message === 'VERIFICATION_REQUIRED') throw signInError;
@@ -844,7 +845,7 @@ async function run() {
           if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) continue;
           if (pinBridge && Array.isArray(options.pinned) && Array.isArray(options.roster)) {
             try {
-              pinResult = await session.selectPinnedProfile(options, primaryPin, async profile => {
+              pinResult = await session.selectPinnedProfile({ ...options, allowPartialRoster, avoidProfile }, primaryPin, async profile => {
                 try {
                   const result = await post('profile-pin', { profile });
                   return result.pins || result.pin || '';
@@ -911,13 +912,13 @@ async function run() {
           await recoverTab();
           verifiedEmail = undefined;
           if (!session.needsSignIn()) {
-            const email = await confirmAccount(false, options);
+            const email = await confirmAccount(false, { ...options, allowPartialRoster: Boolean(renewal.loginCompleted) });
             if (renewal.loginSubmitted) return email;
             verifiedEmail = email;
           }
         }
         await session.renewDeleteSession(credentials, renewal, verifiedEmail);
-        return await confirmAccount(false, options);
+        return await confirmAccount(false, { ...options, allowPartialRoster: renewal.loginCompleted });
       } catch (error) {
         if (tabFailure(error)) {
           if (attempt < 2) continue;
@@ -952,7 +953,8 @@ async function run() {
         } catch (error) {
           const reason = failureCode(error, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
           console.warn('DELETE_REAUTH_FAILED', job.id, reason);
-          return { ...lastRejection, reason };
+          const screenshot = await session.captureBrowserView().catch(() => '');
+          return { ...lastRejection, reason, ...(screenshot ? { deleteScreenshot: screenshot } : {}) };
         }
       } else {
         const confirmed = [...renameProgress.values()].filter(item => item.verified).length;
@@ -969,7 +971,9 @@ async function run() {
         console.log('PROFILE_JOB_RECOVERY', job.id, job.mode || 'replace', recoveryAttempts, completedNames);
         try {
           await recoverTab();
-          const options = lastRejection ? { avoidProfile: job.targets[0].liveName || job.targets[0].oldName, autoSignIn: false } : {};
+          const options = lastRejection ? {
+            avoidProfile: job.targets[0].liveName || job.targets[0].oldName, autoSignIn: false, allowPartialRoster: true
+          } : {};
           verifiedEmail = await confirmAccount(false, options);
         } catch (error) {
           const reason = tabFailure(error) ? 'CHROME_TAB_RECOVERY_FAILED' : failureCode(error, 'CHROME_TAB_RECOVERY_FAILED');
@@ -1018,7 +1022,10 @@ async function run() {
             result = await session.checkProfileReview(job, await confirmAccount(false));
           } catch { result = { outcome: 'uncertain', reason: 'CHROME_TAB_RECOVERY_FAILED' }; }
         }
-        await post('review-result', { id: job.id, checkId: job.checkId, ...result });
+        try { await post('review-result', { id: job.id, checkId: job.checkId, ...result }); }
+        catch (error) {
+          if (!['WORKER_HTTP_404', 'WORKER_HTTP_409'].includes(error.message)) throw error;
+        }
         console.log('DELETION_REVIEW_CHECKED', result.outcome, result.reason || '');
         ready = false;
         claimOrJobInProgress = false;
