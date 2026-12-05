@@ -1,0 +1,146 @@
+'use strict';
+
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const familyUrl = 'https://myaccount.google.com/family/details?hl=en';
+const google = 'https://myaccount.google.com';
+const families = 'https://families.google.com';
+const auth = 'https://accounts.google.com';
+
+function trustedFamilyPage(page) {
+  const url = new URL(page.url());
+  return [google, families].includes(url.origin);
+}
+
+const failure = (reason, outcome = 'failed') => ({ outcome, reason });
+
+async function verifyManager(page, manager) {
+  if (!trustedFamilyPage(page)) return false;
+  const account = page.locator('[aria-label^="Google Account:" i], [aria-label^="Google Account (" i]').filter({ visible: true });
+  if (await account.count() !== 1) return false;
+  const label = await account.getAttribute('aria-label');
+  const emails = label?.toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g);
+  return emails?.length === 1 && emails[0] === manager;
+}
+
+async function invite(page, manager, recipient) {
+  let sentAttempt = false;
+  try {
+    if (!await verifyManager(page, manager)) return failure('MANAGER_NOT_VERIFIED');
+    const exactEmail = () => page.getByText(recipient, { exact: true }).filter({ visible: true });
+    if (await exactEmail().count()) return failure('RECIPIENT_ALREADY_LISTED', 'review');
+
+    const inviteName = /^(?:send invitations|invite (?:a new member|family member(?:s)?|someone)|add family member)$/i;
+    const invite = page.getByRole('button', { name: inviteName }).or(page.getByRole('link', { name: inviteName }));
+    if (await invite.count() !== 1) return failure('GOOGLE_INVITE_UNAVAILABLE');
+    await invite.click();
+    if (!trustedFamilyPage(page)) return failure('GOOGLE_APPROVAL_REQUIRED');
+    const inputs = page.locator('input[type=email], input[placeholder*="email" i], input[aria-label*="email" i]').filter({ visible: true });
+    await inputs.first().waitFor({ timeout: 10000 });
+    if (await inputs.count() !== 1) return failure('GOOGLE_EMAIL_FIELD_AMBIGUOUS');
+    await inputs.fill(recipient);
+    const suggestion = page.getByRole('option').filter({
+      has: page.getByText(recipient, { exact: true })
+    }).filter({ visible: true });
+    await suggestion.first().waitFor({ timeout: 2200 }).catch(() => {});
+    const suggested = await suggestion.count();
+    if (suggested > 1) return failure('GOOGLE_EMAIL_CHOICE_AMBIGUOUS');
+    if (suggested === 1) await suggestion.click();
+    else if (await inputs.inputValue() !== recipient) return failure('GOOGLE_EMAIL_NOT_VERIFIED');
+
+    const sendExact = page.getByRole('button', { name: /^send$/i });
+    const send = await sendExact.count() ? sendExact : page.getByRole('button', { name: /^send (?:invite|invitation|invitations)$/i });
+    if (!trustedFamilyPage(page) || await send.count() !== 1 || !await send.isEnabled()) return failure('GOOGLE_SEND_NOT_READY');
+    sentAttempt = true;
+    await send.click();
+    const success = page.getByText(/^(?:(?:the |your )?invitations? (?:has been |have been )?sent(?: to .+)?|you(?:'ve| have) sent an invitation)[.!]?$/i).filter({ visible: true });
+    await success.first().waitFor({ timeout: 12000 });
+    if (!trustedFamilyPage(page)) return failure('RESULT_UNKNOWN', 'review');
+    return { outcome: 'sent' };
+  } catch {
+    return sentAttempt ? failure('RESULT_UNKNOWN', 'review') : failure('GOOGLE_PAGE_UNAVAILABLE');
+  }
+}
+
+async function main() {
+  const manager = process.env.YOUTUBE_FAMILY_MANAGER_EMAIL?.trim().toLowerCase();
+  const token = process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
+  const base = new URL(process.env.YOUTUBE_FAMILY_BOT_URL || '');
+  const directory = process.env.YOUTUBE_FAMILY_CHROME_DIR;
+  const debugPort = process.env.YOUTUBE_FAMILY_CHROME_DEBUG_PORT;
+  const browserConfigured = debugPort ? /^\d{1,5}$/.test(debugPort) && +debugPort > 0 && +debugPort <= 65535 :
+    directory && path.isAbsolute(directory);
+  if (!manager?.includes('@') || !token || token.length < 32 || base.protocol !== 'https:' || !browserConfigured) {
+    throw Error('SET_YOUTUBE_FAMILY_WORKER_SETTINGS');
+  }
+  const { chromium } = require(process.env.YOUTUBE_FAMILY_PLAYWRIGHT || 'playwright');
+  const browser = debugPort ? await chromium.connectOverCDP('http://127.0.0.1:' + debugPort) : null;
+  const context = browser ? browser.contexts()[0] :
+    await chromium.launchPersistentContext(directory, { channel: 'chrome', headless: false });
+  const page = debugPort ? await context.newPage() : (context.pages()[0] || await context.newPage());
+  page.setDefaultTimeout(12000);
+  let stopped = false;
+  context.on('close', () => { stopped = true; });
+  async function post(action, payload = {}) {
+    const response = await fetch(new URL('/api/youtube-family/' + action, base), {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      redirect: 'error', signal: AbortSignal.timeout(10000), body: JSON.stringify({ ...payload, manager })
+    });
+    if (!response.ok) throw Error('YOUTUBE_FAMILY_BOT_HTTP_' + response.status);
+    return response.json();
+  }
+
+  let result;
+  let waiting;
+  while (!stopped) {
+    try {
+      if (result) {
+        await post('result', result);
+        result = undefined;
+      }
+      const current = new URL(page.url());
+      if (current.origin === auth) {
+        if (waiting !== 'login') console.log('YOUTUBE_FAMILY_WAITING_FOR_GOOGLE_SIGN_IN');
+        waiting = 'login';
+        await delay(5000);
+        continue;
+      }
+      if (!trustedFamilyPage(page) || !current.pathname.startsWith('/family')) {
+        await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
+      }
+      if (!await verifyManager(page, manager)) {
+        if (waiting !== 'manager') console.log('YOUTUBE_FAMILY_WAITING_FOR_MANAGER_VERIFICATION');
+        waiting = 'manager';
+        await delay(5000);
+        continue;
+      }
+      if (waiting !== 'ready') console.log('YOUTUBE_FAMILY_WORKER_READY');
+      waiting = 'ready';
+      const { job } = await post('claim');
+      if (job) {
+        let outcome;
+        try {
+          await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
+          outcome = await invite(page, manager, job.email);
+        } catch { outcome = failure('GOOGLE_PAGE_UNAVAILABLE'); }
+        result = { id: job.id, claim: job.claim, ...outcome };
+        await post('result', result);
+        result = undefined;
+      }
+    } catch (error) {
+      const code = /^YOUTUBE_FAMILY_BOT_HTTP_\d+$/.test(error.message) ? error.message : 'YOUTUBE_FAMILY_WORKER_RETRY';
+      console.warn(code);
+    }
+    await delay(5000);
+  }
+}
+
+if (require.main === module) {
+  main().catch(error => {
+    console.error(error.message === 'SET_YOUTUBE_FAMILY_WORKER_SETTINGS' ? error.message : 'YOUTUBE_FAMILY_WORKER_START_FAILED');
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { invite, verifyManager };

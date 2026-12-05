@@ -1,0 +1,41 @@
+# YouTube Family Invite worker
+
+The bot sends invitations for an existing, open YouTube Family Invite item. The family manager and recipient must meet YouTube's family-plan eligibility rules, including living at the same address. Set up one persistent Chrome session per family manager. Google sign-in and any verification take place in that session.
+
+## Telegram
+
+In the private admin chat, register the sending account:
+
+```text
+/invitemanager manager@example.com 0
+```
+
+Use the number of accepted members and pending invitations already in Google Family, excluding the manager. Use zero for a fresh family. Manager order is registration order. The bot reserves one slot for a queued, in-flight, verified or unresolved invitation. After five reservations it assigns new jobs to the next registered manager with room.
+
+```text
+/invite recipient@example.com
+/invitestatus
+```
+
+If the same address has several open orders, append the order ID. A Google confirmation completes the order item's invitation step. The recipient still accepts the invitation in Google. If the worker lost the result after clicking Send, inspect Google Family first. Then use:
+
+```text
+/invitereview recipient@example.com sent
+/invitereview recipient@example.com unsent
+```
+
+Send either command after verifying the corresponding outcome in Google. Unsent releases the reserved slot and allows a new command.
+
+## Connect Chrome
+
+Use Node 22 and Google Chrome in a desktop session. Set a new random secret of at least 32 characters as `YOUTUBE_FAMILY_WORKER_TOKEN` in the bot's Railway Variables. Set that same secret in the worker environment. Set `YOUTUBE_FAMILY_BOT_URL` to the bot's HTTPS origin, `YOUTUBE_FAMILY_MANAGER_EMAIL` to the registered sending email and `YOUTUBE_FAMILY_CHROME_DIR` to a separate absolute profile path for that manager.
+
+From the bot checkout, launch the worker:
+
+```bash
+npm exec --yes --package=playwright@1.65.1 -- bash -c 'YOUTUBE_FAMILY_PLAYWRIGHT="$(dirname "$(readlink -f "$(command -v playwright)")")" node scripts/youtube-family-worker.js'
+```
+
+Sign in through the Chrome window and complete any Google prompts. Use `/invitestatus` to check whether the worker is ready. For another manager, use another persistent Chrome directory and worker process. Keep the worker process running to receive jobs. The existing Crunchyroll worker session is not used. Verify the first eligible invitation on the live Google page before relying on automatic fulfillment.
+
+For a dedicated Chrome session that is already signed in and has local DevTools access enabled, set `YOUTUBE_FAMILY_CHROME_DEBUG_PORT` to its loopback port. The worker opens its own tab in that browser. Keep DevTools bound to localhost.

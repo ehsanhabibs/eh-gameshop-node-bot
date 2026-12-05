@@ -1077,6 +1077,10 @@ const handleCrunchyrollText = crunchyrollStock.mount({
   bot, app, data, stocks, flow: stockFlows, requireAdmin,
   save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages
 });
+require('./lib/youtube-family-invites').mount({
+  app, bot, data, requireAdmin, save: () => saveData({ strict: true }),
+  updateParent: updateYoutubeParentStatus, notifyOwner: notifyYoutubeRequestOwner
+});
 function webhookTokenMatches(req){
  const expected=String(process.env.SMS_WEBHOOK_SECRET||'');if(!expected)return false;
  const supplied=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'').trim();
