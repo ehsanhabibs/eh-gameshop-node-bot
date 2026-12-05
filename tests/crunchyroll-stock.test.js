@@ -118,7 +118,7 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal((await call('claim', { email: account.email }, 'wrong-token')).code, 401);
     assert.equal((await call('claim', { email: 'previous@example.test' })).body.job, null);
 
-    ctx.message.text = '/crlink new@example.test';
+    ctx.message.text = '/crlink';
     await commands.get('crlink')(ctx);
     const grant = messages.at(-1)[1].reply_markup.inline_keyboard[0][0].url.split('#')[1];
     const openDesktop = { action: 'open', ticket: grant, stockId: account.id };
@@ -550,6 +550,20 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(secondJob.email, secondAccount.email);
     assert.equal((await call('result', resultFor(secondJob), second)).body.status, 'done');
     assert.deepEqual((await dispatch()).body, { stockId: null });
+
+    ctx.message.text = '/crlink new@example.test retry';
+    await commands.get('crlink')(ctx);
+    const login = (await dispatch()).body;
+    assert.equal(login.stockId, account.id);
+    assert.equal(login.login.action, 'retry');
+    for (const email of [account.email, secondAccount.email]) {
+      ctx.message.text = `/crlive ${email} add\nAfter Login`;
+      await commands.get('crlive')(ctx);
+      await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+    }
+    assert.deepEqual((await dispatch({ activeStockId: account.id, waitingForLogin: true,
+      handledLogin: login.login.id })).body, { stockId: secondAccount.id, key: second });
+    assert.equal((await call('claim', { ...currentWorker, hosted: true }, scoped, bridge)).body.job.email, account.email);
   } finally {
     if (previousToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN = previousToken;
