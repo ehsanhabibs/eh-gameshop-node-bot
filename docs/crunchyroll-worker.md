@@ -22,13 +22,13 @@ Use **Replace Profiles** on an active Crunchyroll stock card in the private admi
 /rep account@example.com all Raix Kiro Mika Sora Shio
 /ren account@example.com 2 New Display Name
 /ren account@example.com 2 Current Crunchyroll Name -> New Display Name
-/ren account@example.com name: Current Crunchyroll Name -> New Display Name
-/ren account@example.com name: Current One -> New One | Current Two -> New Two
+/ren account@example.com Current Crunchyroll Name to New Display Name
+/ren account@example.com Current One to New One; Current Two to New Two
 ```
 
 Numbers refer to the stock card's displayed slot numbers. Use `|` between multi-word names when selecting several slots. For `all`, the first new name goes to the primary profile and the other four follow the stock slot order. Confirm the preview to queue the job. The same Telegram message shows the steps as the worker opens, changes, and verifies profiles. A queued job can be cancelled from its Telegram message until the worker claims it.
 
-For a live Crunchyroll profile that is missing from Stock, use `/ren email name: Current Name -> New Name`. Add more pairs with `|`. The worker requires an exact, unique current-name match on Crunchyroll. These live-only renames leave Stock unchanged. If a profile is listed in Stock, keep using its slot number.
+For a live Crunchyroll profile that is missing from Stock, use `/ren email Current Name to New Name`. Add more pairs with `;`. The worker requires an exact, unique current-name match on Crunchyroll. These live-only renames leave Stock unchanged. If a profile is listed in Stock, keep using its slot number. The older `name: Current -> New` form remains accepted.
 
 The worker checks the live account email and target names before changing profiles. Sync the displayed stock profile list before the first run if it still shows old names. Replacement blocks reservations and linked customers or orders with active or unknown expiry. A verified replacement releases expired links and archives the previous Stock slot under its original ID, so historical orders keep their reference. A profile deletion removes its Crunchyroll watch history and saved lists. For explicitly numbered slots, a replacement can also reconcile an existing live profile with Stock when the old name is gone and the requested new name already exists. Rename changes the name in place and preserves the profile, PIN and customer link. The current worker script is required to claim these jobs.
 
