@@ -88,6 +88,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let worker;
   let familyWorker;
   let familyBusy = false;
+  let familyTabOpen = false;
   let familyStatus = 'NOT_CONFIGURED';
   let familyStartedAt = 0;
   let familyCheckAt = 0;
@@ -227,12 +228,15 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     });
     const output = line => {
       if (!/^YOUTUBE_FAMILY_[A-Z0-9_]+$/.test(line)) return;
-      familyStatus = line.slice('YOUTUBE_FAMILY_'.length);
+      if (/^YOUTUBE_FAMILY_(?:WAITING_FOR_GOOGLE_SIGN_IN|WAITING_FOR_MANAGER_VERIFICATION|WORKER_READY|WORKER_START_FAILED)$/.test(line)) {
+        familyStatus = line.slice('YOUTUBE_FAMILY_'.length);
+      }
       console.log(line);
     };
     createInterface({ input: familyWorker.stdout }).on('line', output);
     createInterface({ input: familyWorker.stderr }).on('line', output);
     familyWorker.on('message', message => {
+      if (message === 'family-tab-open') familyTabOpen = true;
       if (message === 'family-job-started') familyBusy = true;
       if (message === 'family-job-idle') familyBusy = false;
     });
@@ -240,6 +244,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     familyWorker.once('close', () => {
       familyWorker = null;
       familyBusy = false;
+      familyTabOpen = false;
       if (familyStatus !== 'WORKER_START_FAILED') familyStatus = 'DISCONNECTED';
     });
     if (focus) familyMessage('focus');
@@ -418,12 +423,16 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     return { status: familyManual ? 'GOOGLE_FAMILY_MANUAL_MODE' : status,
       detail: familyManual ? 'Google Family ব্যবহার চলাকালীন Crunchyroll-এর নতুন কাজ কিউতে থাকবে।' : detail,
       stockId, chromeEmail, storageText, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
-      familyStatus, familyManual, familyCanView: familyManual && !worker && !switching &&
-        familyBinding()?.stock === stockId && ['WAITING_FOR_MANAGER_VERIFICATION', 'WAITING_FOR_GOOGLE_SIGN_IN', 'WORKER_READY'].includes(familyStatus),
+      familyStatus, familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
+      familyWaitingForCrunchyroll: Boolean(worker && queueHadJob),
       canStart: !familyManual && !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
       canStop: !paused && !switching && Boolean(worker) && !stoppingWorker, canRefreshSignIn: canRefreshSignIn(),
       signInButton: status === 'WAITING_FOR_CRUNCHYROLL_APPROVAL' ?
         'অনুমোদন দিয়েছি · লগইন আবার যাচাই করো' : 'লগইন আবার চেষ্টা করো' };
+  }
+
+  function familyDesktopAvailable() {
+    return !worker && !switching && !shuttingDown && desktop() === 'DESKTOP_RUNNING' && familyBinding()?.stock === stockId;
   }
 
   function sessionCookie(res, id) {
@@ -439,10 +448,18 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function familyOpeningPage(res) {
-    return html(res, 202, '<h1>Google Family</h1><p>Crunchyroll-এর চলতি কাজ শেষ হলে Google Family ট্যাব খুলবে।</p>' +
-      '<p><a href="/">Runner ড্যাশবোর্ডে ফেরো</a></p><script>setInterval(async()=>{' +
-      'try{const r=await fetch("/status");if(r.ok&&(await r.json()).familyCanView)location.replace(' +
-      JSON.stringify(desktopPath) + ')}catch{}},2000)</script>');
+    if (familyWindowOpen() && familyDesktopAvailable() && familyTabOpen) return redirect(res, desktopPath);
+    const message = worker && queueHadJob ? 'Crunchyroll-এর চলতি কাজ শেষ হচ্ছে।' : 'Google Family ট্যাব খোলা হচ্ছে।';
+    return html(res, 202, '<h1>Google Family</h1><p id="family-opening" role="status">' + message + '</p>' +
+      '<p><a href="/youtube-family/view">Chrome ডেস্কটপ খোলো</a></p><p><a href="/">Runner ড্যাশবোর্ডে ফেরো</a></p>' +
+      '<script>const message=document.getElementById("family-opening");let checks=0;' +
+      'async function check(){try{const r=await fetch("/status",{signal:AbortSignal.timeout(3000)});' +
+      'if(r.status===401){message.textContent="Telegram-এ /crlink দিয়ে নতুন লিংক খোলো।";return;}' +
+      'if(r.ok){const s=await r.json();if(s.familyCanView){location.replace("/youtube-family/view");return;}' +
+      'if(!s.familyManual){message.textContent="ড্যাশবোর্ড থেকে Google Family ট্যাব আবার খোলো।";return;}' +
+      'message.textContent=s.familyWaitingForCrunchyroll?"Crunchyroll-এর চলতি কাজ শেষ হচ্ছে।":"Google Family ট্যাব খোলা হচ্ছে।";}' +
+      '}catch{}if(++checks<10)setTimeout(check,2000);' +
+      'else message.textContent="ট্যাব নিজে না খুললে নিচে Chrome ডেস্কটপ খোলো চাপো।";}check();</script>');
   }
 
   function login(res, status = 200, message = '') {
@@ -574,6 +591,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         fs.rmSync(familyWindowFile, { force: true });
         void wakeForCommand();
         return redirect(res);
+      }
+      if (route === '/youtube-family/view' && req.method === 'GET' && familyEnabled) {
+        if (!session.admin) return res.writeHead(403).end();
+        if (!familyWindowOpen()) return redirect(res);
+        if (familyDesktopAvailable()) return redirect(res, desktopPath);
+        return familyOpeningPage(res);
       }
       if (route === '/storage/cleanup' && req.method === 'POST' && reclaimStorage) {
         if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();

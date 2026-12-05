@@ -115,6 +115,7 @@ async function main() {
 
   let result;
   let waiting;
+  let tabAnnounced = false;
   while (!stopped && !draining) {
     try {
       if (result) {
@@ -122,14 +123,18 @@ async function main() {
         result = undefined;
       }
       const current = new URL(page.url());
-      if (current.origin === auth) {
+      if (current.origin !== auth && !isFamilyTab(page)) {
+        await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
+      }
+      if (hosted && !tabAnnounced && (isFamilyTab(page) || new URL(page.url()).origin === auth)) {
+        process.send('family-tab-open');
+        tabAnnounced = true;
+      }
+      if (new URL(page.url()).origin === auth) {
         if (waiting !== 'login') console.log('YOUTUBE_FAMILY_WAITING_FOR_GOOGLE_SIGN_IN');
         waiting = 'login';
         await delay(5000);
         continue;
-      }
-      if (!trustedFamilyPage(page) || !current.pathname.startsWith('/family')) {
-        await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
       }
       if (!await verifyManager(page, manager)) {
         if (waiting !== 'manager') console.log('YOUTUBE_FAMILY_WAITING_FOR_MANAGER_VERIFICATION');
