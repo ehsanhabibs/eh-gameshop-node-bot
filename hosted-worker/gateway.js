@@ -13,6 +13,7 @@ const { comparisonWebPort } = require('./chrome-comparison');
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
 const cookieName = '__Host-crdesktop';
 const cookieLifetime = 12 * 60 * 60;
+const familyWindowMs = 20 * 60 * 1000;
 const desktopPath = '/vnc.html?autoconnect=1&resize=scale&path=websockify';
 const comparisonSocketPath = '/websockify-comparison';
 const comparisonViewer = '/vnc.html?autoconnect=1&resize=scale&path=websockify-comparison';
@@ -72,6 +73,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const familyToken = process.env.YOUTUBE_FAMILY_WORKER_TOKEN || '';
   const familyEnabled = familyManager.includes('@') && familyToken.length >= 32;
   const familyBindingFile = join(stateDir, 'youtube-family-chrome');
+  const familyWindowFile = join(stateDir, 'youtube-family-manual-until');
   const selectionFile = join(stateDir, 'selection');
   const dashboardSessions = join(stateDir, 'dashboard-sessions');
   const sessionDir = stock => join(dashboardSessions, stock);
@@ -193,17 +195,30 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     } catch { return null; }
   }
 
+  function familyWindowOpen() {
+    if (!familyEnabled) return false;
+    try { return Number(fs.readFileSync(familyWindowFile, 'utf8')) > Date.now(); }
+    catch { return false; }
+  }
+
+  function holdForFamily() {
+    writePrivateFile(familyWindowFile, String(Date.now() + familyWindowMs));
+    stopGeneration++;
+    worker?.once('close', () => { if (familyWindowOpen()) startFamilyTab(true); });
+    drainChild();
+  }
+
   function familyMessage(message) {
     if (familyWorker?.connected) familyWorker.send(message, () => {});
   }
 
-  function startFamilyTab(focus = false) {
+  function startFamilyTab(focus = false, immediate = focus) {
     if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown) return;
     if (familyWorker) {
       if (focus) familyMessage('focus');
       return;
     }
-    if (!focus && Date.now() - familyStartedAt < 20000) return;
+    if (!immediate && Date.now() - familyStartedAt < 20000) return;
     familyStartedAt = Date.now();
     familyStatus = 'CONNECTING';
     familyWorker = spawn(process.execPath, ['/app/scripts/youtube-family-worker.js'], {
@@ -235,6 +250,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
 
   function drainChild() {
     clearTimeout(restart);
+    restart = undefined;
     if (!worker) { status = 'STOPPED'; return; }
     stoppingWorker = true;
     status = 'STOPPING_AFTER_CURRENT_JOB';
@@ -279,7 +295,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function launch(key) {
-    if (worker || stoppingWorker || paused || switching || shuttingDown) return;
+    if (worker || stoppingWorker || paused || switching || shuttingDown || familyWindowOpen()) return;
     clearTimeout(restart);
     restart = undefined;
     if (desktop() === 'STARTING') {
@@ -327,7 +343,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     worker.once('close', () => {
       worker = null;
       if (stoppingWorker) { stoppingWorker = false; status = 'STOPPED'; return; }
-      if (!paused && !switching && restartDesktop && /^WORKER_STOPPED CHROME_(?:TAB_CRASHED|TAB_RECOVERY_FAILED|DEBUG_CONNECTION_FAILED)$/.test(status)) {
+      if (!paused && !switching && !familyWindowOpen() && queueHadJob && restartDesktop && /^WORKER_STOPPED CHROME_(?:TAB_CRASHED|TAB_RECOVERY_FAILED|DEBUG_CONNECTION_FAILED)$/.test(status)) {
         try {
           const last = fs.existsSync(chromeRecoveryFile) ? Number(fs.readFileSync(chromeRecoveryFile, 'utf8')) : 0;
           if (Date.now() - last > 5 * 60 * 1000) {
@@ -338,8 +354,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           }
         } catch (error) { console.error('Could not restart Chrome:', error.code); }
       }
-      if (!paused && !switching && !shuttingDown && /^WORKER_STOPPED (?:CHECK_CHROME_SESSION_AND_WORKER_SETTINGS|CHROME_(?:TAB_CRASHED|TAB_RECOVERY_FAILED|DEBUG_CONNECTION_FAILED|STARTUP_TIMEOUT|NAVIGATION_ERR_[A-Z0-9_]+))$/.test(status)) restart = setTimeout(() => launch(key), 30000);
-      else if (/^WORKER_STOPPED WORKER_(?:HTTP_5\d\d|NETWORK_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
+      if (!paused && !switching && !shuttingDown && /^WORKER_STOPPED (?:CHECK_CHROME_SESSION_AND_WORKER_SETTINGS|CHROME_(?:TAB_CRASHED|TAB_RECOVERY_FAILED|DEBUG_CONNECTION_FAILED|STARTUP_TIMEOUT|NAVIGATION_ERR_[A-Z0-9_]+)|WORKER_(?:HTTP_5\d\d|NETWORK_FAILED))$/.test(status)) {
+        restart = setTimeout(() => { restart = undefined; void wakeForCommand(); }, 30000);
+      }
       else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'SIGNING_IN_TO_CRUNCHYROLL',
         'CHECKING_CRUNCHYROLL_SIGN_IN', 'WAITING_FOR_CHROME_STORAGE'].includes(status) ||
         status.startsWith('WAITING_FOR_CRUNCHYROLL_')) status = 'WORKER_STOPPED';
@@ -400,9 +417,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }
     const space = storage();
     const storageText = space ? space.freeMiB + ' / ' + space.totalMiB + ' MiB খালি' : 'যাচাই হয়নি';
-    return { status, detail, stockId, chromeEmail, storageText, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
-      familyStatus,
-      canStart: !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
+    const familyManual = familyWindowOpen();
+    return { status: familyManual ? 'GOOGLE_FAMILY_MANUAL_MODE' : status,
+      detail: familyManual ? 'Google Family ব্যবহার চলাকালীন Crunchyroll-এর নতুন কাজ কিউতে থাকবে।' : detail,
+      stockId, chromeEmail, storageText, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
+      familyStatus, familyManual, familyCanView: familyManual && !worker && !switching &&
+        familyBinding()?.stock === stockId && ['WAITING_FOR_MANAGER_VERIFICATION', 'WAITING_FOR_GOOGLE_SIGN_IN', 'WORKER_READY'].includes(familyStatus),
+      canStart: !familyManual && !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
       canStop: !paused && !switching && Boolean(worker) && !stoppingWorker, canRefreshSignIn: canRefreshSignIn(),
       signInButton: status === 'WAITING_FOR_CRUNCHYROLL_APPROVAL' ?
         'অনুমোদন দিয়েছি · লগইন আবার যাচাই করো' : 'লগইন আবার চেষ্টা করো' };
@@ -418,6 +439,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
       'if(s.stockId===' + JSON.stringify(nextStock) + '&&s.desktop!=="STARTING")location.replace("/")' +
       '}catch{}},3000)</script>');
+  }
+
+  function familyOpeningPage(res) {
+    return html(res, 202, '<h1>Google Family</h1><p>Crunchyroll-এর চলতি কাজ শেষ হলে Google Family ট্যাব খুলবে।</p>' +
+      '<p><a href="/">Runner ড্যাশবোর্ডে ফেরো</a></p><script>setInterval(async()=>{' +
+      'try{const r=await fetch("/status");if(r.ok&&(await r.json()).familyCanView)location.replace(' +
+      JSON.stringify(desktopPath) + ')}catch{}},2000)</script>');
   }
 
   function login(res, status = 200, message = '') {
@@ -492,7 +520,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           const access = await desktopAccess({ action: 'open', ticket, stockId });
           if (!access.admin || stockForKey(access.key || '') !== stockId) return res.writeHead(401).end();
           sessionCookie(res, saveSession(access.key, stockId, access.admin));
-          rememberKey(access.key);
+          writePrivateFile(keyFile, access.key);
           return res.writeHead(204).end();
         } finally { pendingLogin--; }
       }
@@ -550,18 +578,32 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown || !storageReady()) return redirect(res);
         const binding = familyBinding();
         if (binding && binding.stock !== stockId && await keyWorks(binding.key, binding.stock)) {
-          if (switchAccount(binding.stock, binding.key)) return switchingPage(res, binding.stock);
+          if (switching || shuttingDown) return redirect(res);
+          holdForFamily();
+          if (switchAccount(binding.stock, binding.key)) return familyOpeningPage(res);
           return redirect(res);
         }
         if (!await keyWorks(session.key, stockId) || switching || shuttingDown) return login(res, 401);
         writePrivateFile(familyBindingFile, JSON.stringify({ manager: familyManager, stock: stockId, key: session.key }));
         for (const socket of scopedViewerSockets) socket.destroy();
-        startFamilyTab(true);
-        return redirect(res, desktopPath);
+        holdForFamily();
+        if (!worker) startFamilyTab(true);
+        return familyOpeningPage(res);
+      }
+      if (route === '/youtube-family/done' && req.method === 'POST' && familyEnabled) {
+        if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
+        fs.rmSync(familyWindowFile, { force: true });
+        void wakeForCommand();
+        return redirect(res);
+      }
+      if (route === '/storage/cleanup' && req.method === 'POST' && reclaimStorage) {
+        if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
+        reclaimStorage();
+        return redirect(res);
       }
       if (route === '/switch' && req.method === 'POST') {
         if (!session.admin) return login(res, 401);
-        if (!restartDesktop || switching || shuttingDown) return redirect(res);
+        if (!restartDesktop || switching || shuttingDown || familyWindowOpen()) return redirect(res);
         const email = ((await body(req)).get('email') || '').trim().toLowerCase();
         if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
           return html(res, 400, '<p>Crunchyroll-এর পুরো ইমেইল দাও।</p><a href="/">ফিরে যাও</a>');
@@ -570,7 +612,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if (access.error === 401) return login(res, 401);
         const nextStock = stockForKey(access.key || '');
         if (!nextStock) return html(res, 404, '<p>এই ইমেইলের সক্রিয় Crunchyroll Stock পাওয়া যায়নি।</p><a href="/">ফিরে যাও</a>');
-        if (switching || shuttingDown) return redirect(res);
+        if (switching || shuttingDown || familyWindowOpen()) return redirect(res);
         if (nextStock === stockId) {
           if (statusInfo().canStart) {
             fs.rmSync(pausedFile, { force: true });
@@ -588,16 +630,19 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (route === '/' && req.method === 'GET') {
         const info = statusInfo(session.key);
-        return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code id="worker-status">' + status + '</code></p>' +
+        return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code id="worker-status">' + info.status + '</code></p>' +
           '<p id="worker-detail" role="status">' + info.detail + '</p>' +
           '<p>Railway-তে চালু Stock <code id="active-stock">' + stockId + '</code></p>' +
           '<p>এই Stock-এর ইমেইল <code id="stock-email">' + info.stockEmail + '</code></p>' +
           '<p>Chrome-এ যাচাই করা ইমেইল <code id="chrome-account">' + (info.chromeEmail || 'যাচাই বাকি') + '</code></p>' +
           '<p>ডেস্কটপ <code id="desktop-status">' + info.desktop + '</code></p>' +
           '<p>Chrome স্টোরেজ <code id="chrome-storage">' + info.storageText + '</code></p>' +
+          (session.admin && reclaimStorage ? '<form method="post" action="/storage/cleanup"><button>পুরোনো Chrome ক্যাশ পরিষ্কার করো</button></form>' : '') +
           '<p><a href="/viewer">Chrome ডেস্কটপের ভিউ বেছে নাও</a></p>' +
           (session.admin && familyEnabled ? '<form method="post" action="/youtube-family/open"><button>Google Family ট্যাব খোলো</button></form>' +
-            '<p>Google Family <code id="family-status">' + info.familyStatus + '</code></p>' : '') +
+            '<p>Google Family <code id="family-status">' + info.familyStatus + '</code></p>' +
+            '<form id="family-done" method="post" action="/youtube-family/done"' + (info.familyManual ? '' : ' hidden') +
+            '><button>Google Family শেষ · Crunchyroll কিউ চালাও</button></form>' : '') +
           (comparison ? '<form method="post" action="/chrome-comparison/open" target="_blank"><button>Chrome .88 টেস্ট খোলো</button></form>' +
             '<form method="post" action="/chrome-comparison/close"><button>Chrome .88 টেস্ট বন্ধ করো</button></form>' +
             '<p>প্রথমে About Version খুলবে। ওই উইন্ডোর ঠিকানার ঘরে crunchyroll.com লিখে টেস্ট করো। ২০ মিনিট পরে টেস্ট ব্রাউজার বন্ধ হয়।</p>' +
@@ -618,6 +663,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           'document.getElementById("chrome-account").textContent=s.chromeEmail||"যাচাই বাকি";' +
           'document.getElementById("chrome-storage").textContent=s.storageText;' +
           'if(document.getElementById("family-status"))document.getElementById("family-status").textContent=s.familyStatus;' +
+          'if(document.getElementById("family-done"))document.getElementById("family-done").hidden=!s.familyManual;' +
           'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=!s.canStart;' +
           'document.getElementById("stop-worker").hidden=!s.canStop;' +
           'document.getElementById("refresh-sign-in").hidden=!s.canRefreshSignIn;' +
@@ -660,21 +706,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     else proxy.ws(req, socket, head);
   });
 
-  async function resumeSavedKey() {
-    restart = undefined;
-    if (paused || switching || shuttingDown || worker) return;
-    try {
-      const key = readSavedKey();
-      if (key && await keyWorks(key, stockId)) launch(key);
-      else if (!paused && !switching && !worker) status = 'WAITING_FOR_TELEGRAM_JOB';
-    } catch (error) {
-      if (error.code !== 'ENOENT' && !paused && !switching && !worker) {
-        status = 'WORKER_KEY_CHECK_FAILED';
-        restart = setTimeout(resumeSavedKey, 30000);
-      }
-    }
-  }
-
   async function nextQueuedStock(after) {
     if (bridge.length >= 32) {
       const response = await fetch(botUrl + '/api/cr-worker/dispatch', {
@@ -702,6 +733,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
 
   // The gateway watches for approved work even while its Chrome worker is stopped.
   async function wakeForCommand() {
+    if (familyWindowOpen()) {
+      if (!worker && !familyWorker && familyBinding()?.stock === stockId) startFamilyTab(true, false);
+      return;
+    }
     if ((worker && queueHadJob) || familyBusy || stoppingWorker || switching || shuttingDown ||
         checkingQueue || ['CHECKING_CRUNCHYROLL_SIGN_IN', 'SIGNING_IN_TO_CRUNCHYROLL'].includes(status) ||
         desktop() !== 'DESKTOP_RUNNING' || !storageReady()) return;
@@ -712,6 +747,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const pauseTime = paused ? Math.floor(fs.statSync(pausedFile).mtimeMs) : 0;
       const generation = stopGeneration;
       const next = await nextQueuedStock(pauseTime);
+      if (generation !== stopGeneration || familyWindowOpen()) return;
       if (!next?.key && binding && binding.stock !== stockId && Date.now() - familyCheckAt >= 10000) {
         familyCheckAt = Date.now();
         const response = await fetch(botUrl + '/api/youtube-family/status', {
@@ -762,7 +798,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           writePrivateFile(selectionFile, stockId + '\n');
         }
       }
-      void resumeSavedKey();
+      if (!paused) status = 'WAITING_FOR_TELEGRAM_JOB';
+      void wakeForCommand();
     } catch (error) {
       status = 'WORKER_KEY_CHECK_FAILED';
       console.error('Worker account could not be restored:', error.code);
