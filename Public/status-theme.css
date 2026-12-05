@@ -1,0 +1,9 @@
+/* Shared status tokens — exact preview colors, independent of light/dark mode. */
+:root{--status-green-bg:#dcfce7;--status-green-ink:#166534;--status-amber-bg:#fef3c7;--status-amber-ink:#854d0e;--status-blue-bg:#dbeafe;--status-blue-ink:#1e40af;--status-red-bg:#fee2e2;--status-red-ink:#991b1b;--status-neutral-bg:#f1f5f9;--status-neutral-ink:#334155}
+.chip,.status-badge,.status-chip,.tag.status-chip,.tag.status-badge{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 10px;border:0!important;border-radius:999px;box-shadow:none!important;font-size:12px;font-weight:700;line-height:1.4;white-space:normal;vertical-align:middle}
+.chip.good,.status-badge.completed,.status-badge.active,.status-badge.sold,.status-badge.success,.status-chip.completed,.status-chip.active,.tag.success{background:var(--status-green-bg)!important;color:var(--status-green-ink)!important}
+.chip.wait,.status-badge.pending,.status-chip.pending{background:var(--status-amber-bg)!important;color:var(--status-amber-ink)!important}
+.chip.info,.status-badge.processing,.status-chip.processing{background:var(--status-blue-bg)!important;color:var(--status-blue-ink)!important}
+.chip.bad,.status-badge.rejected,.status-badge.inactive,.status-badge.expired,.status-chip.rejected,.tag.danger{background:var(--status-red-bg)!important;color:var(--status-red-ink)!important}
+.chip.neutral,.status-badge.neutral,.status-chip.neutral{background:var(--status-neutral-bg)!important;color:var(--status-neutral-ink)!important}
+.status-badge:before{box-shadow:none!important;width:7px;height:7px;flex:none;background:currentColor}.chip i{width:7px;height:7px;flex:none;background:currentColor}
