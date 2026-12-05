@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
 const { buildPlan, mount } = require('../lib/crunchyroll-stock');
 
 function stock() {
@@ -54,10 +55,15 @@ test('stock button and /rep share the current email and wait for verified worker
     const account = { ...stock(), password: 'fixture-password' };
     const commands = new Map(), actions = new Map(), routes = new Map();
     const data = {}, flow = new Map(), messages = [], timelineEdits = [], photos = [];
+    let observeEdit;
     const bot = {
       command: (key, fn) => commands.set(key, fn),
       action: (key, fn) => actions.set(key, fn),
-      telegram: { sendPhoto: async (...args) => photos.push(args), sendMessage: async () => {}, editMessageText: async (_chat, msg, _inline, message) => timelineEdits.push([msg, message]) }
+      telegram: { sendPhoto: async (...args) => photos.push(args), sendMessage: async () => {},
+        editMessageText: async (_chat, msg, _inline, message) => {
+          timelineEdits.push([msg, message]);
+          observeEdit?.(message);
+        } }
     };
     const handleText = mount({
       bot, app: { post: (route, ...fns) => routes.set(route, fns) }, data,
@@ -157,12 +163,32 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(data.crunchyrollProfileJobs[job.id].timeline.length, 2);
     assert.equal((await call('progress', { ...event, profileId: 'other' }, scoped)).code, 400);
     assert.equal((await call('progress', event, 'bad')).code, 401);
+    data.crunchyrollProfileJobs[job.id].timeline[1].text = 'Bela · এডিট পেজ খোলা হয়েছে';
+    await new Promise((resolve, reject) => {
+      const frames = new Set();
+      const timeout = setTimeout(() => reject(Error('Expected two loading frames without worker progress.')), 8000);
+      observeEdit = message => {
+        const frame = message.match(/<pre>([◐◓◑◒] working\.{1,3}  0\/1)\n/);
+        if (!frame || !message.includes('edit opened · Bela')) return;
+        frames.add(frame[1]);
+        if (frames.size < 2) return;
+        clearTimeout(timeout);
+        observeEdit = undefined;
+        resolve();
+      };
+    });
     await call('result', { id: job.id, outcome: 'success', changes: [
       { profileId: 'p1', name: 'Kiro', primary: false }
     ] }, scoped);
     assert.equal(timelineEdits.at(-1)[0], 42);
-    assert.match(timelineEdits.at(-1)[1], /Bela · এডিট পেজ খোলা হয়েছে/);
-    assert.match(timelineEdits.at(-1)[1], /Stock আপডেট হয়েছে/);
+    const receipt = timelineEdits.at(-1)[1];
+    assert.match(receipt, /edit opened · Bela/);
+    const [activity, success] = receipt.split('\n✅ ');
+    assert.doesNotMatch(activity, /\p{Script=Bengali}|working\./u);
+    assert.match(success, /শেষ · ১টি প্রোফাইল বদলানো হয়েছে · Stock আপডেট হয়েছে<\/pre>$/);
+    const editCount = timelineEdits.length;
+    await delay(2200);
+    assert.equal(timelineEdits.length, editCount);
     assert.equal(account.profiles[1].profile, 'Kiro');
     assert.notEqual(account.profiles[1].id, 'p1');
     assert.equal(account.profiles[1].customerId, undefined);
