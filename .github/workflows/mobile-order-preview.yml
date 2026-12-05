@@ -1,0 +1,114 @@
+name: Order workspace mobile verification
+on: [push]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --omit=dev
+      - run: npm run check
+      - run: npm test
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Mobile demo and same-origin embed checks
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory Public >/tmp/eh-preview.log 2>&1 &
+          node <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const fs=require('node:fs');
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            try{
+              const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true});
+              await page.route('https://telegram.org/**',r=>r.fulfill({contentType:'application/javascript',body:'window.Telegram=window.Telegram||{WebApp:{ready(){},expand(){}}};'}));
+              await page.goto('http://127.0.0.1:8765/order-search.html?demo=1');
+              await page.locator('.result').first().waitFor();
+              await page.locator('.tile img').first().waitFor();
+              await page.evaluate(()=>Promise.all([...document.images].map(img=>img.decode())));
+              assert.equal(await page.locator('.result').count(),2);
+              assert.equal(await page.locator('.tile img').count(),2);
+              assert.equal(await page.locator('.result strong').first().evaluate(e=>getComputedStyle(e).fontSize),'18px');
+              assert.equal(await page.locator('.tile img').evaluateAll(xs=>xs.every(x=>x.naturalWidth>0)),true);
+              assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+              fs.mkdirSync('preview',{recursive:true});
+              await page.screenshot({path:'preview/order-search.png',fullPage:true});
+              await page.getByLabel('Sort orders').selectOption('oldest');
+              assert.match(await page.locator('.result').first().innerText(),/YouTube/);
+              await page.locator('.result').first().click();
+              await page.locator('.receipt').waitFor();
+              assert.match(await page.locator('.receipt').innerText(),/YouTube Premium/);
+              assert.match(await page.locator('.receipt').innerText(),/Processing/);
+              assert.match(await page.locator('.receipt').innerText(),/Paid/);
+              await page.screenshot({path:'preview/order-details.png',fullPage:true});
+              await page.locator('#back').click();
+              await page.locator('#q').fill('Crunchyroll');
+              await page.locator('#searchForm button.primary').click();
+              assert.equal(await page.locator('.result').count(),1);
+              await page.setViewportSize({width:320,height:740});
+              await page.locator('.result').first().click();
+              assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+              await page.screenshot({path:'preview/order-details-320.png',fullPage:true});
+              await page.route('http://127.0.0.1:8765/parent.html',r=>r.fulfill({contentType:'text/html',body:'<script>window.Telegram={WebApp:{initData:"test-session",showAlert(){}}};</script><iframe src="/order-search.html?embed=1"></iframe>'}));
+              let observed=false;
+              await page.route('**/api/order-search?*',r=>{assert.equal(r.request().headers()['x-telegram-init-data'],'test-session');observed=true;return r.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,role:'admin',items:[]})})});
+              await page.goto('http://127.0.0.1:8765/parent.html');
+              await page.frameLocator('iframe').getByText('Admin · all authorized orders').waitFor();
+              assert.equal(observed,true);
+              const admin=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true});
+              await admin.route('https://telegram.org/**',r=>r.fulfill({contentType:'application/javascript',body:'window.Telegram={WebApp:{ready(){},expand(){}}};'}));
+              await admin.goto('http://127.0.0.1:8765/order-search.html?demo=1&admin=1');
+              await admin.locator('.result').first().click();
+              await admin.locator('.admin-delivery summary').click();
+              assert.match(await admin.locator('.admin-delivery').innerText(),/demo@example.com/);
+              assert.equal(await admin.locator('.secret-value').first().isVisible(),false);
+              await admin.getByRole('button',{name:'Reveal credentials'}).click();
+              assert.match(await admin.locator('.admin-delivery').innerText(),/1234/);
+              assert.equal(await admin.locator('.admin-delivery').count(),1);
+              await admin.screenshot({path:'preview/admin-delivery.png',fullPage:true});
+              await admin.goto('http://127.0.0.1:8765/order-search.html?demo=1');
+              await admin.locator('.result').first().click();
+              assert.equal(await admin.locator('.admin-delivery').count(),0);
+              assert.equal(await admin.locator('body').innerText().then(t=>t.includes('DEMO-ONLY')),false);
+              await admin.goto('http://127.0.0.1:8765/order-search.html?demo=1&admin=1&delivery=1&order=EH-10485');
+              await admin.locator('.fulfillment-card').waitFor();
+              assert.match(await admin.locator('.fulfillment-card').innerText(),/Assign Stock Profile/);
+              assert.match(await admin.locator('.fulfillment-card').innerText(),/Manual Delivery/);
+              const colors=await admin.locator('.fulfill-chips .chip').evaluateAll(nodes=>nodes.map(n=>({bg:getComputedStyle(n).backgroundColor,ink:getComputedStyle(n).color})));
+              assert.deepEqual(colors,[{bg:'rgb(22, 163, 74)',ink:'rgb(5, 46, 22)'},{bg:'rgb(249, 115, 22)',ink:'rgb(67, 20, 7)'}]);
+              await admin.locator('#back').click();
+              const outline=await admin.locator('#searchView .chip').first().evaluate(n=>({bg:getComputedStyle(n).backgroundColor,ink:getComputedStyle(n).color,border:getComputedStyle(n).borderTopColor}));
+              assert.deepEqual(outline,{bg:'rgba(0, 0, 0, 0)',ink:'rgb(251, 146, 60)',border:'rgb(251, 146, 60)'});
+              await admin.locator('.result').first().click();
+              await admin.locator('.fulfillment-card').waitFor();
+              const logo=await admin.locator('.fulfill-product .tile img').evaluate(img=>({src:img.getAttribute('src'),width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,loaded:img.complete&&img.naturalWidth>0}));
+              assert.equal(logo.src,'/brand/prime-video.svg');assert.ok(logo.loaded);assert.ok(logo.width>=75);assert.ok(logo.width/logo.height>3);
+              await admin.screenshot({path:'preview/customer-delivery.png',fullPage:true});
+              await admin.locator('[data-method="stock"]').click();
+              await admin.locator('[data-stock-choice]').selectOption('0');
+              await admin.locator('.fulfill-send').click();
+              assert.match(await admin.locator('.fulfill-result').innerText(),/Demo delivery completed/);
+              await admin.goto('http://127.0.0.1:8765/order-search.html?demo=1&admin=1&delivery=1&order=EH-10485');
+              await admin.locator('[data-method="manual"]').click();
+              await admin.locator('[data-email]').fill('demo@example.com');
+              await admin.locator('[data-password]').fill('DEMO');
+              await admin.locator('[data-confirm-external]').check();
+              await admin.locator('.fulfill-send').click();
+              assert.match(await admin.locator('.fulfill-result').innerText(),/Demo delivery completed/);
+              await admin.goto('http://127.0.0.1:8765/order-search.html?demo=1&delivery=1&order=EH-10485');
+              await admin.locator('.receipt').waitFor();
+              assert.equal(await admin.locator('.fulfillment-card').count(),0);
+              console.log('Mobile customer fulfillment, both delivery modes, admin-only checks passed.');
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: order-workspace-preview
+          path: preview/
