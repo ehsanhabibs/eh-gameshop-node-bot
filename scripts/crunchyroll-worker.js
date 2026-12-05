@@ -73,6 +73,10 @@ function controller(page) {
     .or(page.getByRole('dialog').filter({ hasText: /\bpin\b/i, visible: true }));
   const profilePicker = text(/^who['’]s going on an adventure\?$/i);
   const profileGate = profilePicker.or(pinPrompt);
+  const signInLabel = /^(?:log|sign)\s*in$/i;
+  const authControls = label => page.getByRole('button', { name: label })
+    .or(page.getByRole('link', { name: label })).or(page.getByRole('menuitem', { name: label }))
+    .filter({ visible: true });
   const signInChallenge = page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"]')
     .filter({ visible: true });
   async function tabRead(operation) {
@@ -312,6 +316,7 @@ function controller(page) {
         if (await count(candidate) !== 1) continue;
         const bounds = await candidate.boundingBox({ timeout: 700 });
         if (!bounds || bounds.width < 1 || bounds.height < 1 || bounds.width > 1600 || bounds.height > 640) continue;
+        if (Math.max(bounds.width, bounds.height) > 20 * Math.min(bounds.width, bounds.height)) continue;
         const image = await candidate.screenshot({ type: 'jpeg', quality: 65, scale: 'css', timeout: 1800,
           mask: [candidate.locator('input, textarea, [contenteditable]')] });
         if (image.length <= 135000) return { deleteMessage, deleteScreenshot: image.toString('base64') };
@@ -369,51 +374,84 @@ function controller(page) {
   async function renewDeleteSession(credentials, renewal = {}, verifiedEmail) {
     if (!renewal.signedOut && !knownLogin(new URL(page.url()))) {
       stopUnless((verifiedEmail || await accountEmail()) === credentials.email, 'ACCOUNT_EMAIL_MISMATCH');
+      renewal.failure = 'CRUNCHYROLL_LOGOUT_PAGE_FAILED';
       await showManage();
       await done.click();
       await profilePicker.waitFor({ timeout: 6000 });
-      const logout = text(/^(?:log|sign) out$/i);
-      stopUnless(await count(logout) === 1, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
-      await logout.click();
-      const signedOut = page.waitForURL(knownLogin, { timeout: 6000 }).then(() => true).catch(() => false);
-      const loginLink = page.getByRole('link', { name: /^(?:log|sign) in$/i }).filter({ visible: true }).first();
-      const signInAvailable = loginLink.waitFor({ timeout: 6000 }).then(() => true).catch(() => false);
-      const confirmed = await Promise.any([signedOut.then(ok => { if (!ok) throw Error(); return ok; }),
-        signInAvailable.then(ok => { if (!ok) throw Error(); return ok; })]).catch(() => false);
+      renewal.failure = 'CRUNCHYROLL_LOGOUT_CONTROL_MISSING';
+      const label = /^(?:log|sign)\s*out$/i;
+      const controls = authControls(label);
+      const logoutText = text(label);
+      await controls.or(logoutText).first().waitFor({ timeout: 5000 });
+      const logout = await count(controls) ? controls.first() : logoutText.first();
+      renewal.failure = 'CRUNCHYROLL_LOGOUT_NOT_CONFIRMED';
+      await logout.click({ timeout: 6000 });
+      const signInControl = authControls(signInLabel).first();
+      let confirmed = await Promise.any([
+        page.waitForURL(knownLogin, { timeout: 6000 }),
+        signInControl.waitFor({ timeout: 6000 })
+      ]).then(() => true, () => false);
       stopUnless(!tabCrashed, 'CHROME_TAB_CRASHED');
-      stopUnless(confirmed, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+      if (!confirmed) {
+        // Some sessions land on the home page with the sign-in link inside a menu.
+        await page.goto(origin + '/account/email', { waitUntil: 'domcontentloaded' });
+        confirmed = await Promise.any([
+          page.waitForURL(knownLogin, { timeout: 5000 }),
+          signInControl.waitFor({ timeout: 5000 })
+        ]).then(() => true, () => false);
+      }
+      stopUnless(!tabCrashed, 'CHROME_TAB_CRASHED');
+      stopUnless(confirmed, 'CRUNCHYROLL_LOGOUT_NOT_CONFIRMED');
     }
     renewal.signedOut = true;
-    await signIn(credentials, () => { renewal.loginSubmitted = true; });
+    await renewal.report?.('signedOut');
+    renewal.failure = 'CRUNCHYROLL_LOGIN_FORM_FAILED';
+    await signIn(credentials, async () => {
+      renewal.failure = 'CRUNCHYROLL_LOGIN_SUBMIT_FAILED';
+      await renewal.report?.('signingIn');
+      renewal.loginSubmitted = true;
+    });
   }
 
   async function signIn(credentials, beforeSubmit = () => {}) {
     const userSelector = 'input[type="email"], input[autocomplete="username"], input[name="email"]';
-    let user = page.locator(userSelector).filter({ visible: true });
-    let password = page.locator('input[type="password"]').filter({ visible: true });
+    const user = page.locator(userSelector).filter({ visible: true });
+    const password = page.locator('input[type="password"]').filter({ visible: true });
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
       await password.waitFor({ timeout: 6000 }).catch(() => {});
       const challenge = /^just a moment/i.test(await tabRead(page.title())) || await count(signInChallenge);
       if (challenge) throw Error('VERIFICATION_REQUIRED');
-      if (knownLogin(new URL(page.url())) && await user.count() === 1 && await password.count() === 1) break;
-      if (attempt === 1) throw Error('MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+      if (knownLogin(new URL(page.url())) && await count(user) === 1 && await count(password) === 1) break;
+      if (attempt === 1) throw Error('CRUNCHYROLL_LOGIN_FORM_MISSING');
       await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
       await delay(750);
     }
-    stopUnless(knownLogin(new URL(page.url())) && await user.count() === 1 && await password.count() === 1,
-      'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
-    const submit = page.getByRole('button', { name: /^(?:log|sign) in$/i }).filter({ visible: true });
-    stopUnless(await submit.count() === 1, 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
-    const safeForm = await password.evaluate(input => {
+    stopUnless(knownLogin(new URL(page.url())) && await count(user) === 1 && await count(password) === 1,
+      'CRUNCHYROLL_LOGIN_FORM_MISSING');
+    const form = password.locator('xpath=ancestor::form[1]');
+    const hasForm = await count(form) === 1;
+    stopUnless(!hasForm || await count(form.locator(userSelector).filter({ visible: true })) === 1,
+      'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
+    const safeForm = await tabRead(password.evaluate(input => {
       if (!input.form) return true;
       return ['https://www.crunchyroll.com', 'https://sso.crunchyroll.com'].includes(new URL(input.form.action, location.href).origin);
-    });
-    stopUnless(safeForm && knownLogin(new URL(page.url())), 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
+    }));
+    stopUnless(safeForm && knownLogin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
     await user.fill(credentials.email);
+    stopUnless(knownLogin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
     await password.fill(credentials.password);
-    stopUnless(knownLogin(new URL(page.url())), 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
-    beforeSubmit();
+    // The site describes the disabled button with an aria-label that replaces "Log In".
+    // Use the submit control in the verified password form after filling the fields.
+    const loginButton = form.locator('button[data-t="login-button"][type="submit"]').filter({ visible: true });
+    const submitByType = form.locator('button[type="submit"], input[type="submit"]').filter({ visible: true });
+    const named = (hasForm ? form : page).getByRole('button', { name: signInLabel }).filter({ visible: true });
+    let submit = loginButton;
+    if (!await count(submit)) submit = await count(submitByType) === 1 ? submitByType : named;
+    stopUnless(await count(submit) === 1 && knownLogin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_SUBMIT_MISSING');
+    await submit.click({ trial: true, timeout: 6000 });
+    await beforeSubmit();
+    stopUnless(knownLogin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
     await submit.click({ timeout: 5000 });
     await page.waitForURL(signedInUrl, { timeout: 12000 }).catch(() => {});
     stopUnless(!tabCrashed, 'CHROME_TAB_CRASHED');
@@ -861,8 +899,11 @@ async function run() {
   const failureCode = (error, fallback) => /^[A-Z][A-Z0-9_]{0,55}$/.test(error?.message || '') ? error.message : fallback;
   const tabFailure = error => chromeCrash(error) || session.hasCrashed() || error.message === 'CHROME_TAB_RECOVERY_FAILED';
 
-  async function renewDeleteLogin(job, credentials, verifiedEmail) {
-    const renewal = {};
+  async function renewDeleteLogin(job, credentials, verifiedEmail, report) {
+    const renewal = { report: async code => {
+      try { await report({ code }); }
+      catch { console.error('PROGRESS_DELIVERY_FAILED', code); }
+    } };
     const options = { avoidProfile: job.targets[0].liveName || job.targets[0].oldName, autoSignIn: false };
     for (let attempt = 0; ; attempt++) {
       try {
@@ -878,7 +919,11 @@ async function run() {
         await session.renewDeleteSession(credentials, renewal, verifiedEmail);
         return await confirmAccount(false, options);
       } catch (error) {
-        if (attempt >= 2 || !tabFailure(error)) throw error;
+        if (tabFailure(error)) {
+          if (attempt < 2) continue;
+          throw Error('CHROME_TAB_RECOVERY_FAILED');
+        }
+        throw Error(failureCode(error, renewal.failure || 'CRUNCHYROLL_REAUTH_FAILED'));
       }
     }
   }
@@ -901,7 +946,7 @@ async function run() {
           const credentials = await post('delete-reauth', { id: job.id, claimId: job.claimId });
           stopUnless(credentials.email === job.email && typeof credentials.password === 'string', 'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
           await report({ code: 'reauthenticating' });
-          verifiedEmail = await renewDeleteLogin(job, credentials, verifiedEmail);
+          verifiedEmail = await renewDeleteLogin(job, credentials, verifiedEmail, report);
           await report({ code: 'reauthenticated' });
           recoveryAttempts = 0;
         } catch (error) {
