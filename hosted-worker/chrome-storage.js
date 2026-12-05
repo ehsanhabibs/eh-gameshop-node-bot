@@ -1,7 +1,8 @@
 'use strict';
 
-const { lstatSync, readdirSync, rmSync, statfsSync } = require('node:fs');
-const { join } = require('node:path');
+const { lstatSync, mkdirSync, readlinkSync, readdirSync, rmSync, statfsSync, symlinkSync } = require('node:fs');
+const { dirname, join } = require('node:path');
+const { tmpdir } = require('node:os');
 
 const caches = ['Cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'GrShaderCache',
   'GraphiteDawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'Media Cache'];
@@ -53,6 +54,28 @@ function clearBrowserCaches(volume, { activeChrome } = {}) {
   }
 }
 
+function redirectBrowserCaches(chrome, temporary) {
+  const destination = join(temporary, 'browser');
+  mkdirSync(destination, { recursive: true, mode: 0o700 });
+  const managedPrefix = join(tmpdir(), 'cr-browser-cache-');
+  for (const name of browserCaches) {
+    const cache = join(chrome, name);
+    const target = join(destination, name);
+    try {
+      const entry = lstatSync(cache);
+      if (entry.isSymbolicLink()) {
+        const existing = readlinkSync(cache);
+        if (!dirname(dirname(existing)).startsWith(managedPrefix) || existing.split('/').at(-1) !== name) continue;
+        rmSync(cache);
+      } else if (entry.isDirectory()) {
+        rmSync(cache, { recursive: true });
+      } else continue;
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    mkdirSync(target, { mode: 0o700 });
+    symlinkSync(target, cache, 'dir');
+  }
+}
+
 function browserStorage(volume, stat = statfsSync) {
   try {
     const { blocks, bavail, bsize } = stat(volume);
@@ -76,4 +99,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { browserStorage, clearBrowserCaches };
+module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches };

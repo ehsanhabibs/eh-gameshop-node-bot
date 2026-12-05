@@ -7,7 +7,7 @@ const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
 const { createChromeComparison } = require('./chrome-comparison');
-const { browserStorage, clearBrowserCaches } = require('./chrome-storage');
+const { browserStorage, clearBrowserCaches, redirectBrowserCaches } = require('./chrome-storage');
 
 const chromeDebugPort = 9222;
 const children = new Set();
@@ -138,6 +138,8 @@ async function main() {
   start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5901', '-forever', '-shared', '-nopw']);
   start('websockify', ['--web', '/usr/share/novnc', '127.0.0.1:6080', '127.0.0.1:5901']);
   process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'cr-browser-cache-'));
+  try { redirectBrowserCaches(chromeDir, process.env.XDG_CACHE_HOME); }
+  catch (error) { console.warn('CHROME_TEMP_CACHE_FAILED', error.code || error.name); }
   const chromeArgs = [
     '--user-data-dir=' + chromeDir, '--disk-cache-dir=' + join(process.env.XDG_CACHE_HOME, 'http'), '--disk-cache-size=33554432',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + chromeDebugPort,
