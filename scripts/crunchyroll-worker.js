@@ -812,7 +812,7 @@ async function run() {
           ? { ...original, reason: 'REAUTH_DELETE_NOT_RETRIED' }
           : retried;
       };
-      if (!once && !draining && pinBridge && expectedEmail === job.email && job.claimId &&
+      if (!once && pinBridge && expectedEmail === job.email && job.claimId &&
           result.reason === 'SITE_DELETE_AUTH_REQUIRED' && result.rejectedDeleteTarget) {
         const original = result;
         try {
