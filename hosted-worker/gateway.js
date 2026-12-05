@@ -215,6 +215,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   function launch(key) {
     if (worker || stoppingWorker || paused || switching || shuttingDown) return;
     clearTimeout(restart);
+    restart = undefined;
     if (desktop() === 'STARTING') {
       status = 'CONNECTING_TO_CHROME';
       restart = setTimeout(() => launch(key), 1000);
@@ -260,7 +261,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     worker.once('close', () => {
       worker = null;
       if (stoppingWorker) { stoppingWorker = false; status = 'STOPPED'; return; }
-      if (!paused && !switching && restartDesktop && /^WORKER_STOPPED CHROME_TAB_(?:CRASHED|RECOVERY_FAILED)$/.test(status)) {
+      if (!paused && !switching && restartDesktop && /^WORKER_STOPPED CHROME_(?:TAB_CRASHED|TAB_RECOVERY_FAILED|DEBUG_CONNECTION_FAILED)$/.test(status)) {
         try {
           const last = fs.existsSync(chromeRecoveryFile) ? Number(fs.readFileSync(chromeRecoveryFile, 'utf8')) : 0;
           if (Date.now() - last > 5 * 60 * 1000) {
@@ -271,7 +272,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           }
         } catch (error) { console.error('Could not restart Chrome:', error.code); }
       }
-      if (!paused && !switching && !shuttingDown && /^WORKER_STOPPED (?:CHECK_CHROME_SESSION_AND_WORKER_SETTINGS|CHROME_TAB_CRASHED|CHROME_TAB_RECOVERY_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
+      if (!paused && !switching && !shuttingDown && /^WORKER_STOPPED (?:CHECK_CHROME_SESSION_AND_WORKER_SETTINGS|CHROME_(?:TAB_CRASHED|TAB_RECOVERY_FAILED|DEBUG_CONNECTION_FAILED|STARTUP_TIMEOUT|NAVIGATION_ERR_[A-Z0-9_]+))$/.test(status)) restart = setTimeout(() => launch(key), 30000);
       else if (/^WORKER_STOPPED WORKER_(?:HTTP_5\d\d|NETWORK_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
       else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'SIGNING_IN_TO_CRUNCHYROLL',
         'CHECKING_CRUNCHYROLL_SIGN_IN', 'WAITING_FOR_CHROME_STORAGE'].includes(status) ||
@@ -282,6 +283,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   function canRefreshSignIn() {
     return Boolean(worker?.connected && !stoppingWorker && !paused && !switching && !shuttingDown &&
       ['WAITING_FOR_CRUNCHYROLL_APPROVAL', 'WAITING_FOR_CRUNCHYROLL_SIGN_IN'].includes(status));
+  }
+  function waitingForProfile() {
+    return Boolean(worker?.connected && !stoppingWorker && !paused && !switching && !shuttingDown &&
+      /^WAITING_FOR_CRUNCHYROLL_(PROFILE|MATCHING_PROFILE|CORRECT_PIN|PIN_FORM|UNLOCKED_PROFILE)$/.test(status));
   }
   function resumeLogin(action) {
     if (!canRefreshSignIn()) return false;
@@ -566,6 +571,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   });
 
   async function resumeSavedKey() {
+    restart = undefined;
     if (paused || switching || shuttingDown || worker) return;
     try {
       const key = readSavedKey();
@@ -585,7 +591,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { 'X-Cr-Profile-Bridge': bridge, 'Content-Type': 'application/json' },
         body: JSON.stringify({ version: workerVersion, after, activeStockId: stockId,
-          waitingForLogin: canRefreshSignIn(), loginReady: status === 'BROWSER_WORKER_READY', handledLogin })
+          waitingForLogin: canRefreshSignIn(), waitingForProfile: waitingForProfile(),
+          loginReady: status === 'BROWSER_WORKER_READY', handledLogin })
       }).catch(() => null);
       if (response?.ok) {
         handledLogin = '';
@@ -620,12 +627,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return;
       }
       if (worker) {
-        if (next.login?.id && (status === 'BROWSER_WORKER_READY' || canRefreshSignIn())) {
+        if (next.login?.id && (status === 'BROWSER_WORKER_READY' || canRefreshSignIn() || waitingForProfile())) {
           if (['approved', 'retry'].includes(next.login.action)) resumeLogin(next.login.action);
           handledLogin = next.login.id;
         }
         return;
       }
+      if (!paused && restart) return;
       fs.rmSync(pausedFile, { force: true });
       paused = false;
       console.log('QUEUE_WOKE_WORKER', stockId);

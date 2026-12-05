@@ -18,7 +18,16 @@ const verificationPath = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:verify-?email|verif
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const signedInUrl = url => url.origin === origin &&
   !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome\/)?(?:login|signin)(?:\/|$)/i.test(url.pathname);
-const chromeCrash = error => /(?:CHROME_TAB_CRASHED|page crashed|target crashed)/i.test(error?.message || '');
+const chromeCrash = error => /CHROME_TAB_CRASHED|page crashed|target crashed|target page, context or browser has been closed|(?:target|session) closed/i.test(error?.message || '');
+
+function startupFailure(error) {
+  if (chromeCrash(error)) return 'CHROME_TAB_CRASHED';
+  if (error?.message?.includes('chromium.connectOverCDP')) return 'CHROME_DEBUG_CONNECTION_FAILED';
+  const networkCode = error?.message?.match(/net::(ERR_[A-Z0-9_]+)/)?.[1];
+  if (networkCode) return 'CHROME_NAVIGATION_' + networkCode;
+  if (error?.name === 'TimeoutError') return 'CHROME_STARTUP_TIMEOUT';
+  return /^[A-Z][A-Z0-9_]+$/.test(error?.message) ? error.message : 'CHECK_CHROME_SESSION_AND_WORKER_SETTINGS';
+}
 
 function stopUnless(condition, code) {
   if (!condition) throw Error(code);
@@ -104,7 +113,9 @@ function controller(page) {
   const needsSignIn = () => !signedInUrl(new URL(page.url()));
   const needsProfile = async () => /^\/account\/email\/?$/.test(new URL(page.url()).pathname)
     ? await count(profileGate) > 0 : await count(pinPrompt) > 0;
-  const waitForProfile = () => profileGate.first().waitFor({ state: 'hidden', timeout: 0 });
+  const waitForProfile = () => profileGate.first().waitFor({ state: 'hidden', timeout: 10000 }).catch(error => {
+    if (error.name !== 'TimeoutError') throw error;
+  });
   async function requiresVerification() {
     stopUnless(!tabCrashed && !page.isClosed(), 'CHROME_TAB_CRASHED');
     const url = new URL(page.url());
@@ -240,11 +251,10 @@ function controller(page) {
       await guard();
       return !await pinPrompt.count() && await profilePicker.count() === 1;
     }
-    const hasRoster = Array.isArray(roster) && roster.length > 0;
-    const candidateNames = hasRoster ? roster : [...new Set(selectionCandidates || [...(pinned || []), ...(names || [])])].slice(0, 5);
-    if (!Array.isArray(roster) || roster.length > 5 || (hasRoster && new Set(roster).size !== roster.length) ||
-        !candidateNames.length || candidateNames.some(name => typeof name !== 'string' || !name) ||
-        !await returnToPicker()) return 'unmatched';
+    if (!Array.isArray(roster) || !await returnToPicker()) return 'unmatched';
+    const hasRoster = roster.length > 0;
+    const candidateNames = [...new Set([...roster, ...(selectionCandidates || []), ...(pinned || []), ...(names || [])])]
+      .filter(name => typeof name === 'string' && name);
     const from = renameReview?.from;
     const to = renameReview?.to;
     const previous = renameReview?.previous;
@@ -261,7 +271,13 @@ function controller(page) {
       if (await selectUnlockedProfile([to])) return 'selected';
       if (!await returnToPicker()) return 'unmatched';
     }
-    const allowed = new Set(candidateNames.filter(name => liveName(name) !== avoidProfile));
+    // The picker is an entry step. Before every mutation the worker still verifies the email and target names.
+    const livePickerNames = allowPartialRoster ? [...new Set(
+      (await page.locator('[data-t="profile-name"]').filter({ visible: true }).allTextContents()).map(name => name.trim())
+    )].filter(Boolean).slice(0, 5) : [];
+    const allowed = new Set([...candidateNames, ...livePickerNames].filter(name => liveName(name) !== avoidProfile));
+    if (livePickerNames.length && await selectUnlockedProfile(livePickerNames.filter(name => name !== avoidProfile))) return 'selected';
+    if (!await returnToPicker()) return 'unmatched';
     let primary;
     if (/^\d{4}$/.test(primaryPin)) {
       const manageButton = text(/^manage profiles$/i);
@@ -931,7 +947,7 @@ async function run() {
     avoidProfile = '', autoSignIn = true, allowPartialRoster = false, loginDeadline = Infinity
   } = {}) {
     let waiting;
-    let attemptedSelection = false;
+    let attemptedProfileOptions;
     let attemptedSignIn = false;
     let pinResult;
     for (;;) {
@@ -961,29 +977,33 @@ async function run() {
             approval = signInError.message === 'VERIFICATION_REQUIRED';
           }
         }
-        if (!signIn && autoSelect && !attemptedSelection) {
-          attemptedSelection = true;
+        if (!signIn && autoSelect) {
           const options = await post('profile-options', {});
-          if (Array.isArray(options.names)) options.names = options.names.filter(name => name !== avoidProfile);
-          if (Array.isArray(options.pinned)) options.pinned = options.pinned.filter(name => name !== avoidProfile);
-          if (Array.isArray(options.selectionCandidates)) options.selectionCandidates = options.selectionCandidates.filter(name => name !== avoidProfile);
-          if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) continue;
-          if (pinBridge && Array.isArray(options.pinned) && Array.isArray(options.roster)) {
-            try {
-              pinResult = await session.selectPinnedProfile({ ...options, allowPartialRoster, avoidProfile }, primaryPin, async profile => {
-                try {
-                  const result = await post('profile-pin', { profile });
-                  return result.pins || result.pin || '';
-                } catch (error) {
-                  if (error.message === 'WORKER_HTTP_404') return [];
-                  throw error;
-                }
-              });
-            } catch (error) {
-              if (error.name !== 'TimeoutError' && !['STOCK_PROFILE_NOT_FOUND_ON_SITE', 'EDIT_TARGET_MISMATCH'].includes(error.message)) throw error;
-              pinResult = 'unmatched';
+          const optionsKey = JSON.stringify(options);
+          if (attemptedProfileOptions !== optionsKey) {
+            attemptedProfileOptions = optionsKey;
+            if (Array.isArray(options.names)) options.names = options.names.filter(name => name !== avoidProfile);
+            if (Array.isArray(options.pinned)) options.pinned = options.pinned.filter(name => name !== avoidProfile);
+            if (Array.isArray(options.selectionCandidates)) options.selectionCandidates = options.selectionCandidates.filter(name => name !== avoidProfile);
+            if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) continue;
+            if (pinBridge && Array.isArray(options.pinned) && Array.isArray(options.roster)) {
+              try {
+                pinResult = await session.selectPinnedProfile({ ...options,
+                  allowPartialRoster: allowPartialRoster || Boolean(expectedEmail), avoidProfile }, primaryPin, async profile => {
+                  try {
+                    const result = await post('profile-pin', { profile });
+                    return result.pins || result.pin || '';
+                  } catch (error) {
+                    if (error.message === 'WORKER_HTTP_404') return [];
+                    throw error;
+                  }
+                });
+              } catch (error) {
+                if (error.name !== 'TimeoutError' && !['STOCK_PROFILE_NOT_FOUND_ON_SITE', 'EDIT_TARGET_MISMATCH'].includes(error.message)) throw error;
+                pinResult = 'unmatched';
+              }
+              if (pinResult === 'selected') continue;
             }
-            if (pinResult === 'selected') continue;
           }
         }
         const status = approval ? 'WAITING_FOR_CRUNCHYROLL_APPROVAL' : signIn ? 'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : autoSelect ?
@@ -1247,7 +1267,7 @@ async function run() {
 
 if (require.main === module) {
   run().then(() => process.exit(0), error => {
-    console.error('WORKER_STOPPED', /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : 'CHECK_CHROME_SESSION_AND_WORKER_SETTINGS');
+    console.error('WORKER_STOPPED', startupFailure(error));
     process.exit(1);
   });
 }
