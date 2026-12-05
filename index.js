@@ -1077,7 +1077,7 @@ const handleCrunchyrollText = crunchyrollStock.mount({
   bot, app, data, stocks, flow: stockFlows, requireAdmin,
   save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages
 });
-require('./lib/youtube-family-invites').mount({
+const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
   app, bot, data, requireAdmin, save: () => saveData({ strict: true }),
   updateParent: updateYoutubeParentStatus, notifyOwner: notifyYoutubeRequestOwner
 });
@@ -1628,6 +1628,7 @@ async function runTicketHoldChecks(){const now=Date.now();for(const t of data.ti
 
 async function startApplication() {
   await connectMongoAndLoad();
+  await youtubeFamilyInvites.initialize().catch(() => console.error('YOUTUBE_FAMILY_MANAGER_NOT_SAVED'));
   if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));
   bot.launch().catch(e => console.error("Telegram bot launch failed:", e.message));
