@@ -110,13 +110,25 @@ function safeCancellationPrompt(prompt, recipient, manager) {
   const emails = value.match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) || [];
   return !emails.some(email => email !== recipient && email !== manager);
 }
+const cancellationQuestion = /^cancel (?:the )?invitation\?$/i;
+function safeYesCancellationPrompt(prompt, recipient, manager) {
+  const lines = String(prompt || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  // The observed Google confirmation reads "Cancel invitation?" with No / Yes.
+  // A generic Yes must never authorize an unrelated Google dialog.
+  return lines.filter(s => cancellationQuestion.test(s)).length === 1 &&
+    safeCancellationPrompt(prompt, recipient, manager);
+}
 function cancellationConfirmation(scope) {
   const role = scope.getByRole('button', { name: cancellationConfirmName }).filter({ visible: true });
   // Google may give the button a different accessible name from its visible label.
   // Match only an actual button, not the dialog heading or a generic Cancel button.
   const text = scope.getByText(cancellationConfirmName).filter({ visible: true })
     .locator('xpath=ancestor-or-self::*[self::button or @role="button"][1]').filter({ visible: true });
-  return { role, text };
+  const yesDialog = scope.filter({ has: scope.page().getByText(cancellationQuestion, { exact: true }).filter({ visible: true }) });
+  const yes = yesDialog.getByRole('button', { name: /^yes$/i }).filter({ visible: true });
+  const yesText = yesDialog.getByText(/^yes$/i).filter({ visible: true })
+    .locator('xpath=ancestor-or-self::*[self::button or @role="button"][1]').filter({ visible: true });
+  return { role, text, yes, yesText };
 }
 // Only revoke a pending invitation, never remove an accepted family member.
 async function cancelInvite(page, manager, recipient) {
@@ -153,28 +165,30 @@ async function cancelInvite(page, manager, recipient) {
     trace('FIRST_CLICK_DONE');
     stage = 'CONFIRMATION';
     const confirmDialog = page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({ visible: true });
-    const { role, text } = cancellationConfirmation(confirmDialog);
-    await success.or(role).or(text).first().waitFor({ timeout: 12000 });
+    const { role, text, yes, yesText } = cancellationConfirmation(confirmDialog);
+    await success.or(role).or(text).or(yes).or(yesText).first().waitFor({ timeout: 12000 });
     if (await success.count() !== 1) {
       if (!trustedFamilyPage(page) || await confirmDialog.count() !== 1) {
         trace('CONFIRM_DIALOG_UNVERIFIED');
         return failure('CANCEL_RESULT_UNKNOWN', 'review');
       }
-      const roleCount = await role.count(), textCount = await text.count();
-      // If both matches exist they must refer to the same actual button.
-      const confirm = roleCount === 1 && textCount <= 1 && (!textCount || await role.or(text).count() === 1) ? role :
-        roleCount === 0 && textCount === 1 ? text : null;
+      const explicit = role.or(text), affirmative = yes.or(yesText);
+      const explicitCount = await explicit.count(), affirmativeCount = await affirmative.count();
+      const useYes = explicitCount === 0 && affirmativeCount === 1;
+      // Never guess between multiple buttons. The bare Yes is allowed only
+      // inside the exact invitation-cancellation dialog after target verification.
+      const confirm = explicitCount === 1 && affirmativeCount === 0 ? explicit : useYes ? affirmative : null;
       if (!confirm || !await confirm.isEnabled()) {
         trace('CONFIRM_CONTROL_UNVERIFIED');
         return failure('CANCEL_RESULT_UNKNOWN', 'review');
       }
       const prompt = await confirmDialog.innerText();
-      if (!safeCancellationPrompt(prompt, recipient, manager)) {
+      if (!safeCancellationPrompt(prompt, recipient, manager) || (useYes && !safeYesCancellationPrompt(prompt, recipient, manager))) {
         trace('CONFIRM_PROMPT_UNVERIFIED');
         return failure('CANCEL_RESULT_UNKNOWN', 'review');
       }
       stage = 'CONFIRM_CLICK';
-      trace('CONFIRM_CONTROL_VERIFIED');
+      trace(useYes ? 'YES_CONTROL_VERIFIED' : 'CONFIRM_CONTROL_VERIFIED');
       await confirm.click({ timeout: 5000 });
       trace('CONFIRM_CLICK_DONE');
       stage = 'SUCCESS_MESSAGE';
@@ -304,4 +318,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt };
+module.exports = { invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt };
