@@ -227,6 +227,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });
     const output = line => {
+      if (/^YOUTUBE_FAMILY_INVITE_CONTROL role=\d+ text=\d+ disabled=(?:true|false)$/.test(line)) return console.log(line);
       if (!/^YOUTUBE_FAMILY_[A-Z0-9_]+$/.test(line)) return;
       if (/^YOUTUBE_FAMILY_(?:WAITING_FOR_GOOGLE_SIGN_IN|WAITING_FOR_MANAGER_VERIFICATION|WORKER_READY|WORKER_START_FAILED)$/.test(line)) {
         familyStatus = line.slice('YOUTUBE_FAMILY_'.length);

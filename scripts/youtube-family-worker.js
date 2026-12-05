@@ -31,13 +31,21 @@ async function invite(page, manager, recipient) {
     const exactEmail = () => page.getByText(recipient, { exact: true }).filter({ visible: true });
     if (await exactEmail().count()) return failure('RECIPIENT_ALREADY_LISTED', 'review');
 
-    const inviteName = /^(?:send invitations?(?:\s*\(\d+\s+left\))?|invite (?:a new member|family member(?:s)?|someone)|add family member)$/i;
-    const invite = page.getByRole('button', { name: inviteName }).or(page.getByRole('link', { name: inviteName }))
+    const inviteName = /^(?:[+＋]\s*)?(?:send invitations?(?:\s*\(\d+\s+left\))?|invite (?:a new member|family member(?:s)?|someone)|add family member)$/i;
+    const byRole = page.getByRole('button', { name: inviteName }).or(page.getByRole('link', { name: inviteName }))
       .filter({ visible: true });
-    await invite.first().waitFor({ timeout: 8000 }).catch(error => {
+    const byText = page.getByText(inviteName).filter({ visible: true });
+    await byRole.or(byText).first().waitFor({ timeout: 8000 }).catch(error => {
       if (error.name !== 'TimeoutError') throw error;
     });
-    if (await invite.count() !== 1 || !await invite.isEnabled()) return failure('GOOGLE_INVITE_UNAVAILABLE');
+    const [roleCount, textCount] = await Promise.all([byRole.count(), byText.count()]);
+    const invite = roleCount === 1 ? byRole : textCount === 1 ? byText : null;
+    const control = invite?.locator('xpath=ancestor-or-self::*[self::button or self::a or @role="button" or @role="link" or @aria-disabled][1]');
+    const disabled = control && await control.count() === 1 && !await control.isEnabled();
+    if (!invite || disabled) {
+      console.warn('YOUTUBE_FAMILY_INVITE_CONTROL', `role=${roleCount}`, `text=${textCount}`, `disabled=${Boolean(disabled)}`);
+      return failure('GOOGLE_INVITE_UNAVAILABLE');
+    }
     await invite.click();
     if (!trustedFamilyPage(page)) return failure('GOOGLE_APPROVAL_REQUIRED');
     const inputs = page.locator('input[type=email], input[placeholder*="email" i], input[aria-label*="email" i]').filter({ visible: true });
