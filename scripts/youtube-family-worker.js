@@ -99,6 +99,54 @@ async function invite(page, manager, recipient) {
   }
 }
 
+// Only revoke a pending invitation, never remove an accepted family member.
+async function cancelInvite(page, manager, recipient) {
+  let attempted = false;
+  const address = () => page.getByText(recipient, { exact: true }).filter({ visible: true });
+  const cancelName = /^cancel (?:the )?invit(?:e|ation)$/i;
+  const successName = /^(?:(?:the |your )?invitation (?:has been )?cancell?ed|you(?:'ve| have) cancell?ed (?:the |your )?invitation)[.!]?$/i;
+  const success = page.getByText(successName).filter({ visible: true });
+  try {
+    if (!await verifyManager(page, manager)) return failure('MANAGER_NOT_VERIFIED');
+    await address().first().waitFor({ timeout: 8000 }).catch(() => {});
+    if (await address().count() !== 1) return failure('CANCEL_TARGET_NOT_UNIQUE');
+    const entry = address().locator('xpath=ancestor-or-self::*[self::a or self::button or @role="link" or @role="button"][1]');
+    await (await entry.count() === 1 ? entry : address()).click({ timeout: 5000 });
+    const dialog = page.getByRole('dialog').filter({ has: address(), visible: true });
+    const main = page.locator('main, [role="main"]').filter({ has: address(), visible: true });
+    const controls = scope => scope.getByRole('button', { name: cancelName }).or(scope.getByRole('link', { name: cancelName })).filter({ visible: true });
+    await page.getByRole('button', { name: cancelName }).or(page.getByRole('link', { name: cancelName })).filter({ visible: true }).first().waitFor({ timeout: 6000 }).catch(() => {});
+    if (!await verifyManager(page, manager)) return failure('MANAGER_NOT_VERIFIED');
+    if (await address().count() !== 1) return failure('CANCEL_TARGET_NOT_UNIQUE');
+    const scope = await dialog.count() === 1 ? dialog : await main.count() === 1 ? main : null;
+    if (!scope) return failure('CANCEL_TARGET_NOT_VERIFIED');
+    const emails = (await scope.innerText()).toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) || [];
+    if (!emails.includes(recipient) || emails.some(email => email !== recipient && email !== manager)) return failure('CANCEL_TARGET_NOT_VERIFIED');
+    const cancel = controls(scope);
+    if (await cancel.count() !== 1 || !await cancel.isEnabled()) return failure('PENDING_INVITE_NOT_VERIFIED');
+    // An explicit Cancel invitation control in the verified recipient's detail is required.
+    attempted = true;
+    await cancel.click({ timeout: 5000 });
+    const confirmDialog = page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({ visible: true });
+    const confirm = confirmDialog.getByRole('button', { name: /^(?:yes,?\s*)?cancel (?:the )?invit(?:e|ation)$|^yes,?\s*cancel$/i }).filter({ visible: true });
+    await success.or(confirm).first().waitFor({ timeout: 8000 });
+    if (await success.count() !== 1) {
+      if (!trustedFamilyPage(page) || await confirmDialog.count() !== 1 || await confirm.count() !== 1 || !await confirm.isEnabled()) return failure('CANCEL_RESULT_UNKNOWN', 'review');
+      const prompt = (await confirmDialog.innerText()).toLowerCase();
+      if (!/invit(?:e|ation)/i.test(prompt) || /remove (?:a |the )?member/i.test(prompt)) return failure('CANCEL_RESULT_UNKNOWN', 'review');
+      const confirmEmails = prompt.match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) || [];
+      if (confirmEmails.some(email => email !== recipient && email !== manager)) return failure('CANCEL_RESULT_UNKNOWN', 'review');
+      await confirm.click({ timeout: 5000 });
+      await success.first().waitFor({ timeout: 12000 });
+    }
+    if (!trustedFamilyPage(page) || await success.count() !== 1) return failure('CANCEL_RESULT_UNKNOWN', 'review');
+    await dismissInviteConfirmation(page, success);
+    return { outcome: 'cancelled' };
+  } catch {
+    return attempted ? failure('CANCEL_RESULT_UNKNOWN', 'review') : failure('CANCEL_PAGE_UNAVAILABLE');
+  }
+}
+
 async function main() {
   const manager = process.env.YOUTUBE_FAMILY_MANAGER_EMAIL?.trim().toLowerCase();
   const token = process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
@@ -178,13 +226,14 @@ async function main() {
       waiting = 'ready';
       if (draining || stopped) break;
       busy = true;
-      const { job } = await post('claim');
+      const { job } = await post('claim', { supportsCancel: true });
       if (job) {
         if (hosted) process.send('family-job-started');
         let outcome;
         try {
           await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
-          outcome = await invite(page, manager, job.email);
+          outcome = job.action === 'cancel' ? await cancelInvite(page, manager, job.email) :
+            job.action === undefined || job.action === 'invite' ? await invite(page, manager, job.email) : failure('UNKNOWN_JOB_ACTION');
         } catch { outcome = failure('GOOGLE_PAGE_UNAVAILABLE'); }
         result = { id: job.id, claim: job.claim, ...outcome };
         await post('result', result);
@@ -209,4 +258,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { invite, verifyManager };
+module.exports = { invite, cancelInvite, verifyManager };
