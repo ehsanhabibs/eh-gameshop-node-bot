@@ -594,6 +594,10 @@ test('stock button and /rep share the current email and wait for verified worker
     }
     assert.deepEqual((await dispatch({ activeStockId: account.id, waitingForLogin: true,
       handledLogin: login.login.id })).body, { stockId: secondAccount.id, key: second });
+    assert.deepEqual((await dispatch({ activeStockId: account.id, waitingForProfile: true })).body,
+      { stockId: secondAccount.id, key: second });
+    await action('crrep:status:STK-0400');
+    assert.match(messages.at(-1)[0], /Chrome-এ এই অ্যাকাউন্টের একটি প্রোফাইল বেছে নিতে হবে/);
     assert.equal((await call('claim', { ...currentWorker, hosted: true }, scoped, bridge)).body.job.email, account.email);
     secondAccount.status = 'Archived';
     const stale = Object.values(data.crunchyrollProfileJobs).findLast(job => job.stockId === secondAccount.id);
