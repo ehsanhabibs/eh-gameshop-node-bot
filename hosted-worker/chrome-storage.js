@@ -5,7 +5,7 @@ const { dirname, join } = require('node:path');
 const { tmpdir } = require('node:os');
 
 const caches = ['Cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'GrShaderCache',
-  'GraphiteDawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'Media Cache'];
+  'GraphiteDawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'DawnCache', 'WebGPUCache', 'Media Cache'];
 const browserCaches = ['Crash Reports', 'Crashpad', 'BrowserMetrics', 'component_crx_cache',
   'extensions_crx_cache', 'OptimizationHints', 'optimization_guide_model_store', 'OnDeviceHeadSuggestModel'];
 const MiB = 1024 * 1024;
@@ -54,25 +54,36 @@ function clearBrowserCaches(volume, { activeChrome } = {}) {
   }
 }
 
+// Move only disposable, known cache directories out of the persistent profile.
+// Cookies, Local Storage, IndexedDB, Sessions and other account state remain on /data.
 function redirectBrowserCaches(chrome, temporary) {
-  const destination = join(temporary, 'browser');
-  mkdirSync(destination, { recursive: true, mode: 0o700 });
   const managedPrefix = join(tmpdir(), 'cr-browser-cache-');
-  for (const name of browserCaches) {
-    const cache = join(chrome, name);
-    const target = join(destination, name);
-    try {
-      const entry = lstatSync(cache);
-      if (entry.isSymbolicLink()) {
-        const existing = readlinkSync(cache);
-        if (!dirname(dirname(existing)).startsWith(managedPrefix) || existing.split('/').at(-1) !== name) continue;
-        rmSync(cache);
-      } else if (entry.isDirectory()) {
-        rmSync(cache, { recursive: true });
-      } else continue;
-    } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    mkdirSync(target, { mode: 0o700 });
-    symlinkSync(target, cache, 'dir');
+  function redirect(source, destination, names) {
+    mkdirSync(destination, { recursive: true, mode: 0o700 });
+    for (const name of names) {
+      const cache = join(source, name);
+      const target = join(destination, name);
+      try {
+        const entry = lstatSync(cache);
+        if (entry.isSymbolicLink()) {
+          const existing = readlinkSync(cache);
+          if (!dirname(dirname(existing)).startsWith(managedPrefix) || existing.split('/').at(-1) !== name) continue;
+          rmSync(cache);
+        } else if (entry.isDirectory()) {
+          rmSync(cache, { recursive: true });
+        } else continue;
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      mkdirSync(target, { recursive: true, mode: 0o700 });
+      symlinkSync(target, cache, 'dir');
+    }
+  }
+  redirect(chrome, join(temporary, 'browser'), browserCaches);
+  redirect(chrome, join(temporary, 'root-profile'), caches);
+  // Chrome creates Default on first launch; safely redirect it on subsequent starts.
+  const profiles = readdirSync(chrome, { withFileTypes: true }).filter(entry => entry.isDirectory() &&
+    /^(?:Default|Profile \d+|Guest Profile|System Profile)$/.test(entry.name));
+  for (const profile of profiles) {
+    redirect(join(chrome, profile.name), join(temporary, 'profiles', profile.name), caches);
   }
 }
 
