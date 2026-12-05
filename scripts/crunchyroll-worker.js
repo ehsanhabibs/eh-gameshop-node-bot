@@ -12,7 +12,9 @@ const isRemove = mode => mode === 'remove' || mode === 'remove-live';
 const createProgress = () => ({ added: new Map(), removed: new Map(), renamed: new Map(), completed: new Map() });
 const loginOrigin = 'https://sso.crunchyroll.com';
 const loginPath = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome\/)?(?:login|signin)\/?$/i;
-const knownLogin = url => [origin, loginOrigin].includes(url.origin) && loginPath.test(url.pathname);
+const authOrigin = url => [origin, loginOrigin].includes(url.origin);
+const knownLogin = url => authOrigin(url) && loginPath.test(url.pathname);
+const verificationPath = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:verify-?email|verify-?device|device-verification|security-verification|mfa)(?:\/|$)/i;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const signedInUrl = url => url.origin === origin &&
   !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome\/)?(?:login|signin)(?:\/|$)/i.test(url.pathname);
@@ -38,7 +40,7 @@ async function openChrome(environment) {
   }
   const browser = await chromium.connectOverCDP(address, { timeout: 60000 });
   const crunchyrollTabs = () => browser.contexts().flatMap(context => context.pages())
-    .filter(page => new URL(page.url()).origin === origin);
+    .filter(page => authOrigin(new URL(page.url())));
   let tabs = crunchyrollTabs();
   if (hostedPort) {
     for (let i = 0; i < 20 && tabs.length === 0; i++) {
@@ -83,7 +85,10 @@ function controller(page) {
     .or(page.getByRole('link', { name: label })).or(page.getByRole('menuitem', { name: label }))
     .filter({ visible: true });
   const signInChallenge = page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"]')
-    .filter({ visible: true });
+    .filter({ visible: true })
+    .or(text(/^(verify you are human|performing security verification|automated browser detected)$/i));
+  const emailApproval = text(/^(?:check your (?:email|inbox)(?: for .+)?|verify your email(?: address)?|approve (?:this|the) (?:sign-in|login))[.!]?$/i);
+  const approvalComplete = text(/^(?:your )?(?:email(?: address)?|device) (?:has been |is )?(?:successfully )?(?:verified|approved)[.!]?$/i);
   async function tabRead(operation) {
     let timer;
     const deadline = new Promise((_resolve, reject) => {
@@ -100,14 +105,22 @@ function controller(page) {
   const needsProfile = async () => /^\/account\/email\/?$/.test(new URL(page.url()).pathname)
     ? await count(profileGate) > 0 : await count(pinPrompt) > 0;
   const waitForProfile = () => profileGate.first().waitFor({ state: 'hidden', timeout: 0 });
-  const waitForSignIn = () => page.waitForURL(signedInUrl, { timeout: 0 });
+  async function requiresVerification() {
+    stopUnless(!tabCrashed && !page.isClosed(), 'CHROME_TAB_CRASHED');
+    const url = new URL(page.url());
+    if (!authOrigin(url)) return false;
+    if (/^just a moment/i.test(await tabRead(page.title())) || await count(signInChallenge)) return true;
+    if (verificationPath.test(url.pathname)) return !await count(approvalComplete);
+    return (url.origin === loginOrigin || knownLogin(url)) && await count(emailApproval) > 0;
+  }
+  async function refreshSignIn() {
+    stopUnless(authOrigin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+  }
 
   async function guard() {
-    stopUnless(!tabCrashed && !page.isClosed(), 'CHROME_TAB_CRASHED');
+    stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
     stopUnless(!needsSignIn(), 'SIGN_IN_REQUIRED');
-    stopUnless(!/^just a moment/i.test(await tabRead(page.title())) &&
-      !await count(text(/^(verify you are human|performing security verification|automated browser detected)$/i)),
-    'VERIFICATION_REQUIRED');
   }
   async function open(route) {
     await guard();
@@ -454,10 +467,10 @@ function controller(page) {
     const user = page.locator(userSelector).filter({ visible: true });
     const password = page.locator('input[type="password"]').filter({ visible: true });
     for (let attempt = 0; attempt < 2; attempt++) {
+      stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
       if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
       await password.waitFor({ timeout: 6000 }).catch(() => {});
-      const challenge = /^just a moment/i.test(await tabRead(page.title())) || await count(signInChallenge);
-      if (challenge) throw Error('VERIFICATION_REQUIRED');
+      stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
       if (knownLogin(new URL(page.url())) && await count(user) === 1 && await count(password) === 1) break;
       if (attempt === 1) throw Error('CRUNCHYROLL_LOGIN_FORM_MISSING');
       await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
@@ -489,10 +502,13 @@ function controller(page) {
     await beforeSubmit();
     stopUnless(knownLogin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
     await submit.click({ timeout: 5000 });
-    await page.waitForURL(signedInUrl, { timeout: 12000 }).catch(() => {});
-    stopUnless(!tabCrashed, 'CHROME_TAB_CRASHED');
-    stopUnless(!await count(signInChallenge), 'VERIFICATION_REQUIRED');
-    stopUnless(signedInUrl(new URL(page.url())), 'CRUNCHYROLL_SIGN_IN_NOT_COMPLETED');
+    const deadline = Date.now() + 12000;
+    do {
+      stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
+      if (!needsSignIn()) return;
+      await delay(500);
+    } while (Date.now() < deadline);
+    throw Error('CRUNCHYROLL_SIGN_IN_NOT_COMPLETED');
   }
 
   async function renameProfiles(job, emit, progress) {
@@ -826,7 +842,8 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn, waitForProfile, waitForSignIn, selectUnlockedProfile, captureBrowserView,
+  return { accountEmail, checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn,
+    waitForProfile, requiresVerification, refreshSignIn, selectUnlockedProfile, captureBrowserView,
     selectPinnedProfile, hasCrashed: () => tabCrashed };
 }
 
@@ -853,7 +870,9 @@ async function run() {
   const expectedEmail = scopedEmail(token);
   let draining = false;
   let claimOrJobInProgress = false;
+  let signInRefreshRequested = false;
   if (process.connected) process.on('message', message => {
+    if (message === 'refresh-sign-in') signInRefreshRequested = true;
     if (message !== 'drain') return;
     draining = true;
     // A claim in flight may already have reserved a job. Finish reporting its outcome first.
@@ -876,7 +895,27 @@ async function run() {
   let session = controller(page);
   const once = process.argv.includes('--once');
   const autoSelect = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT && !once);
-  async function confirmAccount(waitForUser = true, { avoidProfile = '', autoSignIn = true, allowPartialRoster = false } = {}) {
+  async function waitForSignIn(deadline) {
+    for (;;) {
+      stopUnless(!draining && Date.now() < deadline, 'VERIFICATION_REQUIRED');
+      if (signInRefreshRequested) {
+        signInRefreshRequested = false;
+        try {
+          await session.refreshSignIn();
+          return true;
+        } catch (error) {
+          if (session.hasCrashed() || chromeCrash(error)) throw error;
+          console.warn('SIGN_IN_REFRESH_FAILED');
+          return false;
+        }
+      }
+      if (!await session.requiresVerification() && !session.needsSignIn()) return false;
+      await delay(1000);
+    }
+  }
+  async function confirmAccount(waitForUser = true, {
+    avoidProfile = '', autoSignIn = true, allowPartialRoster = false, loginDeadline = Infinity
+  } = {}) {
     let waiting;
     let attemptedSelection = false;
     let attemptedSignIn = false;
@@ -886,12 +925,15 @@ async function run() {
         const email = await session.accountEmail();
         if (process.connected) process.send({ type: 'account', email: maskEmail(email) });
         stopUnless(!expectedEmail || email === expectedEmail, 'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
+        signInRefreshRequested = false;
         return email;
       } catch (error) {
-        if (once || !['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED'].includes(error.message)) throw error;
-        const signIn = error.message === 'SIGN_IN_REQUIRED';
-        if (signIn && autoSignIn && autoSelect && pinBridge && !attemptedSignIn) {
+        if (once || !['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED', 'VERIFICATION_REQUIRED'].includes(error.message)) throw error;
+        let approval = error.message === 'VERIFICATION_REQUIRED';
+        const signIn = error.message !== 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED';
+        if (signIn && !approval && autoSignIn && autoSelect && pinBridge && !attemptedSignIn) {
           attemptedSignIn = true;
+          console.log('SIGNING_IN_TO_CRUNCHYROLL');
           try {
             const credentials = await post('session-login', { email: expectedEmail });
             stopUnless(credentials.email === expectedEmail && typeof credentials.password === 'string',
@@ -901,7 +943,8 @@ async function run() {
             allowPartialRoster = true;
             continue;
           } catch (signInError) {
-            if (chromeCrash(signInError) || session.hasCrashed() || signInError.message === 'VERIFICATION_REQUIRED') throw signInError;
+            if (chromeCrash(signInError) || session.hasCrashed()) throw signInError;
+            approval = signInError.message === 'VERIFICATION_REQUIRED';
           }
         }
         if (!signIn && autoSelect && !attemptedSelection) {
@@ -929,16 +972,22 @@ async function run() {
             if (pinResult === 'selected') continue;
           }
         }
-        const status = signIn ? 'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : autoSelect ?
+        const status = approval ? 'WAITING_FOR_CRUNCHYROLL_APPROVAL' : signIn ? 'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : autoSelect ?
           ({ rejected: 'WAITING_FOR_CRUNCHYROLL_CORRECT_PIN', form: 'WAITING_FOR_CRUNCHYROLL_PIN_FORM',
             unmatched: 'WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE' }[pinResult] || 'WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE') :
           'WAITING_FOR_CRUNCHYROLL_PROFILE';
-        if (!waitForUser) throw Error(signIn ? 'SIGN_IN_REQUIRED' : 'CHROME_RECOVERY_PROFILE_REQUIRED');
+        if (!waitForUser || (!signIn && Number.isFinite(loginDeadline))) {
+          throw Error(approval ? 'VERIFICATION_REQUIRED' : signIn ? 'SIGN_IN_REQUIRED' : 'CHROME_RECOVERY_PROFILE_REQUIRED');
+        }
         ready = false;
         if (waiting !== status) console.log(status);
         waiting = status;
-        if (signIn) await session.waitForSignIn();
-        else await session.waitForProfile();
+        if (signIn) {
+          const refreshed = await waitForSignIn(loginDeadline);
+          allowPartialRoster ||= attemptedSignIn || approval;
+          if (refreshed) attemptedSignIn = false;
+          waiting = '';
+        } else await session.waitForProfile();
         await delay(500);
       }
     }
@@ -991,6 +1040,11 @@ async function run() {
         if (tabFailure(error)) {
           if (attempt < 2) continue;
           throw Error('CHROME_TAB_RECOVERY_FAILED');
+        }
+        if (error.message === 'VERIFICATION_REQUIRED') {
+          await renewal.report('waitingApproval');
+          return confirmAccount(true, { ...options, autoSignIn: true, allowPartialRoster: true,
+            loginDeadline: Date.now() + 5 * 60 * 1000 });
         }
         throw Error(failureCode(error, renewal.failure || 'CRUNCHYROLL_REAUTH_FAILED'));
       }

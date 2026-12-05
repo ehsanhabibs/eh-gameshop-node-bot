@@ -170,13 +170,14 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (!stoppingWorker) {
         if (line.startsWith('WAITING_FOR_CRUNCHYROLL_')) chromeEmail = '';
-        if (line === 'BROWSER_WORKER_READY' || /^WAITING_FOR_CRUNCHYROLL_[A-Z_]+$/.test(line)) status = line;
+        if (line === 'BROWSER_WORKER_READY' || line === 'SIGNING_IN_TO_CRUNCHYROLL' ||
+          /^WAITING_FOR_CRUNCHYROLL_[A-Z_]+$/.test(line)) status = line;
         else if (line === 'WAITING_FOR_CHROME_STORAGE') status = line;
         else if (/^WORKER_STOPPED [A-Z0-9_]+$/.test(line)) status = line;
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
         else if (line === 'RECOVERING_CHROME_TAB' && status !== 'CHROME_PROFILE_REVIEW') status = line;
       }
-      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|SIGNING_IN_TO_CRUNCHYROLL|SIGN_IN_REFRESH_FAILED|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
     };
     createInterface({ input: worker.stdout }).on('line', output);
     createInterface({ input: worker.stderr }).on('line', output);
@@ -201,9 +202,15 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (!paused && !switching && !shuttingDown && /^WORKER_STOPPED (?:CHECK_CHROME_SESSION_AND_WORKER_SETTINGS|CHROME_TAB_CRASHED|CHROME_TAB_RECOVERY_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
       else if (/^WORKER_STOPPED WORKER_(?:HTTP_5\d\d|NETWORK_FAILED)$/.test(status)) restart = setTimeout(() => launch(key), 30000);
-      else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'WAITING_FOR_CHROME_STORAGE'].includes(status) ||
+      else if (['BROWSER_WORKER_READY', 'CONNECTING_TO_CHROME', 'SIGNING_IN_TO_CRUNCHYROLL',
+        'CHECKING_CRUNCHYROLL_SIGN_IN', 'WAITING_FOR_CHROME_STORAGE'].includes(status) ||
         status.startsWith('WAITING_FOR_CRUNCHYROLL_')) status = 'WORKER_STOPPED';
     });
+  }
+
+  function canRefreshSignIn() {
+    return Boolean(worker?.connected && !stoppingWorker && !paused && !switching && !shuttingDown &&
+      ['WAITING_FOR_CRUNCHYROLL_APPROVAL', 'WAITING_FOR_CRUNCHYROLL_SIGN_IN'].includes(status));
   }
 
   function statusInfo(key) {
@@ -219,7 +226,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       RECOVERING_CHROME_TAB: 'Crunchyroll পেজ ক্র্যাশ করেছে। Chrome নতুন করে পেজ খুলছে।',
       WAITING_FOR_CHROME_STORAGE: 'Chrome-এর স্টোরেজে জায়গা কম। জায়গা না হওয়া পর্যন্ত কিউয়ের কাজ নেওয়া বন্ধ আছে।',
       CHROME_PROFILE_REVIEW: 'কাজের ফল যাচাই বাকি। Telegram-এ কাজের অবস্থা দেখে Crunchyroll-এর সাথে মিলিয়ে নাও।',
-      WAITING_FOR_CRUNCHYROLL_SIGN_IN: 'এই Stock-এর Chrome-এ Crunchyroll লগইন বাকি। Chrome ডেস্কটপ খুলে এই Stock-এর ইমেইল দিয়ে লগইন করো।',
+      SIGNING_IN_TO_CRUNCHYROLL: 'View Stock-এর সেভ করা পাসওয়ার্ড দিয়ে Crunchyroll-এ লগইন হচ্ছে।',
+      WAITING_FOR_CRUNCHYROLL_SIGN_IN: 'লগইন এখনও শেষ হয়নি। View Stock-এ পাসওয়ার্ড আপডেট করলে নিচের বাটন দিয়ে আবার চেষ্টা করো।',
+      WAITING_FOR_CRUNCHYROLL_APPROVAL: 'Crunchyroll যাচাই চাইছে। মেইলে অনুমোদন দাও বা Chrome-এ দেখানো যাচাই শেষ করো। তারপর নিচের বাটন চাপো।',
+      CHECKING_CRUNCHYROLL_SIGN_IN: 'Chrome রিফ্রেশ করে লগইন মিলিয়ে দেখা হচ্ছে।',
       'WORKER_STOPPED CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY': 'Chrome-এ অন্য Crunchyroll অ্যাকাউন্ট খোলা। এই Stock-এর ইমেইল দিয়ে Crunchyroll-এ ঢুকে Start runner চাপো।',
       'WORKER_STOPPED KEEP_ONE_CRUNCHYROLL_TAB': 'Chrome ডেস্কটপে একটি Crunchyroll ট্যাব খোলা রাখো।',
       'WORKER_STOPPED VERIFICATION_REQUIRED': 'Chrome ডেস্কটপে Crunchyroll-এর যাচাই অপেক্ষায় আছে।',
@@ -235,7 +245,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const storageText = space ? space.freeMiB + ' / ' + space.totalMiB + ' MiB খালি' : 'যাচাই হয়নি';
     return { status, detail, stockId, chromeEmail, storageText, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       canStart: !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
-      canStop: !paused && !switching && Boolean(worker) && !stoppingWorker };
+      canStop: !paused && !switching && Boolean(worker) && !stoppingWorker, canRefreshSignIn: canRefreshSignIn(),
+      signInButton: status === 'WAITING_FOR_CRUNCHYROLL_APPROVAL' ?
+        'অনুমোদন দিয়েছি · লগইন আবার যাচাই করো' : 'লগইন আবার চেষ্টা করো' };
   }
 
   function sessionCookie(res, id) {
@@ -350,6 +362,16 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if (statusInfo().canStop) stopRunner();
         return redirect(res);
       }
+      if (route === '/refresh-sign-in' && req.method === 'POST') {
+        if (!canRefreshSignIn()) return redirect(res);
+        const runningWorker = worker;
+        const waitingStatus = status;
+        status = 'CHECKING_CRUNCHYROLL_SIGN_IN';
+        runningWorker.send('refresh-sign-in', error => {
+          if (error && worker === runningWorker && status === 'CHECKING_CRUNCHYROLL_SIGN_IN') status = waitingStatus;
+        });
+        return redirect(res);
+      }
       if (route === '/switch' && req.method === 'POST') {
         if (!session.admin) return login(res, 401);
         if (!restartDesktop || switching || shuttingDown) return redirect(res);
@@ -404,6 +426,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             (comparison.status() === 'failed' ? '<p>টেস্ট Chrome খোলা যায়নি।</p>' : '') : '') +
           '<form id="start-worker" method="post" action="/start"' + (info.canStart ? '' : ' hidden') + '><button>Start runner</button></form>' +
           '<form id="stop-worker" method="post" action="/stop"' + (info.canStop ? '' : ' hidden') + '><button>Stop runner</button></form>' +
+          '<form id="refresh-sign-in" method="post" action="/refresh-sign-in"' + (info.canRefreshSignIn ? '' : ' hidden') +
+          '><button id="refresh-sign-in-button">' + info.signInButton + '</button></form>' +
           (session.admin ? '<form id="switch-account" method="post" action="/switch">' +
             '<label>Crunchyroll ইমেইল<input name="email" type="email" autocomplete="email" required maxlength="254"></label>' +
             '<button>এই অ্যাকাউন্টের Chrome খোলো</button></form>' :
@@ -414,6 +438,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           'document.getElementById("chrome-storage").textContent=s.storageText;' +
           'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=!s.canStart;' +
           'document.getElementById("stop-worker").hidden=!s.canStop;' +
+          'document.getElementById("refresh-sign-in").hidden=!s.canRefreshSignIn;' +
+          'document.getElementById("refresh-sign-in-button").textContent=s.signInButton;' +
           '}catch{}},3000)</script>');
       }
       if (req.method !== 'GET' || !/^\/(?:vnc(?:_auto|_lite)?\.html$|app\/|core\/|vendor\/|utils\/|include\/)/.test(route)) {
