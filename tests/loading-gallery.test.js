@@ -576,7 +576,7 @@ test('timed completed style has a safe inline fallback without losing its border
  assert.equal(blocks[0].cells.at(-1)[1].text.text,'1.8s');
 });
 
-test('priority link demo has no visible grid, small right aligned timers and separate arc status indicator',()=>{
+test('priority link demo has no visible grid, small right aligned timers and static status indicator',()=>{
  for(const frame of refinedFrames(FLOWS.y,{reveal:true})){
   const {blocks}=renderOuterBorder(FLOWS.y,LIVE_TYPE_STYLES.j,frame);
   const table=blocks[0];
@@ -585,7 +585,7 @@ test('priority link demo has no visible grid, small right aligned timers and sep
    assert.equal(row[1].align,'right');assert.equal(row[1].text.type,'superscript');
   }
   if(frame.running!==null){
-   assert.equal(table.cells[1][0].text[0].text,ARC[frame.arc%ARC.length]+' Running step '+(frame.running+1)+'/5');
+   assert.equal(table.cells[1][0].text[0].text,'◉ Running step '+(frame.running+1)+'/5');
    assert.equal(table.cells.at(-1)[0].text[0],STEP_SPINNERS.clockwise[frame.arc%STEP_SPINNERS.clockwise.length]+' ');
   }
  }
