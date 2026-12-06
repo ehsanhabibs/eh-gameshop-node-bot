@@ -271,16 +271,17 @@ test('outer border is a single rich table cell with no internal grid',()=>{
   assert.doesNotMatch(html,/<pre|<code/);
  }
 });
-test('blue link uses explicit rich URL only on active row, borderless alignment, square bar and envelope final',async()=>{
+test('blue link uses explicit rich URL only on active row, two-row outer border, square bar and envelope final',async()=>{
  for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
   const {blocks}=renderOuterBorder(f,LIVE_TYPE_STYLES.j,frame);
-  assert.equal(blocks.length,2);assert.equal(blocks[0].type,'table');assert.equal(blocks[0].is_bordered,undefined);
+  assert.equal(blocks.length,2);assert.equal(blocks[0].type,'table');assert.equal(blocks[0].is_bordered,true);
   const count=Math.max(frame.done,frame.running===null?0:frame.running+1);
-  assert.equal(blocks[0].cells.length,2+count);assert.equal(blocks[0].cells[0][0].colspan,2);
-  assert.ok(blocks[0].cells.slice(1).every(row=>row.length===2&&row[1].align==='right'&&row[1].text.type==='superscript'));
+  assert.equal(blocks[0].cells.length,2);assert.ok(blocks[0].cells.every(row=>row.length===1));
   const parts=blocks[0].cells.flatMap(row=>row[0].text),links=parts.filter(x=>x.type==='url');
+  const header=blocks[0].cells[0][0].text,actions=blocks[0].cells[1][0].text;
+  assert.equal(actions.filter(x=>x.type==='superscript').length,count);
   assert.equal(parts.filter(x=>x.type==='button').length,frame.done===5?1:0);
-  if(frame.done===5)assert.deepEqual(blocks[0].cells[1][0].text[0].button,{text:'✓ COMPLETED',style:'success',callback_data:'lg:completed'});
+  if(frame.done===5)assert.deepEqual(header.find(x=>x.type==='button').button,{text:'✓ COMPLETED',style:'success',callback_data:'lg:completed'});
   assert.equal(links.length,frame.running===null?0:1);
   if(links.length){assert.equal(links[0].url,'https://example.com/');assert.ok(links[0].text);}
   assert.ok(parts.some(x=>x.type==='code'&&x.text==='■'.repeat(frame.done*2)+'□'.repeat(10-frame.done*2)));
@@ -294,7 +295,7 @@ test('blue link uses explicit rich URL only on active row, borderless alignment,
  const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:typerun:y:j'.match(regex),reply:async()=>{throw Error('Unexpected plain reply')},answerCbQuery:async()=>{},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});return method==='sendRichMessage'?{message_id:1}:true;}}};
  await handler(ctx);
  assert.equal(calls.length,15);assert.equal(calls[0].method,'sendRichMessage');
- assert.ok(calls.slice(1).every(c=>c.method==='editMessageText'&&c.payload.message_id===1&&c.payload.rich_message.blocks[0].type==='table'&&!c.payload.rich_message.blocks[0].is_bordered));
+ assert.ok(calls.slice(1).every(c=>c.method==='editMessageText'&&c.payload.message_id===1&&c.payload.rich_message.blocks[0].type==='table'&&c.payload.rich_message.blocks[0].is_bordered));
 });
 
 test('new code lifecycle, reverse Python and link green show final diff; no-plus variant uses string',()=>{
@@ -493,7 +494,7 @@ test('second review migration resets only revised outer code tested status',asyn
  await handler(ctx);
  assert.deepEqual(data.loadingLabTested['123'],['typerun:y:e','typerun:y:r']);
  assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:t']);
- assert.equal(data.loadingLabReviewVersions['123'],8);
+ assert.equal(data.loadingLabReviewVersions['123'],9);
 });
 
 test('outer border keeps native cell, active blue link only and completed green button without code swap',()=>{
@@ -542,7 +543,7 @@ test('fourth review migration resets blue link only and preserves rankings',asyn
  registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{},sleep:async()=>{}});
  const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:typelist:y'.match(regex),reply:async()=>({message_id:1}),answerCbQuery:async()=>{},telegram:{callApi:async()=>true}};
  await handler(ctx);
- assert.deepEqual(data.loadingLabTested['123'],['typerun:y:s']);assert.deepEqual(data.loadingLabPriority['123'],['typerun:y:j']);assert.equal(data.loadingLabReviewVersions['123'],8);
+ assert.deepEqual(data.loadingLabTested['123'],['typerun:y:s']);assert.deepEqual(data.loadingLabPriority['123'],['typerun:y:j']);assert.equal(data.loadingLabReviewVersions['123'],9);
 });
 
 test('italic action cell has one border and envelope final without monospace',()=>{
@@ -565,31 +566,28 @@ test('timing uses actual elapsed clock and completed step durations freeze',()=>
  now=3900;const frame=stamp({done:1,running:1,arc:2});
  assert.deepEqual(frame.timing,{total:2900,steps:[1700,850]});
  const {blocks}=renderOuterBorder(FLOWS.y,LIVE_TYPE_STYLES.j,frame);
- assert.equal(blocks[0].cells[1][1].text.text,'⏱︎ 2.9s');
- assert.equal(blocks[0].cells[2][1].text.text,'1.7s');assert.equal(blocks[0].cells[3][1].text.text,'0.8s');
+ assert.equal(blocks[0].cells[0][0].text.at(-1).text,'◷ 2.9s');
+ assert.deepEqual(blocks[0].cells[1][0].text.filter(x=>x.type==='superscript').map(x=>x.text),['1.7s','0.8s']);
 });
 test('timed completed style has a safe inline fallback without losing its border or timers',()=>{
  const f=FLOWS.y,frame={...refinedFrames(f,{reveal:true}).at(-1),timing:{total:10000,steps:[1700,1700,1700,1700,1800]}};
  const {blocks}=renderOuterBorder(f,LIVE_TYPE_STYLES.j,frame,{statusInCell:false});
- assert.equal(blocks[0].is_bordered,undefined);assert.equal(blocks[0].cells[1][1].text.text,'⏱︎ 10.0s');
- assert.equal(blocks[0].cells[1][0].text[0].type,'bold');
- assert.equal(blocks[0].cells.at(-1)[1].text.text,'1.8s');
+ assert.equal(blocks[0].is_bordered,true);assert.equal(blocks[0].cells[0][0].text.at(-1).text,'◷ 10.0s');
+ assert.ok(blocks[0].cells[0][0].text.some(x=>x.type==='bold'&&x.text==='✓ Completed'));
+ assert.equal(blocks[0].cells[1][0].text.at(-1).text,'1.8s');
 });
-
-test('priority link demo has no visible grid, small right aligned timers and static status indicator',()=>{
+test('priority link demo restores two-row border, small inline timers and open arc status spinner',()=>{
  for(const frame of refinedFrames(FLOWS.y,{reveal:true})){
   const {blocks}=renderOuterBorder(FLOWS.y,LIVE_TYPE_STYLES.j,frame);
-  const table=blocks[0];
-  assert.equal(table.is_bordered,undefined);assert.equal(table.is_striped,undefined);
-  for(const row of table.cells.slice(1)){
-   assert.equal(row[1].align,'right');assert.equal(row[1].text.type,'superscript');
-  }
+  const table=blocks[0],header=table.cells[0][0].text,actions=table.cells[1][0].text;
+  assert.equal(table.is_bordered,true);assert.equal(table.cells.length,2);
+  assert.ok(table.cells.every(row=>row.length===1));
+  assert.ok(header.at(-1).text.startsWith('◷ '));
+  assert.equal(header.at(-1).type,'superscript');
+  for(const x of actions.filter(x=>x.type==='superscript'))assert.doesNotMatch(x.text,/◷|⏱/);
   if(frame.running!==null){
-   assert.equal(table.cells[1][0].text[0].text,'◉ Running step '+(frame.running+1)+'/5');
-   assert.equal(table.cells[1][0].text[0].type,'superscript');
-   assert.ok(table.cells[1][1].text.text.startsWith('⏱︎ '));
-   assert.ok(!table.cells.at(-1)[1].text.text.includes('⏱'));
-   assert.equal(table.cells.at(-1)[0].text[0],STEP_SPINNERS.clockwise[frame.arc%STEP_SPINNERS.clockwise.length]+' ');
+   assert.ok(header.some(x=>x.type==='superscript'&&x.text===ARC[frame.arc%ARC.length]+' Running step '+(frame.running+1)+'/5'));
+   assert.ok(actions.includes(STEP_SPINNERS.clockwise[frame.arc%STEP_SPINNERS.clockwise.length]+' '));
   }
  }
 });
