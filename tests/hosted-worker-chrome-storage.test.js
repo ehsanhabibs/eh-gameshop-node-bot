@@ -5,7 +5,7 @@ const { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, sym
 const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const test = require('node:test');
-const { browserStorage, clearBrowserCaches, redirectBrowserCaches } = require('../hosted-worker/chrome-storage');
+const { browserStorage, clearBrowserCaches, redirectBrowserCaches, profileStorageUsage } = require('../hosted-worker/chrome-storage');
 
 test('low storage warns without blocking work until the remaining space is critical', () => {
   const space = free => browserStorage('/data', () => ({ blocks: 433, bavail: free, bsize: 1024 ** 2 }));
@@ -79,4 +79,18 @@ test('profile cache redirect preserves persistent sessions and external symlinks
   } finally {
     for (const folder of [root, temp, next]) rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test('storage inventory scans only profile sizes and skips symlinked accounts',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'cr-usage-'));
+ try{
+  mkdirSync(join(root,'chrome'));mkdirSync(join(root,'accounts','STK-0001','chrome'),{recursive:true});
+  symlinkSync(join(root,'accounts','STK-0001'),join(root,'accounts','STK-0002'));
+  const rows=await profileStorageUsage(root,(cmd,args,options,cb)=>{
+   assert.equal(cmd,'du');assert.ok(args.includes('--'));assert.equal(options.timeout,4000);
+   assert.equal(args.length,4);
+   cb(null,'5\t'+join(root,'chrome')+'\n18\t'+join(root,'accounts','STK-0001','chrome')+'\n');
+  });
+  assert.deepEqual(rows,[{label:'STK-0001',miB:18},{label:'Base profile',miB:5}]);
+ }finally{rmSync(root,{recursive:true,force:true});}
 });
