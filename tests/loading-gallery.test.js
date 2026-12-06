@@ -275,12 +275,13 @@ test('blue link uses explicit rich URL only on active row, one border, square ba
  for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
   const {blocks}=renderOuterBorder(f,LIVE_TYPE_STYLES.j,frame);
   assert.equal(blocks.length,2);assert.equal(blocks[0].type,'table');assert.equal(blocks[0].is_bordered,true);
-  assert.equal(blocks[0].cells.length,1);assert.equal(blocks[0].cells[0].length,1);
-  const parts=blocks[0].cells[0][0].text,links=parts.filter(x=>x.type==='url');
+  assert.equal(blocks[0].cells.length,2);assert.ok(blocks[0].cells.every(row=>row.length===1));
+  const parts=blocks[0].cells.flatMap(row=>row[0].text),links=parts.filter(x=>x.type==='url');
   assert.equal(links.length,frame.running===null?0:1);
   if(links.length){assert.equal(links[0].url,'https://example.com/');assert.ok(links[0].text);}
   assert.ok(parts.some(x=>x.type==='code'&&x.text==='■'.repeat(frame.done*2)+'□'.repeat(10-frame.done*2)));
   assert.equal(parts.filter(x=>x==='📩 ').length,frame.done===5?1:0);
+  if(frame.done===5)assert.ok(parts.some(x=>x.type==='bold'&&x.text===f.steps.at(-1)));
   assert.ok(!JSON.stringify(blocks).includes('✅'));
   assert.ok(!JSON.stringify(blocks).includes('language-python'));
  }
@@ -339,7 +340,7 @@ test('action-only variants leave header and progress outside and offer Unicode f
  const quote=renderOuterBorder(f,LIVE_TYPE_STYLES.z,frame).html;
  assert.match(quote,/<\/p><blockquote><pre><code class="language-diff">[\s\S]*<\/code><\/pre><\/blockquote>/);
  const cell=renderOuterBorder(f,LIVE_TYPE_STYLES.aa,frame).html;
- assert.match(cell,/<\/p><table bordered><tr><td><code>/);
+ assert.match(cell,/<\/p><table bordered><tr><td><i>/);
  assert.doesNotMatch(cell,/<pre>/);
  assert.equal((cell.match(/<td>/g)||[]).length,1);
 });
@@ -488,7 +489,7 @@ test('second review migration resets only revised outer code tested status',asyn
  await handler(ctx);
  assert.deepEqual(data.loadingLabTested['123'],['typerun:y:e','typerun:y:r']);
  assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:t']);
- assert.equal(data.loadingLabReviewVersions['123'],5);
+ assert.equal(data.loadingLabReviewVersions['123'],6);
 });
 
 test('outer border keeps native cell, active blue link only and completed green button without code swap',()=>{
@@ -537,5 +538,16 @@ test('fourth review migration resets blue link only and preserves rankings',asyn
  registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{},sleep:async()=>{}});
  const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:typelist:y'.match(regex),reply:async()=>({message_id:1}),answerCbQuery:async()=>{},telegram:{callApi:async()=>true}};
  await handler(ctx);
- assert.deepEqual(data.loadingLabTested['123'],['typerun:y:s']);assert.deepEqual(data.loadingLabPriority['123'],['typerun:y:j']);assert.equal(data.loadingLabReviewVersions['123'],5);
+ assert.deepEqual(data.loadingLabTested['123'],['typerun:y:s']);assert.deepEqual(data.loadingLabPriority['123'],['typerun:y:j']);assert.equal(data.loadingLabReviewVersions['123'],6);
+});
+
+test('italic action cell has one border and envelope final without monospace',()=>{
+ for(const f of Object.values(FLOWS))for(const fr of refinedFrames(f,{reveal:true})){
+  const {html}=renderOuterBorder(f,LIVE_TYPE_STYLES.aa,fr);
+  const cell=html.match(/<td>([\s\S]*?)<\/td>/)[1];
+  assert.doesNotMatch(cell,/<code>|<pre>/);
+  assert.match(cell,/<i>/);
+  assert.equal((cell.match(/📩/g)||[]).length,fr.done===5?1:0);
+  if(fr.done===5)assert.ok(cell.endsWith('📩 <i>'+f.steps.at(-1)+'</i>'));
+ }
 });
