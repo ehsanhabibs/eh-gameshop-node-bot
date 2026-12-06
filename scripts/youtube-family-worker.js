@@ -261,15 +261,22 @@ async function invite(page, manager, recipient, onReady=async()=>{}) {
     await onReady();
     if(!trustedFamilyPage(page)||await send.count()!==1||!await send.isEnabled()||!safeInviteForm(await send.evaluate(inspectInviteFormDom,recipient,{timeout:1000})))return failure('GOOGLE_SEND_NOT_READY');
     sentAttempt = true;
+    console.log('YOUTUBE_FAMILY_SEND_CLICK_START');
     await send.click({timeout:5000});
+    console.log('YOUTUBE_FAMILY_SEND_CLICK_RETURNED');
     const success = page.getByText(/^(?:(?:the |your )?invitations? (?:has been |have been )?sent(?: to .+)?|you(?:'ve| have) sent an invitation)[.!]?$/i).filter({ visible: true });
     await success.first().waitFor({ timeout: 12000 });
+    console.log('YOUTUBE_FAMILY_SEND_CONFIRMATION_VISIBLE');
     if (!trustedFamilyPage(page)) return failure('RESULT_UNKNOWN', 'review');
     await dismissInviteConfirmation(page, success, manager);
     return { outcome: 'sent' };
-  } catch {
+  } catch(error) {
     if(sentAttempt){
       console.log('YOUTUBE_FAMILY_INVITE_CONFIRMATION_MISSING');
+      console.log('YOUTUBE_FAMILY_SEND_'+(error?.name==='TimeoutError'?'TIMEOUT':'BROWSER_ERROR'));
+      const text=await page.locator('main,[role="main"],[role="dialog"],[role="alert"]').filter({visible:true}).allInnerTexts().then(a=>a.join('\n')).catch(()=>'');
+      const hint=/couldn.t send|unable to send|can.t send|failed to send|try again/i.test(text)?'SEND_ERROR':/already (?:a |in |part of )?(?:family|member)|already invited/i.test(text)?'ALREADY_LISTED':/not eligible|different country|country or region|family group.*(?:full|limit)/i.test(text)?'ELIGIBILITY_OR_CAPACITY':/verify (?:it.s you|your identity)|confirm your identity/i.test(text)?'IDENTITY_CHECK':'NO_EXPLICIT_REASON';
+      console.log('YOUTUBE_FAMILY_SEND_OBSERVED_'+hint);
       if(await verifySentInvitation(page,manager,recipient,before)){console.log('YOUTUBE_FAMILY_INVITE_OVERVIEW_CONFIRMED');return {outcome:'sent'};}
     }
     return sentAttempt ? failure('RESULT_UNKNOWN', 'review') : failure('GOOGLE_PAGE_UNAVAILABLE');
@@ -591,7 +598,7 @@ async function inspectGroup(page,manager,report=async()=>{}){
 // as a pending invitation on two fresh, verified overviews. A full group may
 // hide the send control, so an explicit expiry label is stronger than capacity.
 async function verifySentInvitation(page,manager,recipient,before){
-  if(!before||before.emails.includes(recipient)||!trustedFamilyPage(page))return false;
+  if(!before||before.emails.includes(recipient)||!trustedFamilyPage(page)){console.log('YOUTUBE_FAMILY_SEND_RECHECK_BASELINE_UNAVAILABLE');return false;}
   try{
     for(let n=0;n<2;n++){
       await page.goto(before.overviewUrl,{waitUntil:'domcontentloaded',timeout:12000});
@@ -602,12 +609,12 @@ async function verifySentInvitation(page,manager,recipient,before){
       if(!isFamilyOverview(page)||await main.count()!==1||!await verifyManager(page,manager))return false;
       if(await page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true}).count())return false;
       const rows=await main.evaluate(inspectFamilyOverviewDom,manager,{timeout:4000});
-      if(rows.filter(r=>r.email===recipient&&r.state==='invited').length!==1)return false;
+      if(rows.filter(r=>r.email===recipient&&r.state==='invited').length!==1){console.log('YOUTUBE_FAMILY_SEND_RECHECK_PENDING_NOT_PROVEN');return false;}
       const cap=await readFamilyCapacity(page,manager);
-      if(cap&&cap.free!==before.free-1)return false;
+      if(cap&&cap.free!==before.free-1){console.log('YOUTUBE_FAMILY_SEND_RECHECK_CAPACITY_CHANGED');return false;}
     }
     return true;
-  }catch{return false;}
+  }catch(error){console.log('YOUTUBE_FAMILY_SEND_RECHECK_'+(error?.name==='TimeoutError'?'TIMEOUT':'BROWSER_ERROR'));return false;}
 }
 async function verifyCancellationOnOverview(page, manager, recipient, before) {
   if (!before?.verified || before.recipientCount !== 1 || !Number.isInteger(before.slots) || before.slots >= 5) return false;
