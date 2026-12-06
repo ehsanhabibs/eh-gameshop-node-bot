@@ -441,3 +441,37 @@ test('revised styles reset review once, preserve stars, cancelled markers and un
  assert.ok(data.loadingLabTested['123'].includes('typerun:y:a'));assert.equal(saves,2);
  await act('lg:typerun:y:y');assert.ok(!data.loadingLabCancelled['123'].includes('typerun:y:y'));assert.ok(data.loadingLabTested['123'].includes('typerun:y:y'));
 });
+
+test('outer code left spinner replaces action emoji and becomes a plain check',()=>{
+ for(const f of Object.values(FLOWS)){
+  const style=LIVE_TYPE_STYLES.t;
+  for(const fr of refinedFrames(f,{reveal:true})){
+   const rich=renderOuterBorder(f,style,fr).html;
+   const plain=renderLiveType(f,style,fr);
+   if(fr.done===5){
+    assert.match(rich,/language-python[\s\S]*"✓ [^"]+"<\/code>/);
+    continue;
+   }
+   const log=rich.match(/<code>([\s\S]*?)<\/code>/)[1].split('<br>').slice(2);
+   const count=Math.max(fr.done,fr.running===null?0:fr.running+1);
+   assert.equal(log.length,count);
+   for(let i=0;i<count;i++){
+    const chars=STEP_SPINNERS[style.spinner];
+    const marker=i<fr.done?'✓':chars[fr.arc%chars.length];
+    const label=i<fr.done?f.steps[i]:i===4?({y:'Confirming invitation status',c:'Finalizing connection',s:'Preparing stock results',o:'Preparing search results'}[Object.keys(FLOWS).find(k=>FLOWS[k]===f)]):f.steps[i];
+    assert.equal(log[i],marker+' '+label);
+   }
+   assert.doesNotMatch(log.join('\n'),/\p{Extended_Pictographic}/u);
+   assert.ok(plain.includes(log.at(-1)));
+  }
+ }
+});
+test('second review migration resets only revised outer code tested status',async()=>{
+ let handler,regex;const data={loadingLabReviewVersions:{'123':1},loadingLabTested:{'123':['typerun:y:t','typerun:y:e','typerun:y:r']},loadingLabSelections:{'123':['typerun:y:t']}};
+ registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{},sleep:async()=>{}});
+ const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:typelist:y'.match(regex),reply:async()=>({message_id:1}),answerCbQuery:async()=>{},telegram:{callApi:async()=>true}};
+ await handler(ctx);
+ assert.deepEqual(data.loadingLabTested['123'],['typerun:y:e','typerun:y:r']);
+ assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:t']);
+ assert.equal(data.loadingLabReviewVersions['123'],2);
+});
