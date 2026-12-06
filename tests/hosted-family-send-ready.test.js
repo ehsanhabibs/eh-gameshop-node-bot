@@ -42,3 +42,11 @@ test('clicked exact option can remain checked and open without blocking Send',as
  const f=fixture({options:[1],keepOpen:true});
  assert.equal(await f.run(),f.controls);assert.equal(f.stats().selected,1);
 });
+
+test('observed duplicate option rows do not block an independently selected exact recipient chip',async()=>{
+ const f=fixture({options:[2],chips:[1],keepOpen:true});
+ assert.equal(await f.run(),f.controls);assert.equal(f.stats().selected,0);assert.equal(f.stats().trials,1);
+});
+test('duplicate options without chip remain blocked',async()=>{
+ const f=fixture({options:[2],chips:[0]});assert.equal(await f.run(),null);assert.equal(f.stats().trials,0);
+});

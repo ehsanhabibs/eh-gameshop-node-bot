@@ -111,9 +111,9 @@ async function waitForInviteSend(page,recipient,inputs,suggestion,selected,{time
   do{
     if(!trustedFamilyPage(page)){console.warn('YOUTUBE_FAMILY_SEND_ORIGIN_CHANGED');return null;}
     const options=await suggestion.count();
-    if(options>1){reason='RECIPIENT_OPTION_AMBIGUOUS';}
+    let state=await recipientState();
+    if(options>1&&state!=='CHIP'){reason='RECIPIENT_OPTION_AMBIGUOUS';}
     else{
-      let state=await recipientState();
       if(!selected&&options===1&&state==='TYPED'){
         try{await suggestion.click({timeout:2000});selected=true;state=await recipientState();}
         catch{state='WAIT';}
@@ -128,7 +128,7 @@ async function waitForInviteSend(page,recipient,inputs,suggestion,selected,{time
           try{
             await controls.click({trial:true,timeout:Math.max(100,Math.min(1000,deadline-clock()))});
             const after=await recipientState(),remaining=await suggestion.count();
-            if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled()&&remaining<=1&&
+            if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled()&&(after==='CHIP'||remaining<=1)&&
               (confirmed(after)||(after==='TYPED'&&remaining===0))){
               console.log('YOUTUBE_FAMILY_SEND_READY');return controls;
             }
@@ -144,7 +144,7 @@ async function waitForInviteSend(page,recipient,inputs,suggestion,selected,{time
   return null;
 }
 
-async function invite(page, manager, recipient) {
+async function invite(page, manager, recipient, onReady=async()=>{}) {
   let sentAttempt = false;
   try {
     if (!await verifyManager(page, manager)) return failure('MANAGER_NOT_VERIFIED');
@@ -174,9 +174,12 @@ async function invite(page, manager, recipient) {
     await inputs.fill(recipient);
     const suggestion = page.getByRole('option').filter({
       has: page.getByText(recipient, { exact: true })
-    }).filter({ visible: true });
+    }).filter({ visible: true }).locator('xpath=self::*[not(descendant::*[@role="option"])]');
     const send=await waitForInviteSend(page,recipient,inputs,suggestion,false);
     if(!send)return failure('GOOGLE_SEND_NOT_READY');
+    // The verified button is ready, now report the real send stage.
+    await onReady();
+    if(!trustedFamilyPage(page)||await send.count()!==1||!await send.isEnabled())return failure('GOOGLE_SEND_NOT_READY');
     sentAttempt = true;
     await send.click({timeout:5000});
     const success = page.getByText(/^(?:(?:the |your )?invitations? (?:has been |have been )?sent(?: to .+)?|you(?:'ve| have) sent an invitation)[.!]?$/i).filter({ visible: true });
@@ -534,9 +537,10 @@ async function main() {
             else if(job.action===undefined||job.action==='invite'){
               // Progress is informational only: an unavailable status endpoint must
               // never requeue or duplicate a Google invitation.
-              try{await post('progress',{id:job.id,claim:job.claim,stage:'prepared'});}
-              catch{console.warn('YOUTUBE_FAMILY_INVITE_PROGRESS_UNAVAILABLE');}
-              outcome=await invite(page,manager,job.email);
+              outcome=await invite(page,manager,job.email,async()=>{
+                try{await post('progress',{id:job.id,claim:job.claim,stage:'prepared'});}
+                catch{console.warn('YOUTUBE_FAMILY_INVITE_PROGRESS_UNAVAILABLE');}
+              });
             }else outcome=failure('UNKNOWN_JOB_ACTION');
           }
         } catch(error) {
