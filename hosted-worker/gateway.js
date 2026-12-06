@@ -8,6 +8,8 @@ const { createInterface } = require('node:readline');
 const { join } = require('node:path');
 const { createProxyServer } = require('http-proxy');
 const { scopedEmail, maskEmail, workerVersion } = require('../scripts/crunchyroll-worker');
+const { savedAccounts, workerIdentity } = require('./account-profile');
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
 const cookieName = '__Host-crdesktop';
@@ -71,6 +73,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const familyEnabled = familyManager.includes('@') && familyToken.length >= 32;
   const familyBindingFile = join(stateDir, 'youtube-family-chrome');
   const familyWindowFile = join(stateDir, 'youtube-family-manual-until');
+  const familyVerifiedFile = join(stateDir, 'youtube-family-last-verified');
   const selectionFile = join(stateDir, 'selection');
   const dashboardSessions = join(stateDir, 'dashboard-sessions');
   const sessionDir = stock => join(dashboardSessions, stock);
@@ -231,6 +234,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (!/^YOUTUBE_FAMILY_[A-Z0-9_]+$/.test(line)) return;
       if (/^YOUTUBE_FAMILY_(?:WAITING_FOR_GOOGLE_SIGN_IN|WAITING_FOR_MANAGER_VERIFICATION|WORKER_READY|WORKER_START_FAILED)$/.test(line)) {
         familyStatus = line.slice('YOUTUBE_FAMILY_'.length);
+        if (familyStatus === 'WORKER_READY' && familyBinding()?.stock === stockId) {
+          try { writePrivateFile(familyVerifiedFile, JSON.stringify({ manager: familyManager, stock: stockId, at: Date.now() })); } catch {}
+        }
       }
       console.log(line);
     };
@@ -355,13 +361,21 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
         else if (line === 'RECOVERING_CHROME_TAB' && status !== 'CHROME_PROFILE_REVIEW') status = line;
       }
-      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|SIGNING_IN_TO_CRUNCHYROLL|SIGN_IN_REFRESH_FAILED|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|QUEUE_POLL_RETRY|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|SIGNING_IN_TO_CRUNCHYROLL|SIGN_IN_ATTEMPT_FAILED|SIGN_IN_RECOVERY_RETRY_REQUIRED|SIGN_IN_REFRESH_FAILED|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|QUEUE_POLL_RETRY|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
     };
     createInterface({ input: worker.stdout }).on('line', output);
     createInterface({ input: worker.stderr }).on('line', output);
     worker.on('message', message => {
       if (message?.type === 'account' && typeof message.email === 'string' &&
-          /^[a-z\d._+-]{1,2}\*\*\*@[a-z\d.-]+$/i.test(message.email)) chromeEmail = message.email;
+          /^[a-z\d._+-]{1,2}\*\*\*@[a-z\d.-]+$/i.test(message.email)) {
+        chromeEmail = message.email;
+        try {
+          const identity = workerIdentity(readSavedKey());
+          if (identity?.stockId === stockId && maskEmail(identity.email) === chromeEmail) {
+            writePrivateFile(join(home, 'crunchyroll-last-verified'), JSON.stringify({ email: identity.email, at: Date.now() }));
+          }
+        } catch {}
+      }
     });
     worker.once('error', () => { if (!stoppingWorker) status = 'WORKER_START_FAILED'; });
     worker.once('close', () => {
@@ -662,6 +676,25 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         sessionCookie(res, saveSession(access.key, nextStock, session.admin));
         return switchingPage(res, nextStock);
       }
+      if (route === '/saved-accounts' && req.method === 'GET') {
+        if (!session.admin) return res.writeHead(403).end();
+        res.setHeader('Cache-Control', 'no-store');
+        const rows = savedAccounts('/data');
+        const binding = familyBinding();
+        let googleVerified = 0;
+        try {
+          const record = JSON.parse(fs.readFileSync(familyVerifiedFile, 'utf8'));
+          if (binding && record.manager === familyManager && record.stock === binding.stock && Number.isFinite(record.at) && record.at <= Date.now()) googleVerified = record.at;
+        } catch {}
+        const date = at => at ? new Date(at).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' }) + ' (BD)' : 'আগে যাচাইয়ের রেকর্ড নেই';
+        const list = rows.map(row => '<li><strong>' + escapeHtml(row.email) + '</strong><br>' + escapeHtml(row.stockId) + ' · Saved Chrome profile<br>Last verified: ' + escapeHtml(date(row.verifiedAt)) + '</li>').join('');
+        const google = !familyEnabled ? 'Not configured' : escapeHtml(familyManager) + '<br>' +
+          (binding ? 'Bound to ' + escapeHtml(binding.stock) + '<br>Last verified: ' + escapeHtml(date(googleVerified)) +
+            '<br>Current: ' + escapeHtml(binding.stock === stockId ? familyStatus : 'Saved on another Chrome profile') : 'Configured · not bound');
+        return html(res, 200, '<h1>Saved Accounts</h1><h2>Crunchyroll · ' + rows.length + '</h2><ul>' + (list || '<li>No saved keyed profiles</li>') +
+          '</ul><h2>Google Family · ' + Number(Boolean(binding)) + ' bound manager</h2><p>' + google +
+          '</p><p>Saved profile মানে Chrome data আছে, বর্তমানে login valid তার প্রমাণ নয়। অন্য Google account বা inactive session সরাসরি যাচাই করা হয়নি।</p><p><a href="/">Runner dashboard</a></p>');
+      }
       if (route === '/viewer' && req.method === 'GET') {
         return html(res, 200, '<h1>Chrome ডেস্কটপ</h1>' + viewerMenu + '<p><a href="/">Runner ড্যাশবোর্ড</a></p>');
       }
@@ -676,6 +709,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           '<p>Chrome স্টোরেজ <code id="chrome-storage">' + info.storageText + '</code></p>' +
           (session.admin && reclaimStorage ? '<form method="post" action="/storage/cleanup"><button>পুরোনো Chrome ক্যাশ পরিষ্কার করো</button></form>' : '') +
            (session.admin && restartDesktop ? '<form method="post" action="/tabs/reset"><button>Chrome Reset · পুরোনো ট্যাব বন্ধ করো</button></form>' : '') +
+          (session.admin ? '<p><a href="/saved-accounts">Saved Accounts · Crunchyroll & Google</a></p>' : '') +
           '<p><a href="/viewer">Chrome ডেস্কটপের ভিউ বেছে নাও</a></p>' +
           (session.admin && familyEnabled ? '<form method="post" action="/youtube-family/open"><button>Google Family ট্যাব খোলো</button></form>' +
             '<p>Google Family <code id="family-status">' + info.familyStatus + '</code></p>' +
