@@ -13,11 +13,11 @@ test('partial and manual delivery never claim completed and list actual pending'
  const text=resellerOrderNotice(o,{},[{itemId:'I2',delivered:false}]);
  assert.ok(text.includes('1/2 delivered'));assert.ok(text.includes('Pending: 1'));assert.ok(text.includes('Failed attempts: 1'));assert.doesNotMatch(text,/DELIVERY COMPLETED/);
 });
-test('YouTube request remains actionable via standard message without lengthy email list',async()=>{
+test('YouTube request shows full individually copyable recipient and preserves request button',async()=>{
  const req={id:'YT-123-test',resellerId:'12345',customerName:'Sample',type:'family',status:'Pending Review',price:50,unitPrice:50,createdAt:order.createdAt,items:[{email:'sample@example.com',status:'Pending Review'}]};
  const calls=[],kb=[[{text:'OPEN REQUEST',callback_data:'ytadm:notice:'+req.id}]];
  await sendResellerOrderNotice({sendMessage:async(...args)=>calls.push(args)},42,req,{},[],kb);
- assert.equal(calls[0][0],42);assert.ok(calls[0][1].includes('Family Invite'));assert.ok(!calls[0][1].includes('sample@example.com'));assert.ok(calls[0][1].includes('×1'));assert.equal(calls[0][2].parse_mode,'HTML');assert.deepEqual(calls[0][2].reply_markup.inline_keyboard,kb);
+ assert.equal(calls[0][0],42);assert.ok(calls[0][1].includes('Family Invite'));assert.ok(calls[0][1].includes('<b>CUSTOMER EMAIL</b>\n<code>sample@example.com</code>'));assert.ok(calls[0][1].indexOf('</pre>')<calls[0][1].indexOf('CUSTOMER EMAIL'));assert.ok(calls[0][1].includes('×1'));assert.equal(calls[0][2].parse_mode,'HTML');assert.deepEqual(calls[0][2].reply_markup.inline_keyboard,kb);
 });
 test('maximum 20 separate order groups fit message limits and do not expose credentials',()=>{
  const o={...order,items:Array.from({length:20},(_,i)=>({product:'P'+i+'x'.repeat(100),packageName:'a'.repeat(100),price:123,status:'Awaiting Stock',durationDays:30,accountPassword:'private-password'})),status:'Awaiting Stock'};
@@ -39,3 +39,18 @@ test('manual Netflix notification has one mode and short progress lines',()=>{
 });
 
 test('auto YouTube notice uses green diff mode and actual delivered count',()=>{const req={id:'YT1234',type:'family',deliveryMode:'Auto',price:50,unitPrice:50,createdAt:order.createdAt,items:[{status:'Pending Review'}]};assert.match(resellerOrderNotice(req),/\+ Mode: AUTO\n  0\/1 delivered/);req.items[0].status='Completed';assert.match(resellerOrderNotice(req),/\+ Mode: AUTO\n\+ DELIVERY COMPLETED · 1\/1/);});
+
+test('multiple YouTube recipients remain full, separate and escaped after status changes',()=>{
+ const long='a'.repeat(64)+'@'+'b'.repeat(60)+'.example.com';
+ const req={...order,id:'YT1234',type:'family',deliveryMode:'Auto',items:[{email:long,status:'Completed',password:'hidden-password'},{email:'a&b@example.com',status:'Pending Review',notes:'private-note'}]};
+ let text=resellerOrderNotice(req);
+ assert.ok(text.includes('<b>CUSTOMER EMAILS · 2</b>\n<code>'+long+'</code>\n<code>a&amp;b@example.com</code>'));
+ assert.doesNotMatch(text,/hidden-password|private-note/);
+ req.items[1].status='Completed';text=resellerOrderNotice(req);
+ assert.match(text,/DELIVERY COMPLETED · 2\/2/);
+ assert.ok(text.includes('<code>'+long+'</code>'));
+});
+test('ordinary product notices do not expose customer or account email fields',()=>{
+ const o={...order,items:[{...order.items[0],email:'private@example.com',accountEmail:'stock@example.com'}]};
+ assert.doesNotMatch(resellerOrderNotice(o),/private@example.com|stock@example.com|CUSTOMER EMAIL/);
+});
