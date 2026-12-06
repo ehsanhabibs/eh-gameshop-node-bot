@@ -133,7 +133,7 @@ test('each live font and color style reveals steps with separate completion fram
   const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
   assert.match(start,/0%/);assert.match(end,/100%/);
-  if(style.kind!=='reversePython')assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
+  if(!['reversePython','linkGreen'].includes(style.kind))assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
   assert.doesNotMatch(start,/<table|<tr|<td/);
   assert.match(end,/Completed/);
   if(['outerBorder','outerCode','quoteCode','actionCell'].includes(style.kind))continue;
@@ -280,13 +280,15 @@ test('new code lifecycle, reverse Python and link green show final diff; no-plus
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
   if(key==='v')assert.match(start,/# /);
   if(key==='w')assert.match(start,/<a href=/);
-  assert.match(end,key==='x'?/\n"✓ [^\n]+"<\/code>/:/language-diff">\+ ✓/);
+  if(key==='w'){assert.match(end,/✅ <b>/);assert.doesNotMatch(end,/<a href=|<pre>/);}else if(key==='v'||key==='x')assert.match(end,/\n"✓ [^\n]+"<\/code>/);else assert.match(end,/\n\+ ✓ /);
  }
 });
-test('outer code text remains inside one border and final diff is a sibling',()=>{
+test('outer code text and final success remain inside one border',()=>{
  const f=FLOWS.y,style=LIVE_TYPE_STYLES.t,frames=refinedFrames(f,{reveal:true});
  assert.match(renderOuterBorder(f,style,frames[0]).html,/<td>[\s\S]*<code>[\s\S]*<\/code><\/td>/);
- assert.match(renderOuterBorder(f,style,frames.at(-1)).html,/<\/table><pre><code class="language-diff">/);
+ const end=renderOuterBorder(f,style,frames.at(-1)).html;
+ assert.match(end,/✅ Invitation successfully sent[\s\S]*<\/td><\/tr><\/table>/);
+ assert.doesNotMatch(end,/<pre>/);
 });
 
 test('running demo can be cancelled and selected style is saved and removed',async()=>{
@@ -315,7 +317,7 @@ test('action-only variants leave header and progress outside and offer Unicode f
  assert.ok(lines.slice(1,-1).every(l=>l.startsWith('│')&&l.endsWith('│')));
  assert.match(box,/📨/);assert.match(box,/✓ Checking/);
  const quote=renderOuterBorder(f,LIVE_TYPE_STYLES.z,frame).html;
- assert.match(quote,/<\/p><blockquote><pre>[\s\S]*<\/pre><\/blockquote>/);
+ assert.match(quote,/<\/p><blockquote><pre><code class="language-diff">[\s\S]*<\/code><\/pre><\/blockquote>/);
  const cell=renderOuterBorder(f,LIVE_TYPE_STYLES.aa,frame).html;
  assert.match(cell,/<\/p><table bordered><tr><td><code>/);
  assert.doesNotMatch(cell,/<pre>/);
@@ -362,5 +364,30 @@ test('final string keeps every action in one Python block and highlights only th
    assert.ok(lines.slice(0,4).every((line,i)=>line==='✓ '+f.steps[i]));
    assert.ok(lines[4].startsWith('"✓ ')&&lines[4].endsWith('"'));
   }
+ }
+});
+
+test('active link only is blue, all other rows plain and final check is inside one quote',()=>{
+ for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  const html=renderLiveType(f,LIVE_TYPE_STYLES.w,frame);
+  const rows=html.match(/<blockquote>([\s\S]*?)<\/blockquote>/)[1].split('\n');
+  assert.equal(rows.length,5);
+  assert.equal((html.match(/<a href=/g)||[]).length,frame.running===null?0:1);
+  for(let i=0;i<rows.length;i++){
+   if(i===frame.running)assert.match(rows[i],/<a href=/);
+   else assert.doesNotMatch(rows[i],/<a href=/);
+  }
+  assert.doesNotMatch(html,/<pre>/);
+  if(frame.done===5)assert.match(rows[4],/^✅ <b>/);
+ }
+});
+test('all previously split action styles keep final result in the same single container',()=>{
+ for(const f of Object.values(FLOWS))for(const key of ['t','u','v','w','x','y','z','aa']){
+  const style=LIVE_TYPE_STYLES[key],frame=refinedFrames(f,{reveal:true}).at(-1);
+  const rich=['t','z','aa'].includes(key);
+  const html=rich?renderOuterBorder(f,style,frame).html:renderLiveType(f,style,frame);
+  assert.ok((html.match(/<pre>/g)||[]).length<=1);
+  assert.doesNotMatch(html,/<\/table><pre>|<\/pre>\s*<pre>|<\/blockquote>\s*<pre>/);
+  if(['t','aa','y','w'].includes(key))assert.match(html,/✅/);
  }
 });
