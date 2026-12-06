@@ -782,6 +782,7 @@ async function main() {
   if (hosted && process.env.YOUTUBE_FAMILY_FOCUS_ON_START === '1') await page.bringToFront();
   const overviewFile=process.env.YOUTUBE_FAMILY_OVERVIEW_FILE;
   let result;
+  let resultAction;
   let rememberedUrl='';
   if(overviewFile)try{const saved=new URL(fs.readFileSync(overviewFile,'utf8'));if(saved.origin===google&&familyPath(saved).replace(/\/$/,'')==='/family/details')rememberedUrl=saved.href;}catch{}
   const recoveryUrl=rememberedUrl||(()=>{const u=new URL(familyUrl);u.searchParams.set('authuser',manager);return u.href;})();
@@ -816,14 +817,25 @@ async function main() {
     return response.json();
   }
 
+  // A stale read-only inspection result cannot change orders or Google.
+  // HTTP 409 is a terminal rejection for this result, not a transient outage.
+  // Never apply this discard policy to invite/cancellation results.
+  async function flushResult(){
+    if(!result)return;
+    try{await post('result',result);}
+    catch(error){
+      if(resultAction!=='inspect'||error.message!=='YOUTUBE_FAMILY_BOT_HTTP_409')throw error;
+      console.warn('YOUTUBE_FAMILY_STALE_INSPECTION_DISCARDED');
+    }
+    result=undefined;resultAction=undefined;
+  }
   let waiting;
   let tabAnnounced = false;
   let lastPrune=0;
   while (result||(!stopped && !draining)) {
     try {
       if (result) {
-        await post('result', result);
-        result = undefined;
+        await flushResult();
       }
       if(draining||stopped)break;
       // A Google account switch may open a new tab. Adopt only a Family tab
@@ -899,8 +911,8 @@ async function main() {
           outcome = failure('GOOGLE_PAGE_UNAVAILABLE');
         }
         result = { id: job.id, claim: job.claim, ...outcome };
-        await post('result', result);
-        result = undefined;
+        resultAction=job.action||'invite';
+        await flushResult();
       }
     } catch (error) {
       const code = /^YOUTUBE_FAMILY_BOT_HTTP_\d+$/.test(error.message) ? error.message : 'YOUTUBE_FAMILY_WORKER_RETRY';
