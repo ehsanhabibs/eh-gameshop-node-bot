@@ -75,6 +75,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let familySelecting=false;
   let familyRouting=false;
   let familyPreferred=primaryFamilyManager;
+  const familyKinds=new Map([[primaryFamilyManager,'PRIMARY']]);
+  const familyKind=manager=>familyKinds.get(manager)||'FAMILY MANAGER';
   let familyRouteCheckAt=0;
   const familyRouteNotes=new Map();
   const familyToken = process.env.YOUTUBE_FAMILY_WORKER_TOKEN || '';
@@ -91,7 +93,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const adminSessions = join(dashboardSessions, 'admins');
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   try{const selected=fs.readFileSync(familySelectionFile,'utf8').trim().toLowerCase();if(familyEnabled&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(selected)&&selected.length<=254)familyManager=familyPreferred=selected;}catch{}
-  try{const active=fs.readFileSync(familyActiveFile,'utf8').trim();if(active===primaryFamilyManager||active===familyPreferred)familyManager=active;}catch{}
+  try{const active=fs.readFileSync(familyActiveFile,'utf8').trim();if(active===primaryFamilyManager||active===familyPreferred||familyBinding(active))familyManager=active;}catch{}
   fs.mkdirSync(sessionDir(stockId), { recursive: true, mode: 0o700 });
   const proxy = createProxyServer({ target: 'http://127.0.0.1:6080', ws: true });
   const scopedViewerSockets = new Set();
@@ -209,6 +211,22 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     } catch { return null; }
   }
 
+  function verifiedFamilyBindings(){
+    const emails=new Set();
+    try{
+      for(const file of fs.readdirSync(stateDir)){
+        if(!/^youtube-family-chrome(?:-[a-f0-9]{24})?$/.test(file))continue;
+        try{
+          const record=JSON.parse(fs.readFileSync(join(stateDir,file),'utf8'));
+          const m=record.manager,binding=familyBinding(m);
+          if(!binding)continue;
+          const proof=JSON.parse(fs.readFileSync(familyFile('youtube-family-last-verified',m),'utf8'));
+          if(proof.manager===m&&proof.stock===binding.stock)emails.add(m);
+        }catch{}
+      }
+    }catch{}
+    return [...emails];
+  }
   function familyWindowOpen() {
     if (!familyEnabled) return false;
     try { return Number(fs.readFileSync(familyWindowFile, 'utf8')) > Date.now(); }
@@ -479,7 +497,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     return { status: familyManual ? 'GOOGLE_FAMILY_MANUAL_MODE' : status,
       detail: familyManual ? 'Google Family ব্যবহার চলাকালীন Crunchyroll-এর নতুন কাজ কিউতে থাকবে।' : detail,
       stockId, chromeEmail, storageText, freeMiB: space?.freeMiB ?? null, totalMiB: space?.totalMiB ?? null, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
-      familyStatus, familyManager, familyManagerKind:familyManager===primaryFamilyManager?'PRIMARY':'TEST ONLY', familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
+      familyStatus, familyManager, familyManagerKind:familyKind(familyManager), familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
       familyWaitingForCrunchyroll: Boolean(worker && queueHadJob),
       canStart: !familyManual && !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
       canStop: !paused && !switching && Boolean(worker) && !stoppingWorker, canRefreshSignIn: canRefreshSignIn(),
@@ -635,7 +653,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           if(next===familyManager){writePrivateFile(familySelectionFile,next);familyPreferred=next;return redirect(res);}
           if(next!==primaryFamilyManager){
             const response=await fetch(botUrl+'/api/youtube-family/manager-options',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager})});
-            if(!response.ok||!(await response.json()).managers?.some(m=>m.email===next&&m.testOnly===true))return html(res,400,'<h1>Test manager not registered</h1><p>Register the separate account in Telegram with /invitemanager EMAIL 0 test.</p><a href="/">Back</a>');
+            const options=response.ok?await response.json():null;
+            const entry=options?.managers?.find(m=>m.email===next);
+            if(!entry)return html(res,400,'<h1>Family manager not registered</h1><p>Register the account in Telegram first using /invitemanager EMAIL USED_SLOTS.</p><a href="/">Back</a>');
+            familyKinds.set(next,entry.testOnly?'TEST ONLY':'FAMILY MANAGER');
           }
           if(familyBusy||switching||shuttingDown)return html(res,409,'<h1>Family worker busy</h1><a href="/">Back</a>');
           // Drain the old process before changing its identity or saved Chrome binding.
@@ -651,7 +672,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           writePrivateFile(familySelectionFile,next);
           writePrivateFile(familyActiveFile,next);familyPreferred=next;
           familyManager=next;familyStatus='DISCONNECTED';familyStartedAt=0;familyCheckAt=0;familyTabOpen=false;
-          fs.rmSync(familyWindowFile,{force:true});
+          // Keep the selected manager in place while the administrator binds or signs in.
+          writePrivateFile(familyWindowFile,String(Date.now()+familyWindowMs));
           stopGeneration++;
           return redirect(res);
         }catch{return html(res,503,'<h1>Manager selection unavailable</h1><p>The existing account selection was not changed unless it was saved successfully.</p><a href="/">Back</a>');}
@@ -802,10 +824,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           (session.admin ? '<form id="switch-account" method="post" action="/switch"><label for="switch-email">Switch account</label><input id="switch-email" name="email" type="email" autocomplete="email" required maxlength="254" placeholder="Crunchyroll email"><button class="primary">Open account</button></form>' :
             '<p>অ্যাকাউন্ট বাছতে Telegram-এ <code>/crlink</code> দাও।</p>') + '</section>' +
           (session.admin && familyEnabled ? '<section class="panel"><h2>Google Family · YouTube</h2>' + badge('family-status',info.familyStatus) +
-            '<p>Selected manager: <strong id="family-active-manager">'+escapeHtml(familyManager)+'</strong> · <span id="family-active-kind">'+(familyManager===primaryFamilyManager?'PRIMARY':'TEST ONLY')+'</span>'+'</p>' +
-            '<form method="post" action="/youtube-family/select"><label for="family-manager">Registered test manager</label><input id="family-manager" name="manager" type="email" maxlength="254" required placeholder="test@example.com"><button class="primary">Select test manager</button></form>' +
+            '<p>Selected manager: <strong id="family-active-manager">'+escapeHtml(familyManager)+'</strong> · <span id="family-active-kind">' +escapeHtml(familyKind(familyManager))+'</span>'+'</p>' +
+            '<form method="post" action="/youtube-family/select"><label for="family-manager">Registered family manager</label><input id="family-manager" name="manager" type="email" maxlength="254" required placeholder="test@example.com"><button class="primary">Select family manager</button></form>' +
             '<form method="post" action="/youtube-family/select"><input type="hidden" name="manager" value="primary"><button>Switch back to primary manager</button></form>' +
-            '<p class="muted">Automatic routing: real orders take priority, then the selected test manager resumes. Both managers must have a saved Chrome binding and verified Google login. Finish manual sign-in before automatic switching.</p>' +
+            '<p class="muted">Automatic routing: primary first, then other verified production managers with capacity. Sandbox stays separate. Select a registered manager, open Google Family, verify the login, then resume the queue.</p>' +
             '<form method="post" action="/youtube-family/open"><button class="google">Open Google Family</button></form>' +
             '<form id="family-done" method="post" action="/youtube-family/done"' + (info.familyManual ? '' : ' hidden') + '><button class="success">Resume Crunchyroll queue</button></form></section>' : '') +
           (session.admin ? '<section class="panel"><h2>Accounts &amp; maintenance</h2><a class="button" href="/saved-accounts">Saved Accounts · Crunchyroll &amp; Google</a><div class="actions">' +
@@ -888,9 +910,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       (worker&&queueHadJob)||stoppingWorker||Date.now()-familyRouteCheckAt<4500||desktop()!=='DESKTOP_RUNNING'||!storageReady())return false;
     familyRouting=true;familyRouteCheckAt=Date.now();
     try{
-      const response=await fetch(botUrl+'/api/youtube-family/routing',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager})});
+      if(familyWindowOpen())return false;
+      const boundManagers=verifiedFamilyBindings();
+      const response=await fetch(botUrl+'/api/youtube-family/routing',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager,boundManagers})});
       if(!response.ok){console.warn('YOUTUBE_FAMILY_ROUTING_HTTP_'+response.status);return false;}
       const route=await response.json();
+      for(const m of route.productionManagers||[])familyKinds.set(m,m===primaryFamilyManager?'PRIMARY':'FAMILY MANAGER');
+      if(route.testManager)familyKinds.set(route.testManager,'TEST ONLY');
       const report=async(manager,reason)=>{
         const last=familyRouteNotes.get(manager);
         if(last?.reason===reason&&Date.now()-last.at<30000)return;
@@ -905,9 +931,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       for(const m of inspect)if(!familyBinding(m))await report(m,'BINDING_REQUIRED');
       const requested=inspect.includes(familyManager)&&familyBinding(familyManager)?familyManager:
         inspect.includes(primaryFamilyManager)&&familyBinding(primaryFamilyManager)?primaryFamilyManager:availableManager(inspect);
-      const next=requested||(route.primaryPending?primaryFamilyManager:(availableManager(route.workManagers)||(route.inspectManager&&familyBinding(route.inspectManager)?route.inspectManager:null)||(route.testManager===familyPreferred?familyPreferred:primaryFamilyManager)));
+      const work=availableManager(route.workManagers);
+      const idleTest=route.testManager&&familyBinding(route.testManager)?route.testManager:null;
+      const idleProduction=(route.productionManagers||[]).includes(familyManager)&&familyBinding(familyManager)?familyManager:availableManager(route.productionManagers);
+      const next=requested||(route.primaryPending&&familyBinding(primaryFamilyManager)?primaryFamilyManager:work||idleTest||idleProduction||primaryFamilyManager);
       if(next===familyManager){
-        if(!requested)return false;
+        if(!requested&&!route.primaryPending&&work!==next)return false;
         const currentBinding=familyBinding(next);
         if(!currentBinding)return false;
         if(familyWindowOpen()&&familyStatus!=='WORKER_READY'){await report(next,'LOGIN_PENDING');return false;}
@@ -945,7 +974,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         familyManager=next;familyStatus='DISCONNECTED';familyStartedAt=0;familyCheckAt=0;familyTabOpen=false;
         fs.rmSync(familyWindowFile,{force:true});stopGeneration++;
         for(const socket of scopedViewerSockets)socket.destroy();
-        console.log(next===primaryFamilyManager?'YOUTUBE_FAMILY_AUTO_SWITCH_PRIMARY':'YOUTUBE_FAMILY_AUTO_SWITCH_TEST');
+        console.log(next===primaryFamilyManager?'YOUTUBE_FAMILY_AUTO_SWITCH_PRIMARY':familyKind(next)==='TEST ONLY'?'YOUTUBE_FAMILY_AUTO_SWITCH_TEST':'YOUTUBE_FAMILY_AUTO_SWITCH_PRODUCTION');
       }finally{familySelecting=false;}
       if(binding.stock!==stockId)return switchAccount(binding.stock,binding.key);
       startFamilyTab(Boolean(requested),true);return true;
