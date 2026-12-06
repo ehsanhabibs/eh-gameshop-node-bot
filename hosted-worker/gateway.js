@@ -8,7 +8,7 @@ const { createInterface } = require('node:readline');
 const { join } = require('node:path');
 const { createProxyServer } = require('http-proxy');
 const { scopedEmail, maskEmail, workerVersion } = require('../scripts/crunchyroll-worker');
-const { accountInventory, workerIdentity } = require('./account-profile');
+const { accountInventory, workerIdentity, labelUnknownProfiles } = require('./account-profile');
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
@@ -692,6 +692,17 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         const inventory = accountInventory('/data', { activeChrome: chromeDir, activeKey,
           activeVerified: status === 'BROWSER_WORKER_READY' && Boolean(chromeEmail) && chromeEmail === maskEmail(scopedEmail(activeKey)) });
         const rows = inventory.accounts;
+        const unknownIds = [...new Set(inventory.unidentified.map(row=>row.label==='Base profile'?'STK-0005':row.label).filter(id=>/^STK-\d{4}$/.test(id)))];
+        let catalogRows = [], lookupFailed = false;
+        for (let offset=0;offset<unknownIds.length;offset+=100) {
+          try {
+            const result=await desktopAccess({action:'inventory',ticket:session.admin,stockIds:unknownIds.slice(offset,offset+100)});
+            if(!Array.isArray(result.accounts)){lookupFailed=true;break;}
+            catalogRows.push(...result.accounts);
+          } catch {lookupFailed=true;break;}
+        }
+        const labeled=labelUnknownProfiles(inventory,catalogRows);
+        console.log('CR_ACCOUNT_LABEL_LOOKUP matched='+labeled.filter(row=>row.email).length+' failed='+Number(lookupFailed));
         console.log('CR_ACCOUNT_INVENTORY profiles=' + inventory.profileCount + ' identified=' + rows.length + ' unknown=' + inventory.unidentified.length + ' errors=' + inventory.scanErrors);
         const binding = familyBinding();
         let googleVerified = 0;
@@ -704,14 +715,15 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           (row.verifiedNow ? '<span class="status" data-tone="good">Verified login</span>' :
             '<span class="status" data-tone="warn">' + (row.current && waitingForProfile() ? 'Profile selection required' : 'Saved profile · login unverified') + '</span>') +
           '<br>Last verified: ' + escapeHtml(date(row.verifiedAt)) + '</li>').join('');
-        const unknown = inventory.unidentified.map(row => '<li><strong>' + escapeHtml(row.label) + '</strong><br><span class="status" data-tone="warn">Browser data found · email unverified</span></li>').join('');
+        const unknown = labeled.map(row => '<li><strong>' + escapeHtml(row.email || row.label) + '</strong><br>' + escapeHtml(row.label) + (row.email ? ' · Current stock email' : '') + '<br><span class="status" data-tone="warn">' + (row.email ? 'Stock matched · browser login unverified' : 'Browser data found · email unverified') + '</span></li>').join('');
         const google = !familyEnabled ? 'Not configured' : escapeHtml(familyManager) + '<br>' +
           (binding ? 'Bound to ' + escapeHtml(binding.stock) + '<br>Last verified: ' + escapeHtml(date(googleVerified)) +
             '<br>Current: ' + escapeHtml(binding.stock === stockId ? familyStatus : 'Saved on another Chrome profile') : 'Configured · not bound');
         return html(res, 200, '<section class="panel"><h1>Saved Accounts</h1><p>Chrome profiles: <strong>' + inventory.profileCount + '</strong> · Identified emails: <strong>' + rows.length + '</strong></p>' +
           (inventory.scanErrors ? '<p class="status" data-tone="warn">Some profile metadata could not be read.</p>' : '') +
           '<h2>Crunchyroll · Identified accounts</h2><ul>' + (list || '<li>No identified accounts yet</li>') + '</ul>' +
-          (unknown ? '<h2>Unidentified browser profiles</h2><ul>' + unknown + '</ul>' : '') +
+          (unknown ? '<h2>Other saved browser profiles</h2><ul>' + unknown + '</ul>' : '') +
+          (lookupFailed ? '<p class="status" data-tone="warn">Stock lookup unavailable. Open a fresh /crlink dashboard link and try again.</p>' : '') +
           '<p class="muted">Saved profile মানে Browser data আছে, বর্তমানে Login valid তার প্রমাণ নয়।</p></section>' +
           '<section class="panel"><h2>Google Family · ' + Number(Boolean(binding)) + ' bound manager</h2><p>' + google +
           '</p><p class="muted">অন্য Google account বা inactive session সরাসরি যাচাই করা হয়নি।</p></section><a class="button primary" href="/">Runner dashboard</a>');
