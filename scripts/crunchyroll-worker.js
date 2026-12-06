@@ -32,12 +32,25 @@ function startupFailure(error) {
 // A recovery hold survives a hosted worker/Chrome restart. No PINs or account data are stored.
 function recoveryGuard(file) {
   let pending = Boolean(file && fs.existsSync(file));
+  let loginUsed = false;
+  if (pending) try { loginUsed = fs.readFileSync(file, 'utf8').trim() !== 'recovery'; } catch { loginUsed = true; }
   return {
     get pending() { return pending; },
     enter() {
+      if (pending) return;
       pending = true;
+      loginUsed = false;
       if (file) try { fs.writeFileSync(file, 'recovery\n', { mode: 0o600 }); }
       catch (error) { console.warn('CHROME_RECOVERY_HOLD_WRITE_FAILED', error.code || error.name); }
+    },
+    allowLogin(explicitRetry = false) {
+      if (!pending) return true;
+      if (loginUsed && !explicitRetry) return false;
+      // Persist before submitting credentials so a crash/restart cannot loop.
+      if (file) try { fs.writeFileSync(file, 'login-attempted\n', { mode: 0o600 }); }
+      catch (error) { console.warn('CHROME_RECOVERY_HOLD_WRITE_FAILED', error.code || error.name); return false; }
+      loginUsed = true;
+      return true;
     },
     verified() {
       if (!pending) return;
@@ -969,12 +982,13 @@ async function run() {
     let waiting;
     let attemptedProfileOptions;
     let attemptedSignIn = false;
+    let explicitRetry = false;
     let pinResult;
     for (;;) {
       try {
         const email = await session.accountEmail();
-        if (process.connected) process.send({ type: 'account', email: maskEmail(email) });
         stopUnless(!expectedEmail || email === expectedEmail, 'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
+        if (process.connected) process.send({ type: 'account', email: maskEmail(email) });
         signInRefreshRequested = '';
         recovery.verified();
         return email;
@@ -982,7 +996,8 @@ async function run() {
         if (once || !['CRUNCHYROLL_PROFILE_SELECTION_REQUIRED', 'SIGN_IN_REQUIRED', 'VERIFICATION_REQUIRED'].includes(error.message)) throw error;
         let approval = error.message === 'VERIFICATION_REQUIRED';
         const signIn = error.message !== 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED';
-        if (signIn && !approval && autoSignIn && autoSelect && !recovery.pending && pinBridge && !attemptedSignIn) {
+        if (signIn && !approval && autoSignIn && autoSelect && pinBridge && !attemptedSignIn && recovery.allowLogin(explicitRetry)) {
+          explicitRetry = false;
           attemptedSignIn = true;
           console.log('SIGNING_IN_TO_CRUNCHYROLL');
           try {
@@ -996,8 +1011,10 @@ async function run() {
           } catch (signInError) {
             if (chromeCrash(signInError) || session.hasCrashed()) throw signInError;
             approval = signInError.message === 'VERIFICATION_REQUIRED';
+            console.warn('SIGN_IN_ATTEMPT_FAILED', failureCode(signInError, 'CHECK_LOGIN_FORM'));
           }
         }
+        if (signIn && recovery.pending && !attemptedSignIn && !approval) console.log('SIGN_IN_RECOVERY_RETRY_REQUIRED');
         if (!signIn && autoSelect && !recovery.pending) {
           const options = await post('profile-options', {});
           const optionsKey = JSON.stringify(options);
@@ -1040,7 +1057,7 @@ async function run() {
         if (signIn) {
           const refreshed = await waitForSignIn(loginDeadline);
           allowPartialRoster ||= attemptedSignIn || approval;
-          if (refreshed) attemptedSignIn = false;
+          if (refreshed) { attemptedSignIn = false; explicitRetry = true; }
           waiting = '';
         } else await session.waitForProfile();
         await delay(500);
