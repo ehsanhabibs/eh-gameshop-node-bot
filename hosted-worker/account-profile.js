@@ -1,7 +1,7 @@
 'use strict';
 
-const { readFileSync, readdirSync, statSync } = require('node:fs');
-const { join } = require('node:path');
+const { readFileSync, readdirSync, statSync, lstatSync } = require('node:fs');
+const { join, dirname, basename, resolve } = require('node:path');
 
 function workerIdentity(key) {
   const match = String(key || '').match(/^cr1\.([\w-]{1,420})\.[\w-]{43}$/);
@@ -83,9 +83,53 @@ function savedAccounts(volume) {
   return [...byEmail.values()].sort((a,b)=>a.email.localeCompare(b.email)).map(({modifiedAt,...row})=>row);
 }
 
+// Inventory is intentionally independent of account-directory selection.
+// Missing keys must not make existing browser directories disappear.
+function accountInventory(volume, { activeChrome, activeKey = '', activeVerified = false } = {}) {
+  const root = resolve(volume);
+  const directories = new Set([root]);
+  let scanErrors = 0;
+  try {
+    for (const entry of readdirSync(join(root, 'accounts'), { withFileTypes: true })) {
+      if (entry.isDirectory() && /^STK-\d{4}$/.test(entry.name)) directories.add(join(root, 'accounts', entry.name));
+    }
+  } catch (error) { if (error.code !== 'ENOENT') scanErrors++; }
+  const active = activeChrome ? resolve(activeChrome) : '';
+  const activeRoot = active ? dirname(active) : '';
+  if (basename(active) === 'chrome' && (activeRoot === root ||
+      (dirname(activeRoot) === join(root,'accounts') && /^STK-\d{4}$/.test(basename(activeRoot))))) directories.add(activeRoot);
+  const known = new Map(), unidentified = [];
+  let profileCount = 0;
+  for (const directory of directories) {
+    const chrome = join(directory,'chrome');
+    try {
+      if (!lstatSync(chrome).isDirectory()) continue;
+    } catch (error) { if(error.code !== 'ENOENT') scanErrors++; continue; }
+    profileCount++;
+    const current = chrome === active;
+    const label = directory === root ? 'Base profile' : basename(directory);
+    let keyIdentity = null;
+    try { keyIdentity = workerIdentity(readWorkerKey(directory)); } catch { scanErrors++; }
+    const activeIdentity = current ? workerIdentity(activeKey) : null;
+    // A current authenticated scoped key is a stock association, not proof of login.
+    const identity = keyIdentity || activeIdentity;
+    let verifiedAt = 0;
+    try {
+      const record = JSON.parse(readFileSync(join(directory,'home','crunchyroll-last-verified'),'utf8'));
+      if(identity && record.email === identity.email && Number.isFinite(record.at) && record.at > 0 && record.at <= Date.now()) verifiedAt=record.at;
+    } catch(error) { if(error.code !== 'ENOENT') scanErrors++; }
+    if (!identity) { unidentified.push({label,current}); continue; }
+    const verifiedNow = Boolean(current && activeVerified && activeIdentity?.email === identity.email);
+    const row = { ...identity, label, current, verifiedNow, verifiedAt, identitySource: keyIdentity ? 'saved-key' : 'active-key' };
+    const old=known.get(identity.email);
+    if(!old || row.verifiedNow || (!old.verifiedNow && (row.current || (!old.current && row.verifiedAt>old.verifiedAt)))) known.set(identity.email,row);
+  }
+  return { accounts:[...known.values()].sort((a,b)=>a.email.localeCompare(b.email)), unidentified, profileCount, scanErrors };
+}
+
 if (require.main === module) {
   const [volume, stockId, selectionKey = ''] = process.argv.slice(2);
   process.stdout.write(resolveAccountDirectory(volume, stockId, selectionKey));
 }
 
-module.exports = { resolveAccountDirectory, workerIdentity, savedAccounts };
+module.exports = { resolveAccountDirectory, workerIdentity, savedAccounts, accountInventory };
