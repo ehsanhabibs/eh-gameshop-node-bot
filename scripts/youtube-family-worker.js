@@ -82,25 +82,51 @@ async function waitForInviteSend(page,recipient,inputs,suggestion,selected,{time
   const deadline=clock()+timeout;
   const controls=page.getByRole('button',{name:/^send(?: (?:invite|invitation|invitations))?$/i}).filter({visible:true});
   let reason='UNAVAILABLE';
-  do{
-    if(!trustedFamilyPage(page))return null;
-    const options=await suggestion.count();
-    if(options>1)return null;
-    if(!selected&&options===1){
-      if(await inputs.count()!==1||await inputs.inputValue()!==recipient)return null;
-      await suggestion.click({timeout:3000});selected=true;
+  // Wait through validation and a possible transition from input to recipient chip.
+  // Never treat an arbitrary suggestion as a selected recipient.
+  async function recipientState(){
+    const count=await inputs.count();
+    if(count>1)return 'AMBIGUOUS';
+    if(count===1){
+      let value;
+      try{value=await inputs.inputValue({timeout:700});}catch{return 'WAIT';}
+      if(value&&value.trim().toLowerCase()!==recipient)return 'CHANGED';
+      if(value.trim().toLowerCase()===recipient)return 'TYPED';
     }
-    if(!selected&&(await inputs.count()!==1||await inputs.inputValue()!==recipient))return null;
-    const count=await controls.count();
-    if(count!==1)reason=count===0?'MISSING':'AMBIGUOUS';
-    else if(!await controls.isEnabled())reason='DISABLED';
-    else {
-      try{
-        await controls.click({trial:true,timeout:Math.max(100,Math.min(1000,deadline-clock()))});
-        if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled()&&
-          (selected||(await inputs.count()===1&&await inputs.inputValue()===recipient)))return controls;
-        reason='CHANGED';
-      }catch{reason='NOT_ACTIONABLE';}
+    if(selected)return 'SELECTED';
+    const exact=page.getByText(recipient,{exact:true}).filter({visible:true});
+    const n=await exact.count();
+    if(n===1&&await exact.locator('xpath=ancestor-or-self::*[@role="option" or @role="listbox"][1]').count()===0)return 'CHIP';
+    return 'WAIT';
+  }
+  do{
+    if(!trustedFamilyPage(page)){console.warn('YOUTUBE_FAMILY_SEND_ORIGIN_CHANGED');return null;}
+    const options=await suggestion.count();
+    if(options>1){reason='RECIPIENT_OPTION_AMBIGUOUS';}
+    else{
+      let state=await recipientState();
+      if(!selected&&options===1&&state==='TYPED'){
+        try{await suggestion.click({timeout:2000});selected=true;state=await recipientState();}
+        catch{state='WAIT';}
+      }
+      if(!['TYPED','SELECTED','CHIP'].includes(state))reason='RECIPIENT_'+state;
+      else if(!selected&&options===1)reason='RECIPIENT_OPTION_PENDING';
+      else{
+        const count=await controls.count();
+        if(count!==1)reason=count===0?'MISSING':'AMBIGUOUS';
+        else if(!await controls.isEnabled())reason='DISABLED';
+        else{
+          try{
+            await controls.click({trial:true,timeout:Math.max(100,Math.min(1000,deadline-clock()))});
+            const after=await recipientState();
+            if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled()&&
+              ['TYPED','SELECTED','CHIP'].includes(after)&&await suggestion.count()===0){
+              console.log('YOUTUBE_FAMILY_SEND_READY');return controls;
+            }
+            reason='CHANGED';
+          }catch{reason='NOT_ACTIONABLE';}
+        }
+      }
     }
     if(clock()>=deadline)break;
     await sleep(250);
@@ -140,13 +166,7 @@ async function invite(page, manager, recipient) {
     const suggestion = page.getByRole('option').filter({
       has: page.getByText(recipient, { exact: true })
     }).filter({ visible: true });
-    await suggestion.first().waitFor({ timeout: 2200 }).catch(() => {});
-    const suggested = await suggestion.count();
-    if (suggested > 1) return failure('GOOGLE_EMAIL_CHOICE_AMBIGUOUS');
-    if (suggested === 1) await suggestion.click();
-    else if (await inputs.inputValue() !== recipient) return failure('GOOGLE_EMAIL_NOT_VERIFIED');
-
-    const send=await waitForInviteSend(page,recipient,inputs,suggestion,suggested===1);
+    const send=await waitForInviteSend(page,recipient,inputs,suggestion,false);
     if(!send)return failure('GOOGLE_SEND_NOT_READY');
     sentAttempt = true;
     await send.click({timeout:5000});
