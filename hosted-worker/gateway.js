@@ -239,7 +239,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         YOUTUBE_FAMILY_MANAGER_EMAIL: familyManager, YOUTUBE_FAMILY_BOT_URL: botUrl,
         YOUTUBE_FAMILY_FOCUS_ON_START: focus ? '1' : '',
         YOUTUBE_FAMILY_CHROME_DEBUG_PORT: String(chromeDebugPort),
-        YOUTUBE_FAMILY_OVERVIEW_FILE:familyFile('youtube-family-overview-url') },
+        YOUTUBE_FAMILY_OVERVIEW_FILE:familyFile('youtube-family-overview-url'),
+        YOUTUBE_FAMILY_ROUTING_PRIMARY:familyBinding(primaryFamilyManager)?primaryFamilyManager:'' },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });
     const output = line => {
@@ -473,7 +474,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     return { status: familyManual ? 'GOOGLE_FAMILY_MANUAL_MODE' : status,
       detail: familyManual ? 'Google Family ব্যবহার চলাকালীন Crunchyroll-এর নতুন কাজ কিউতে থাকবে।' : detail,
       stockId, chromeEmail, storageText, freeMiB: space?.freeMiB ?? null, totalMiB: space?.totalMiB ?? null, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
-      familyStatus, familyManager, familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
+      familyStatus, familyManager, familyManagerKind:familyManager===primaryFamilyManager?'PRIMARY':'TEST ONLY', familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
       familyWaitingForCrunchyroll: Boolean(worker && queueHadJob),
       canStart: !familyManual && !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
       canStop: !paused && !switching && Boolean(worker) && !stoppingWorker, canRefreshSignIn: canRefreshSignIn(),
@@ -812,7 +813,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           'document.getElementById("chrome-account").textContent=s.chromeEmail||"যাচাই বাকি";' +
           'document.getElementById("chrome-storage").textContent=s.storageText;const bar=document.getElementById("storage-meter");if(s.totalMiB>0&&Number.isFinite(s.freeMiB)){const v=Math.max(0,Math.min(100,100*(s.totalMiB-s.freeMiB)/s.totalMiB));bar.style.width=v+"%";bar.dataset.tone=s.freeMiB<=5?"bad":v>80?"warn":"neutral";document.getElementById("storage-percent").textContent=Math.round(v)+"% used";}else{bar.style.width="0%";bar.dataset.tone="neutral";document.getElementById("storage-percent").textContent="Unknown";}' +
           'for(const [id,value] of [["worker-status",s.status],["desktop-status",s.desktop],["family-status",s.familyStatus]]){const n=document.getElementById(id);if(n)n.dataset.tone=/FAILED|WORKER_STOPPED|UNAVAILABLE/.test(value)?"bad":/WAITING_FOR_CRUNCHYROLL|SIGNING_IN|MANUAL_MODE|RESETTING|SWITCHING|STOPPING/.test(value)?"warn":/READY|DESKTOP_RUNNING/.test(value)?"good":"neutral";}' +
-          'if(document.getElementById("family-status"))document.getElementById("family-status").textContent=s.familyStatus; if(document.getElementById("family-active-manager")&&s.familyManager)document.getElementById("family-active-manager").textContent=s.familyManager;' +
+          'if(document.getElementById("family-status"))document.getElementById("family-status").textContent=s.familyStatus; if(document.getElementById("family-active-manager")&&s.familyManager)document.getElementById("family-active-manager").textContent=s.familyManager; if(document.getElementById("family-active-kind")&&s.familyManagerKind)document.getElementById("family-active-kind").textContent=s.familyManagerKind;' +
           'if(document.getElementById("family-done"))document.getElementById("family-done").hidden=!s.familyManual;' +
           'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=!s.canStart;' +
           'document.getElementById("stop-worker").hidden=!s.canStop;' +

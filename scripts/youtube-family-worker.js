@@ -383,10 +383,11 @@ async function main() {
   let result;
   let rememberedUrl='';
   if(overviewFile)try{const saved=new URL(fs.readFileSync(overviewFile,'utf8'));if(saved.origin===google&&familyPath(saved).replace(/\/$/,'')==='/family/details')rememberedUrl=saved.href;}catch{}
-  if(rememberedUrl&&!await verifyManager(page,manager).catch(()=>false)){
+  const recoveryUrl=rememberedUrl||(()=>{const u=new URL(familyUrl);u.searchParams.set('authuser',manager);return u.href;})();
+  if(hosted&&!await verifyManager(page,manager).catch(()=>false)){
     // Preserve existing tabs and login; open the saved account in a separate tab.
     const restored=await context.newPage();
-    try{await restored.goto(rememberedUrl,{waitUntil:'domcontentloaded',timeout:25000});if(await verifyManager(restored,manager))page=restored;}catch{}
+    try{await restored.goto(recoveryUrl,{waitUntil:'domcontentloaded',timeout:25000});if(isFamilyOverview(restored)&&await verifyManager(restored,manager)){page=restored;console.log('YOUTUBE_FAMILY_ACCOUNT_RESTORED');}}catch{}
     if(page!==restored)await restored.close().catch(()=>{});
   }
   let stopped = false;
@@ -458,7 +459,7 @@ async function main() {
       if (draining || stopped) break;
       busy = true;
       const capacity=await readFamilyCapacity(page,manager);
-      const { job } = await post('claim', { supportsCancel: true, ...(capacity?{capacity}:{}) });
+      const { job } = await post('claim', { supportsCancel: true, ...(capacity?{capacity}:{}), ...(process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY?{routingPrimary:process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY}:{}) });
       if (job) {
         if (hosted) process.send('family-job-started');
         let outcome;
