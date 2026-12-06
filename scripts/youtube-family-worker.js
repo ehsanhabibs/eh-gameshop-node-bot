@@ -434,7 +434,14 @@ async function main() {
             outcome=ready?await cancelInvite(page,manager,job.email):failure('CANCEL_NAVIGATION_UNAVAILABLE');
           }else{
             const ready=await prepareCancellationPage(page,manager,code=>console.log('YOUTUBE_FAMILY_INVITE_'+code));
-            outcome=!ready?failure('MANAGER_PAGE_UNAVAILABLE'):(job.action===undefined||job.action==='invite'?await invite(page,manager,job.email):failure('UNKNOWN_JOB_ACTION'));
+            if(!ready)outcome=failure('MANAGER_PAGE_UNAVAILABLE');
+            else if(job.action===undefined||job.action==='invite'){
+              // Progress is informational only: an unavailable status endpoint must
+              // never requeue or duplicate a Google invitation.
+              try{await post('progress',{id:job.id,claim:job.claim,stage:'prepared'});}
+              catch{console.warn('YOUTUBE_FAMILY_INVITE_PROGRESS_UNAVAILABLE');}
+              outcome=await invite(page,manager,job.email);
+            }else outcome=failure('UNKNOWN_JOB_ACTION');
           }
         } catch(error) {
           if(job.action==='cancel')console.log('YOUTUBE_FAMILY_CANCEL_JOB_'+(error?.name==='TimeoutError'?'TIMEOUT':'BROWSER_ERROR'));
