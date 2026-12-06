@@ -8,7 +8,7 @@ const { createInterface } = require('node:readline');
 const { join } = require('node:path');
 const { createProxyServer } = require('http-proxy');
 const { scopedEmail, maskEmail, workerVersion } = require('../scripts/crunchyroll-worker');
-const { savedAccounts, workerIdentity } = require('./account-profile');
+const { accountInventory, workerIdentity } = require('./account-profile');
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
@@ -688,7 +688,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (route === '/saved-accounts' && req.method === 'GET') {
         if (!session.admin) return res.writeHead(403).end();
         res.setHeader('Cache-Control', 'no-store');
-        const rows = savedAccounts('/data');
+        const activeKey = readSavedKey() || session.key;
+        const inventory = accountInventory('/data', { activeChrome: chromeDir, activeKey,
+          activeVerified: status === 'BROWSER_WORKER_READY' && Boolean(chromeEmail) && chromeEmail === maskEmail(scopedEmail(activeKey)) });
+        const rows = inventory.accounts;
+        console.log('CR_ACCOUNT_INVENTORY profiles=' + inventory.profileCount + ' identified=' + rows.length + ' unknown=' + inventory.unidentified.length + ' errors=' + inventory.scanErrors);
         const binding = familyBinding();
         let googleVerified = 0;
         try {
@@ -696,13 +700,21 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           if (binding && record.manager === familyManager && record.stock === binding.stock && Number.isFinite(record.at) && record.at <= Date.now()) googleVerified = record.at;
         } catch {}
         const date = at => at ? new Date(at).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' }) + ' (BD)' : 'আগে যাচাইয়ের রেকর্ড নেই';
-        const list = rows.map(row => '<li><strong>' + escapeHtml(row.email) + '</strong><br>' + escapeHtml(row.stockId) + ' · Saved Chrome profile<br>Last verified: ' + escapeHtml(date(row.verifiedAt)) + '</li>').join('');
+        const list = rows.map(row => '<li><strong>' + escapeHtml(row.email) + '</strong><br>' + escapeHtml(row.stockId) + ' · ' +
+          (row.verifiedNow ? '<span class="status" data-tone="good">Verified login</span>' :
+            '<span class="status" data-tone="warn">' + (row.current && waitingForProfile() ? 'Profile selection required' : 'Saved profile · login unverified') + '</span>') +
+          '<br>Last verified: ' + escapeHtml(date(row.verifiedAt)) + '</li>').join('');
+        const unknown = inventory.unidentified.map(row => '<li><strong>' + escapeHtml(row.label) + '</strong><br><span class="status" data-tone="warn">Browser data found · email unverified</span></li>').join('');
         const google = !familyEnabled ? 'Not configured' : escapeHtml(familyManager) + '<br>' +
           (binding ? 'Bound to ' + escapeHtml(binding.stock) + '<br>Last verified: ' + escapeHtml(date(googleVerified)) +
             '<br>Current: ' + escapeHtml(binding.stock === stockId ? familyStatus : 'Saved on another Chrome profile') : 'Configured · not bound');
-        return html(res, 200, '<h1>Saved Accounts</h1><h2>Crunchyroll · ' + rows.length + '</h2><ul>' + (list || '<li>No saved keyed profiles</li>') +
-          '</ul><h2>Google Family · ' + Number(Boolean(binding)) + ' bound manager</h2><p>' + google +
-          '</p><p>Saved profile মানে Chrome data আছে, বর্তমানে login valid তার প্রমাণ নয়। অন্য Google account বা inactive session সরাসরি যাচাই করা হয়নি।</p><p><a href="/">Runner dashboard</a></p>');
+        return html(res, 200, '<section class="panel"><h1>Saved Accounts</h1><p>Chrome profiles: <strong>' + inventory.profileCount + '</strong> · Identified emails: <strong>' + rows.length + '</strong></p>' +
+          (inventory.scanErrors ? '<p class="status" data-tone="warn">Some profile metadata could not be read.</p>' : '') +
+          '<h2>Crunchyroll · Identified accounts</h2><ul>' + (list || '<li>No identified accounts yet</li>') + '</ul>' +
+          (unknown ? '<h2>Unidentified browser profiles</h2><ul>' + unknown + '</ul>' : '') +
+          '<p class="muted">Saved profile মানে Browser data আছে, বর্তমানে Login valid তার প্রমাণ নয়।</p></section>' +
+          '<section class="panel"><h2>Google Family · ' + Number(Boolean(binding)) + ' bound manager</h2><p>' + google +
+          '</p><p class="muted">অন্য Google account বা inactive session সরাসরি যাচাই করা হয়নি।</p></section><a class="button primary" href="/">Runner dashboard</a>');
       }
       if (route === '/viewer' && req.method === 'GET') {
         return html(res, 200, '<h1>Chrome ডেস্কটপ</h1>' + viewerMenu + '<p><a href="/">Runner ড্যাশবোর্ড</a></p>');
