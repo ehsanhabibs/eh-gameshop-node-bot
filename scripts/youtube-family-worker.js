@@ -389,7 +389,8 @@ async function inspectGroup(page,manager){
   const finalCapacity=await readFamilyCapacity(page,manager);
   if((capacity?.free??null)!==(finalCapacity?.free??null))return failure('GROUP_CHANGED_DURING_CHECK');
   console.log('YOUTUBE_FAMILY_GROUP_INSPECTED '+JSON.stringify({members:members.length,free:finalCapacity?.free??null,unknown:members.filter(m=>m.state==='unknown').length}));
-  return {outcome:'inspected',snapshot:{members,free:finalCapacity?.free??null}};
+  const free=finalCapacity?.free??(members.length===5&&members.every(m=>m.state!=='unknown')?0:null);
+  return {outcome:'inspected',snapshot:{members,free}};
 }
 async function verifyCancellationOnOverview(page, manager, recipient, before) {
   if (!before?.verified || before.recipientCount !== 1 || !Number.isInteger(before.slots) || before.slots >= 5) return false;
