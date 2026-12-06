@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {FLOWS,SPINNERS,BARS,REFINED,ARC,STEP_SPINNERS,SPINNER_VARIANTS,LIVE_TYPE_STYLES,renderLiveType,refinedFrames,renderRefined,boldUnicode,mixedText,renderProgress,renderLoading,registerLoadingGallery}=require('../lib/loading-gallery');
+const {FLOWS,SPINNERS,BARS,REFINED,ARC,STEP_SPINNERS,SPINNER_VARIANTS,LIVE_TYPE_STYLES,ACTION_EMOJI,renderLiveType,refinedFrames,renderRefined,boldUnicode,mixedText,renderProgress,renderLoading,registerLoadingGallery}=require('../lib/loading-gallery');
 function harness(admin=true){
  const commands={},actions=[],replies=[],calls=[];let mid=0;
  registerLoadingGallery({command(n,f){commands[n]=f},action(r,f){actions.push([r,f])}},{isAdmin:()=>admin,sleep:async()=>{},baseUrl:()=>'https://example.com/portal.html'});
@@ -128,7 +128,7 @@ test('circular arrow choices are runnable and separate from native button animat
  }
 });
 test('each live font and color style reveals steps with separate completion frames and final result',async()=>{
- const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,11);
+ const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,12);
  for(const [key,style] of styles){
   const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
@@ -158,4 +158,22 @@ test('live color options preserve selected workflow and reject non-admin access'
  await h.action('lg:typelist:c');
  for(const key of Object.keys(LIVE_TYPE_STYLES))assert.ok(h.replies.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:typerun:c:'+key));
  const denied=harness(false);await denied.action('lg:typerun:y:i');assert.equal(denied.calls.length,0);assert.equal(denied.replies.length,0);
+});
+
+test('action emoji identifies each step, keeps progress marks separate and reveals no future actions',async()=>{
+ const style=LIVE_TYPE_STYLES.l;
+ for(const [key,f] of Object.entries(FLOWS)){
+  for(const frame of refinedFrames(f,{reveal:true})){
+   const html=renderLiveType(f,style,frame),count=Math.max(frame.done,frame.running===null?0:frame.running+1);
+   const lines=html.split('\n\n')[2].split('\n');
+   assert.equal(lines.length,count);
+   for(let i=0;i<count;i++)assert.ok(lines[i].startsWith(ACTION_EMOJI[key][i]+' '));
+   assert.ok(lines.slice(0,frame.done).every((line,i)=>line.endsWith(i===4?'✅':'✓')));
+   if(frame.running!==null)assert.ok(lines[frame.running].endsWith(STEP_SPINNERS.braille[frame.arc%STEP_SPINNERS.braille.length]));
+   assert.doesNotMatch(html,/\+ ✓|language-diff/);
+  }
+ }
+ const h=harness();await h.action('lg:typerun:y:l');
+ assert.equal(h.replies.length,1);
+ assert.match(h.calls.at(-1).payload.text,/📦 <b>Delivery completed<\/b> ✅/);
 });
