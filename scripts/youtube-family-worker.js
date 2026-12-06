@@ -36,10 +36,25 @@ function familyOverviewUrl(page){
  return next.href;
 }
 async function findVerifiedFamilyTab(pages,manager){
- for(const page of pages){
+ for(const page of [...pages.filter(p=>{try{return isFamilyOverview(p)}catch{return false}}),...pages.filter(p=>{try{return !isFamilyOverview(p)}catch{return false}})]){
    try{if(!page.isClosed()&&isFamilyTab(page)&&trustedFamilyPage(page)&&await verifyManager(page,manager))return page;}catch{}
  }
  return null;
+}
+// Close only verified duplicate overview tabs for the current manager.
+// Never close a login page, another manager's session or a Crunchyroll tab.
+async function pruneDuplicateFamilyTabs(context,keep,manager){
+  if(!isFamilyOverview(keep)||!await verifyManager(keep,manager))return 0;
+  let closed=0;
+  for(const tab of context.pages()){
+    if(tab===keep)continue;
+    try{
+      if(tab.isClosed()||!isFamilyOverview(tab)||!await verifyManager(tab,manager))continue;
+      if(await tab.getByRole('dialog').or(tab.getByRole('alertdialog')).filter({visible:true}).count())continue;
+      await tab.close({runBeforeUnload:false});closed++;
+    }catch{}
+  }
+  return closed;
 }
 const failure = (reason, outcome = 'failed') => ({ outcome, reason });
 
@@ -339,7 +354,7 @@ function inspectFamilyOverviewDom(main,manager){
   const addresses=v=>[...new Set((String(v||'').toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[]))];
   const list=addresses(main.innerText).filter(e=>e!==manager);
   const rows=[...main.querySelectorAll('a,button,[role="link"],[role="button"],[role="listitem"],li')].filter(visible);
-  const pending=/(?:^|\n)\s*(?:invitation sent|invited|pending invitation|invitation pending|not yet accepted|pending)\s*(?:\n|$)/i;
+  const pending=/(?:^|\n)\s*(?:invitation sent|invited|pending invitation|invitation pending|not yet accepted|pending|invitation\s+(?:expires?|expiration|expiry)\b[^\n]*)\s*(?:\n|$)/i;
   const member=/(?:^|\n)\s*(?:family member|member|parent|child|joined|member of your family group)\s*(?:\n|$)/i;
   return list.map(email=>{
     const found=rows.filter(r=>{const a=addresses(r.innerText).filter(e=>e!==manager);return a.length===1&&a[0]===email;});
@@ -357,7 +372,7 @@ function inspectMemberCardsDom(main,manager){
   const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[aria-hidden="true"],[hidden]');};
   const emails=v=>[...new Set((String(v||'').toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[]))];
   const nodes=[...main.querySelectorAll(selector)];
-  const marker=/(?:^|\n)\s*(?:family member|member|parent|child|invited|invitation sent|invitation pending|pending invitation|not yet accepted|member since\b[^\n]*|joined on\b[^\n]*)\s*(?:\n|$)/i;
+  const marker=/(?:^|\n)\s*(?:family member|member|parent|child|invited|invitation sent|invitation pending|pending invitation|not yet accepted|invitation\s+(?:expires?|expiration|expiry)\b[^\n]*|member since\b[^\n]*|joined on\b[^\n]*)\s*(?:\n|$)/i;
   const unsafe=/\b(?:family manager|send invitations?|invite (?:a new|family member|someone)|add family member|remove (?:member|family|this|the)|delete|cancel invitation|resend|settings|learn more|help|manage family|leave family|create family|sign out|switch account)\b/i;
   const candidates=[];
   for(let index=0;index<nodes.length;index++){
@@ -707,6 +722,7 @@ async function main() {
 
   let waiting;
   let tabAnnounced = false;
+  let lastPrune=0;
   while (result||(!stopped && !draining)) {
     try {
       if (result) {
@@ -746,6 +762,11 @@ async function main() {
       }
       if (waiting !== 'ready') console.log('YOUTUBE_FAMILY_WORKER_READY');
       waiting = 'ready';
+      if(hosted&&Date.now()-lastPrune>30000){
+        lastPrune=Date.now();
+        const closed=await pruneDuplicateFamilyTabs(context,page,manager).catch(()=>0);
+        if(closed)console.log('YOUTUBE_FAMILY_DUPLICATE_TABS_CLOSED '+closed);
+      }
       if (draining || stopped) break;
       busy = true;
       const capacity=await readFamilyCapacity(page,manager);
