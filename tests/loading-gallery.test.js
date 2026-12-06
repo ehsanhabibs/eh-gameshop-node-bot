@@ -149,7 +149,7 @@ test('each live font and color style reveals steps with separate completion fram
    const code=end.match(/<pre><code class="language-diff">([\s\S]+?)<\/code><\/pre>/)[1];
    assert.equal(code.split('\n').filter(l=>l.startsWith('+ ✓ ')).length,style.finalOnly?1:5);
   }
-  if(style.kind==='emoji'){assert.match(start,/🟦/);assert.match(end,/language-python/);assert.doesNotMatch(end,/\+ ✓/);}
+  if(style.kind==='emoji'){assert.match(start,/🟦/);assert.match(end,/🟩/);assert.doesNotMatch(end,/language-python|\+ ✓/);}
   if(['comment','string','link'].includes(style.kind))assert.match(end,/Experimental theme-dependent color/);
  }
 });
@@ -177,7 +177,7 @@ test('action emoji identifies each step, keeps progress marks separate and revea
  }
  const h=harness();await h.action('lg:typerun:y:l');
  assert.equal(h.replies.length,1);
- assert.match(h.calls.at(-1).payload.text,/\+ ✉️\s+Invitation successfully sent ✓/);
+ assert.match(h.calls.at(-1).payload.text,/✉️ <b>Invitation successfully sent<\/b> ✓/);
 });
 
 test('action diff retains semantic emoji, highlights only finished rows and uses invitation-specific success',async()=>{
@@ -214,7 +214,7 @@ test('native quote uses no pre/code container and active bold becomes completed 
   for(let i=0;i<Math.min(frame.done,4);i++)assert.match(lines[i],/<i>.*<\/i> ✓$/);
   if(frame.done===5)assert.match(lines.at(-1),/<b>.*<\/b> ✓$/);
  }
- const h=harness();await h.action('lg:typerun:y:o');assert.match(h.calls.at(-1).payload.text,/language-python[\s\S]*Invitation successfully sent ✓"<\/code>/);
+ const h=harness();await h.action('lg:typerun:y:o');assert.match(h.calls.at(-1).payload.text,/<blockquote>[\s\S]*Invitation successfully sent<\/b> ✓<\/blockquote>/);
 });
 test('python lifecycle changes running Unicode bold to comments and only final result to a quoted string',async()=>{
  for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
@@ -291,8 +291,8 @@ test('outer code text and final success remain inside one border',()=>{
  const f=FLOWS.y,style=LIVE_TYPE_STYLES.t,frames=refinedFrames(f,{reveal:true});
  assert.match(renderOuterBorder(f,style,frames[0]).html,/<td>[\s\S]*<code>[\s\S]*<\/code><\/td>/);
  const end=renderOuterBorder(f,style,frames.at(-1)).html;
- assert.match(end,/language-python[\s\S]*"✓ Invitation successfully sent"<\/code>/);
- assert.doesNotMatch(end,/<table/);
+ assert.match(end,/✓ Invitation successfully sent[\s\S]*<\/td><\/tr><\/table>/);
+ assert.doesNotMatch(end,/<pre>/);
 });
 
 test('running demo can be cancelled and selected style is saved and removed',async()=>{
@@ -413,15 +413,16 @@ test('right side variants keep marks aligned and final green within same diff bl
  }
 });
 
-test('every live style attempts final green in exactly one action code block',()=>{
+test('only explicitly Python styles use Python; native styles retain their original final containers',()=>{
  for(const f of Object.values(FLOWS))for(const [key,style] of Object.entries(LIVE_TYPE_STYLES)){
   const fr=refinedFrames(f,{reveal:true}).at(-1);
   const html=['outerBorder','outerCode','quoteCode','actionCell'].includes(style.kind)?renderOuterBorder(f,style,fr).html:renderLiveType(f,style,fr);
-  assert.equal((html.match(/<pre>/g)||[]).length,1);
-  const match=html.match(/<pre><code class="language-(diff|python)">([\s\S]*?)<\/code><\/pre>/);
-  assert.ok(match,key);
-  const last=match[2].split('\n').at(-1);
-  assert.ok(match[1]==='diff'?last.startsWith('+ '):last.startsWith('"')&&last.endsWith('"'),key);
+  assert.equal(/language-python/.test(html),['g','h','p','v','x'].includes(key),key);
+  assert.ok((html.match(/<pre>/g)||[]).length<=1);
+  if(['s','t','aa'].includes(key)){assert.match(html,/<table bordered>/);assert.doesNotMatch(html,/<pre>/);}
+  if(['o','q'].includes(key))assert.match(html,/<blockquote>/);
+  if(key==='y')assert.match(html,/<pre>┌/);
+  if(['a','b','c','d','i','j','k','l'].includes(key))assert.doesNotMatch(html,/<pre>/);
  }
 });
 test('revised styles reset review once, preserve stars, cancelled markers and unchanged tests',async()=>{
@@ -449,7 +450,7 @@ test('outer code left spinner replaces action emoji and becomes a plain check',(
    const rich=renderOuterBorder(f,style,fr).html;
    const plain=renderLiveType(f,style,fr);
    if(fr.done===5){
-    assert.match(rich,/language-python[\s\S]*"✓ [^"]+"<\/code>/);
+    assert.match(rich,/<table bordered>[\s\S]*✓ /);assert.doesNotMatch(rich,/<pre>/);
     continue;
    }
    const log=rich.match(/<code>([\s\S]*?)<\/code>/)[1].split('<br>').slice(2);
@@ -473,5 +474,25 @@ test('second review migration resets only revised outer code tested status',asyn
  await handler(ctx);
  assert.deepEqual(data.loadingLabTested['123'],['typerun:y:e','typerun:y:r']);
  assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:t']);
- assert.equal(data.loadingLabReviewVersions['123'],2);
+ assert.equal(data.loadingLabReviewVersions['123'],3);
+});
+
+test('outer border keeps native cell, active blue link only and completed green button without code swap',()=>{
+ for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  const {html}=renderOuterBorder(f,LIVE_TYPE_STYLES.s,frame);
+  assert.equal((html.match(/<table bordered>/g)||[]).length,1);
+  assert.equal((html.match(/<td>/g)||[]).length,1);
+  assert.doesNotMatch(html,/<pre>|language-python|language-diff/);
+  assert.equal((html.match(/<a href=/g)||[]).length,frame.running===null?0:1);
+  assert.equal((html.match(/style="success"/g)||[]).length,frame.done===5?1:0);
+  if(frame.done===5)assert.doesNotMatch(renderOuterBorder(f,LIVE_TYPE_STYLES.s,frame,{statusInCell:false}).html,/<tg-button/);
+ }
+});
+test('third review migration resets native changes only and keeps selections',async()=>{
+ let handler,regex;const data={loadingLabReviewVersions:{'123':2},loadingLabTested:{'123':['typerun:y:s','typerun:y:a','typerun:y:x','typerun:y:ad']},loadingLabSelections:{'123':['typerun:y:s','typerun:y:x']}};
+ registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{},sleep:async()=>{}});
+ const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:typelist:y'.match(regex),reply:async()=>({message_id:1}),answerCbQuery:async()=>{},telegram:{callApi:async()=>true}};
+ await handler(ctx);
+ assert.deepEqual(data.loadingLabTested['123'],['typerun:y:x','typerun:y:ad']);
+ assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:s','typerun:y:x']);
 });
