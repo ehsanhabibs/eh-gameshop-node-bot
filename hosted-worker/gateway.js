@@ -23,11 +23,13 @@ const viewerLinks = [
 ];
 const viewerMenu = viewerLinks.map(([label, url]) =>
   '<p><a href="' + url.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">' + label + '</a></p>').join('');
-const styles = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{font:16px system-ui;max-width:34rem;margin:2rem auto;padding:0 1rem}input,button,a{font:inherit}input{width:95%;padding:.5rem}button{padding:.55rem;margin:.5rem 0}code{word-break:break-word}</style>';
+const styles = "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark\"><style>:root{color-scheme:dark;--bg:#0b1220;--panel:#152236;--line:#2c4058;--muted:#a7b8cf;--text:#eff5ff}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,-apple-system,sans-serif;overflow-wrap:anywhere}.shell{max-width:860px;margin:auto;padding:20px 16px 40px}.brand{display:flex;align-items:center;gap:12px;margin:0 0 20px}.mark{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;background:#285db8;color:white;font-weight:800;flex:none}.brand strong{display:block}.muted,small{font-size:12px;color:var(--muted)}h1{font-size:26px;line-height:1.25;margin:0 0 10px}h2{font-size:17px;margin:0 0 12px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.grid>.panel{margin-bottom:14px}.eyebrow{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:700}.status{display:inline-block;border-radius:8px;padding:6px 10px;background:#293c55;color:#d1e3f9;font-size:12px;font-weight:700;max-width:100%}.status[data-tone=good]{background:#194537;color:#8af2c1}.status[data-tone=warn]{background:#49361d;color:#ffd099}.status[data-tone=bad]{background:#4a252e;color:#ffbac4}.big{font-size:25px;font-weight:750;line-height:1.3;margin:8px 0}.fact{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}.fact span{color:var(--muted);font-size:12px}.fact strong{font-size:13px;text-align:right}.meter{height:10px;background:#2a3b50;border-radius:99px;overflow:hidden;margin:12px 0}.meter i{height:100%;display:block;background:#4d94f1;border-radius:99px}.meter i[data-tone=warn]{background:#eeb057}.meter i[data-tone=bad]{background:#e96c77}button,.button{font:inherit;font-weight:650;min-height:46px;padding:11px 13px;border:1px solid #405675;border-radius:10px;background:#283e59;color:#edf6ff;text-decoration:none;display:flex;align-items:center;justify-content:center;width:100%;text-align:center;cursor:pointer;margin:8px 0;line-height:1.35}.primary{background:#2865cc;border-color:#4a83e4;color:white}.success{background:#17634c;border-color:#369279;color:#e4fff0}.danger{background:#482831;border-color:#8c5161;color:#ffc6ce}.warning{background:#48351e;border-color:#896432;color:#ffd39d}.google{background:#49325e;border-color:#8060a1;color:#f2e4ff}.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.actions form{margin:0}.actions button{height:100%;margin:0}form{margin:0}input{font:inherit;color:var(--text);background:#0d1828;border:1px solid #415775;border-radius:10px;width:100%;padding:12px;margin:8px 0;min-height:46px}a{color:#9bc5ff}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #a5caff;outline-offset:2px}code{color:#b4c9e3;word-break:break-word}ul{padding:0;list-style:none}li{padding:12px;border:1px solid var(--line);border-radius:10px;margin:8px 0}footer{text-align:center;color:var(--muted);font-size:12px;padding:10px}@media(max-width:540px){.grid{grid-template-columns:1fr;gap:0}.shell{padding:14px 12px 32px}.panel{padding:14px}h1{font-size:24px}.fact strong{max-width:65%}}</style>";
+const { profileStorageUsage } = require('./chrome-storage');
+const statusTone = v => /FAILED|WORKER_STOPPED|UNAVAILABLE/.test(v) ? 'bad' : /WAITING_FOR_CRUNCHYROLL|SIGNING_IN|MANUAL_MODE|RESETTING|SWITCHING|STOPPING/.test(v) ? 'warn' : /READY|DESKTOP_RUNNING/.test(v) ? 'good' : 'neutral';
 
 function html(res, status, content) {
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end('<!doctype html><html lang="bn"><head><title>Crunchyroll runner</title>' + styles + '</head><body>' + content + '</body></html>');
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end('<!doctype html><html lang="bn"><head><title>Crunchyroll runner</title>' + styles + '</head><body><main class="shell"><header class="brand"><div class="mark">EH</div><div><strong>EH Gameshop</strong><small>Chrome Runner · Protected dashboard</small></div></header>' + content + '<footer>EH Gameshop · Automation Center</footer></main></body></html>');
 }
 
 function redirect(res, location = '/') {
@@ -459,7 +461,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const familyManual = familyWindowOpen();
     return { status: familyManual ? 'GOOGLE_FAMILY_MANUAL_MODE' : status,
       detail: familyManual ? 'Google Family ব্যবহার চলাকালীন Crunchyroll-এর নতুন কাজ কিউতে থাকবে।' : detail,
-      stockId, chromeEmail, storageText, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
+      stockId, chromeEmail, storageText, freeMiB: space?.freeMiB ?? null, totalMiB: space?.totalMiB ?? null, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       familyStatus, familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
       familyWaitingForCrunchyroll: Boolean(worker && queueHadJob),
       canStart: !familyManual && !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
@@ -676,6 +678,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         sessionCookie(res, saveSession(access.key, nextStock, session.admin));
         return switchingPage(res, nextStock);
       }
+      if (route === '/storage-details' && req.method === 'GET') {
+        if (!session.admin) return res.writeHead(403).end();
+        const space = storage();
+        const rows = await profileStorageUsage('/data');
+        const list = rows === null ? '<p>Size scan unavailable. Try again.</p>' : '<ul>'+rows.map(row=>'<li><strong>'+escapeHtml(row.label)+'</strong> · '+row.miB+' MiB</li>').join('')+'</ul>';
+        return html(res, 200, '<section class="panel"><h1>Storage details</h1><p>'+escapeHtml(space ? space.freeMiB+' / '+space.totalMiB+' MiB free' : 'Unknown')+'</p><p class="muted">Approximate on-disk Chrome profile sizes. Directory labels can differ from current Stock after renewal. Other volume files are not included.</p>'+list+'<p>এই রিপোর্ট শুধু Storage-এর আকার পড়ে। Login data পরিবর্তন করে না।</p><a class="button" href="/">Back to dashboard</a></section>');
+      }
       if (route === '/saved-accounts' && req.method === 'GET') {
         if (!session.admin) return res.writeHead(403).end();
         res.setHeader('Cache-Control', 'no-store');
@@ -700,36 +709,38 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (route === '/' && req.method === 'GET') {
         const info = statusInfo(session.key);
-        return html(res, 200, '<h1>Chrome runner</h1><p>স্ট্যাটাস <code id="worker-status">' + info.status + '</code></p>' +
-          '<p id="worker-detail" role="status">' + info.detail + '</p>' +
-          '<p>Railway-তে চালু Stock <code id="active-stock">' + stockId + '</code></p>' +
-          '<p>এই Stock-এর ইমেইল <code id="stock-email">' + info.stockEmail + '</code></p>' +
-          '<p>Chrome-এ যাচাই করা ইমেইল <code id="chrome-account">' + (info.chromeEmail || 'যাচাই বাকি') + '</code></p>' +
-          '<p>ডেস্কটপ <code id="desktop-status">' + info.desktop + '</code></p>' +
-          '<p>Chrome স্টোরেজ <code id="chrome-storage">' + info.storageText + '</code></p>' +
-          (session.admin && reclaimStorage ? '<form method="post" action="/storage/cleanup"><button>পুরোনো Chrome ক্যাশ পরিষ্কার করো</button></form>' : '') +
-           (session.admin && restartDesktop ? '<form method="post" action="/tabs/reset"><button>Chrome Reset · পুরোনো ট্যাব বন্ধ করো</button></form>' : '') +
-          (session.admin ? '<p><a href="/saved-accounts">Saved Accounts · Crunchyroll & Google</a></p>' : '') +
-          '<p><a href="/viewer">Chrome ডেস্কটপের ভিউ বেছে নাও</a></p>' +
-          (session.admin && familyEnabled ? '<form method="post" action="/youtube-family/open"><button>Google Family ট্যাব খোলো</button></form>' +
-            '<p>Google Family <code id="family-status">' + info.familyStatus + '</code></p>' +
-            '<form id="family-done" method="post" action="/youtube-family/done"' + (info.familyManual ? '' : ' hidden') +
-            '><button>Google Family শেষ · Crunchyroll কিউ চালাও</button></form>' : '') +
-          '<form id="start-worker" method="post" action="/start"' + (info.canStart ? '' : ' hidden') + '><button>Start runner</button></form>' +
-          '<form id="stop-worker" method="post" action="/stop"' + (info.canStop ? '' : ' hidden') + '><button>Stop runner</button></form>' +
+        const used = info.totalMiB > 0 ? Math.max(0, Math.min(100, 100 * (info.totalMiB - info.freeMiB) / info.totalMiB)) : 0;
+        const badge = (id, value) => '<span class="status" id="' + id + '" data-tone="' + statusTone(value) + '">' + escapeHtml(value) + '</span>';
+        const fact = (label,id,value) => '<div class="fact"><span>'+escapeHtml(label)+'</span><strong id="'+id+'">'+escapeHtml(value)+'</strong></div>';
+        return html(res, 200, '<section class="panel"><div class="eyebrow">Runner overview</div><h1>Automation Center</h1>' + badge('worker-status',info.status) +
+          '<p id="worker-detail" role="status" class="muted">' + escapeHtml(info.detail) + '</p><small>Live status · 3s refresh</small></section>' +
+          '<div class="grid"><section class="panel"><div class="eyebrow">Active account</div><div id="active-stock" class="big">' + escapeHtml(stockId) + '</div>' +
+          fact('Stock email','stock-email',info.stockEmail) + fact('Verified email','chrome-account',info.chromeEmail || 'যাচাই বাকি') +
+          '<p>' + badge('desktop-status',info.desktop) + '</p><a class="button primary" href="/viewer">Open Chrome Desktop</a></section>' +
+          '<section class="panel"><div class="eyebrow">Persistent storage</div><div id="chrome-storage" class="big">' + escapeHtml(info.storageText) + '</div>' +
+          '<div class="meter"><i id="storage-meter" data-tone="'+(info.totalMiB>0&&info.freeMiB<=5?'bad':used>80?'warn':'neutral')+'" style="width:'+used+'%"></i></div><small id="storage-percent">'+(info.totalMiB>0?Math.round(used)+'% used':'Unknown')+'</small>' +
+          '<p class="muted">Saved login data stays on disk.</p>' + (session.admin ? '<a class="button" href="/storage-details">Storage details</a>' : '') + '</section></div>' +
+          '<section class="panel"><h2>Crunchyroll · Runner controls</h2><div class="actions">' +
+          '<form id="start-worker" method="post" action="/start"' + (info.canStart ? '' : ' hidden') + '><button class="success">Start runner</button></form>' +
+          '<form id="stop-worker" method="post" action="/stop"' + (info.canStop ? '' : ' hidden') + '><button class="danger">Stop runner</button></form>' +
           '<form id="refresh-sign-in" method="post" action="/refresh-sign-in"' + (info.canRefreshSignIn ? '' : ' hidden') +
-          '><button id="refresh-sign-in-button">' + info.signInButton + '</button></form>' +
-          '<form id="retry-sign-in" method="post" action="/retry-sign-in"' + (info.canRefreshSignIn ? '' : ' hidden') +
-          '><button>নতুন করে লগইন চেষ্টা করো</button></form>' +
-          (session.admin ? '<form id="switch-account" method="post" action="/switch">' +
-            '<label>Crunchyroll ইমেইল<input name="email" type="email" autocomplete="email" required maxlength="254"></label>' +
-            '<button>এই অ্যাকাউন্টের Chrome খোলো</button></form>' :
-            '<p>ইমেইল দিয়ে অ্যাকাউন্ট বাছতে Telegram-এ <code>/crlink</code> দাও।</p>') +
+          '><button class="primary" id="refresh-sign-in-button">' + escapeHtml(info.signInButton) + '</button></form>' +
+          '<form id="retry-sign-in" method="post" action="/retry-sign-in"' + (info.canRefreshSignIn ? '' : ' hidden') + '><button class="warning">Retry login</button></form></div>' +
+          (session.admin ? '<form id="switch-account" method="post" action="/switch"><label for="switch-email">Switch account</label><input id="switch-email" name="email" type="email" autocomplete="email" required maxlength="254" placeholder="Crunchyroll email"><button class="primary">Open account</button></form>' :
+            '<p>অ্যাকাউন্ট বাছতে Telegram-এ <code>/crlink</code> দাও।</p>') + '</section>' +
+          (session.admin && familyEnabled ? '<section class="panel"><h2>Google Family · YouTube</h2>' + badge('family-status',info.familyStatus) +
+            '<form method="post" action="/youtube-family/open"><button class="google">Open Google Family</button></form>' +
+            '<form id="family-done" method="post" action="/youtube-family/done"' + (info.familyManual ? '' : ' hidden') + '><button class="success">Resume Crunchyroll queue</button></form></section>' : '') +
+          (session.admin ? '<section class="panel"><h2>Accounts &amp; maintenance</h2><a class="button" href="/saved-accounts">Saved Accounts · Crunchyroll &amp; Google</a><div class="actions">' +
+            (reclaimStorage ? '<form method="post" action="/storage/cleanup"><button>Clean inactive cache</button></form>' : '') +
+            (restartDesktop ? '<form method="post" action="/tabs/reset"><button class="warning">Reset Chrome tabs</button></form>' : '') +
+            '</div><p class="muted">Saved login data মুছে ফেলা হবে না।</p></section>' : '') +
           '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
           'document.getElementById("worker-status").textContent=s.status;document.getElementById("worker-detail").textContent=s.detail;' +
           'document.getElementById("active-stock").textContent=s.stockId;document.getElementById("stock-email").textContent=s.stockEmail;' +
           'document.getElementById("chrome-account").textContent=s.chromeEmail||"যাচাই বাকি";' +
-          'document.getElementById("chrome-storage").textContent=s.storageText;' +
+          'document.getElementById("chrome-storage").textContent=s.storageText;const bar=document.getElementById("storage-meter");if(s.totalMiB>0&&Number.isFinite(s.freeMiB)){const v=Math.max(0,Math.min(100,100*(s.totalMiB-s.freeMiB)/s.totalMiB));bar.style.width=v+"%";bar.dataset.tone=s.freeMiB<=5?"bad":v>80?"warn":"neutral";document.getElementById("storage-percent").textContent=Math.round(v)+"% used";}else{bar.style.width="0%";bar.dataset.tone="neutral";document.getElementById("storage-percent").textContent="Unknown";}' +
+          'for(const [id,value] of [["worker-status",s.status],["desktop-status",s.desktop],["family-status",s.familyStatus]]){const n=document.getElementById(id);if(n)n.dataset.tone=/FAILED|WORKER_STOPPED|UNAVAILABLE/.test(value)?"bad":/WAITING_FOR_CRUNCHYROLL|SIGNING_IN|MANUAL_MODE|RESETTING|SWITCHING|STOPPING/.test(value)?"warn":/READY|DESKTOP_RUNNING/.test(value)?"good":"neutral";}' +
           'if(document.getElementById("family-status"))document.getElementById("family-status").textContent=s.familyStatus;' +
           'if(document.getElementById("family-done"))document.getElementById("family-done").hidden=!s.familyManual;' +
           'document.getElementById("desktop-status").textContent=s.desktop;document.getElementById("start-worker").hidden=!s.canStart;' +
