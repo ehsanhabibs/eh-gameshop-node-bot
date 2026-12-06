@@ -378,8 +378,10 @@ function inspectMemberCardsDom(main,manager){
   return cards.filter((c,i)=>!cards.some((d,j)=>j!==i&&nodes[c.index].contains(nodes[d.index])&&(c.key===d.key||c.email&&c.email===d.email)));
 }
 function classifyMemberDetail(text,hasCancel,hasRemove){
-  const pending=hasCancel||/(?:^|\n)\s*(?:invited|invitation (?:sent|pending)|pending invitation|not yet accepted)(?:\s+(?:on|since)\b[^\n]*)?\s*(?:\n|$)/i.test(text);
-  const joined=hasRemove||/(?:^|\n)\s*(?:family member|member|parent|child|member of your family group|joined your family group|member since\b[^\n]*|joined on\b[^\n]*)\s*(?:\n|$)/i.test(text);
+  // An explicit action on the verified detail is stronger than a generic page label.
+  if(hasCancel||hasRemove)return hasCancel===hasRemove?'unknown':hasCancel?'invited':'joined';
+  const pending=/(?:^|\n)\s*(?:invited|invitation (?:sent|pending)|pending invitation|not yet accepted)(?:\s+(?:on|since)\b[^\n]*)?\s*(?:\n|$)/i.test(text);
+  const joined=/(?:^|\n)\s*(?:family member|member|parent|child|member of your family group|joined your family group|member since\b[^\n]*|joined on\b[^\n]*)\s*(?:\n|$)/i.test(text);
   return pending===joined?'unknown':pending?'invited':'joined';
 }
 async function inspectGroup(page,manager,report=async()=>{}){
