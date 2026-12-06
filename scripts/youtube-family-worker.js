@@ -76,6 +76,39 @@ async function dismissInviteConfirmation(page, success, manager) {
   console.warn('YOUTUBE_FAMILY_CONFIRMATION_DISMISS_FAILED');
 }
 
+// Wait for Google to validate the exact recipient. Ignore hidden Send controls.
+// Trial clicks never dispatch the action. The actual send is attempted only once.
+async function waitForInviteSend(page,recipient,inputs,suggestion,selected,{timeout=10000,sleep=delay,clock=Date.now}={}){
+  const deadline=clock()+timeout;
+  const controls=page.getByRole('button',{name:/^send(?: (?:invite|invitation|invitations))?$/i}).filter({visible:true});
+  let reason='UNAVAILABLE';
+  do{
+    if(!trustedFamilyPage(page))return null;
+    const options=await suggestion.count();
+    if(options>1)return null;
+    if(!selected&&options===1){
+      if(await inputs.count()!==1||await inputs.inputValue()!==recipient)return null;
+      await suggestion.click({timeout:3000});selected=true;
+    }
+    if(!selected&&(await inputs.count()!==1||await inputs.inputValue()!==recipient))return null;
+    const count=await controls.count();
+    if(count!==1)reason=count===0?'MISSING':'AMBIGUOUS';
+    else if(!await controls.isEnabled())reason='DISABLED';
+    else {
+      try{
+        await controls.click({trial:true,timeout:Math.max(100,Math.min(1000,deadline-clock()))});
+        if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled()&&
+          (selected||(await inputs.count()===1&&await inputs.inputValue()===recipient)))return controls;
+        reason='CHANGED';
+      }catch{reason='NOT_ACTIONABLE';}
+    }
+    if(clock()>=deadline)break;
+    await sleep(250);
+  }while(clock()<deadline);
+  console.warn('YOUTUBE_FAMILY_SEND_'+reason);
+  return null;
+}
+
 async function invite(page, manager, recipient) {
   let sentAttempt = false;
   try {
@@ -113,11 +146,10 @@ async function invite(page, manager, recipient) {
     if (suggested === 1) await suggestion.click();
     else if (await inputs.inputValue() !== recipient) return failure('GOOGLE_EMAIL_NOT_VERIFIED');
 
-    const sendExact = page.getByRole('button', { name: /^send$/i });
-    const send = await sendExact.count() ? sendExact : page.getByRole('button', { name: /^send (?:invite|invitation|invitations)$/i });
-    if (!trustedFamilyPage(page) || await send.count() !== 1 || !await send.isEnabled()) return failure('GOOGLE_SEND_NOT_READY');
+    const send=await waitForInviteSend(page,recipient,inputs,suggestion,suggested===1);
+    if(!send)return failure('GOOGLE_SEND_NOT_READY');
     sentAttempt = true;
-    await send.click();
+    await send.click({timeout:5000});
     const success = page.getByText(/^(?:(?:the |your )?invitations? (?:has been |have been )?sent(?: to .+)?|you(?:'ve| have) sent an invitation)[.!]?$/i).filter({ visible: true });
     await success.first().waitFor({ timeout: 12000 });
     if (!trustedFamilyPage(page)) return failure('RESULT_UNKNOWN', 'review');
@@ -505,4 +537,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
