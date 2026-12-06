@@ -19,3 +19,10 @@ test('customer-facing invitation progress reveals only the active and finished s
 });
 
 test('full-slot waiting screen is honest and starts at zero percent',()=>{const rich=renderInviteProgress({createdAt:1000,waiting:'slot'},'waiting',2000);const json=JSON.stringify(rich);assert.match(json,/Waiting for available slot/);assert.match(json,/"text":"0%"/);assert.doesNotMatch(json,/Sending family invitation|Invitation successfully sent/);});
+
+test('live running indicator and small status text share one inline superscript',()=>{
+ for(const state of ['queued','sending','prepared']){
+  const header=renderInviteProgress({createdAt:1000},state,4000).blocks[0].cells[0][0].text;
+  assert.ok(header.some(x=>x.type==='superscript'&&/^[⠋⠙⠹] Running step [1-3]\/3$/.test(x.text)));
+ }
+});
