@@ -54,7 +54,7 @@ test('order copy button copies canonical ID, compact count follows confirmed rec
   const copy=header.find(x=>x?.type==='button'&&x.button.copy_text);
   assert.deepEqual(copy.button,{text:'YT0872-2 ⧉',style:'link',copy_text:{text:'YT0872'}});
   assert.ok(actions.some(x=>x?.type==='superscript'&&x.text==='Invited emails · '+n+'/3'));
-  assert.equal(actions.filter(x=>x==='  ✓').length,n);
+  assert.equal(actions.filter(x=>x?.type==='button'&&x.button.text==='✓'&&x.button.style==='success').length,n);
   assert.deepEqual(actions.filter(x=>x?.type==='code').map(x=>x.text),items.slice(0,n).map(x=>x.email));
   assert.equal(header.some(x=>x?.type==='button'&&x.button.text==='✓ COMPLETED'),n===3);
  }
