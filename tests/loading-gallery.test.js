@@ -149,7 +149,7 @@ test('each live font and color style reveals steps with separate completion fram
    const code=end.match(/<pre><code class="language-diff">([\s\S]+?)<\/code><\/pre>/)[1];
    assert.equal(code.split('\n').filter(l=>l.startsWith('+ ✓ ')).length,style.finalOnly?1:5);
   }
-  if(style.kind==='emoji'){assert.match(start,/🟦/);assert.match(end,/🟩/);assert.doesNotMatch(end,/\+ ✓/);}
+  if(style.kind==='emoji'){assert.match(start,/🟦/);assert.match(end,/language-python/);assert.doesNotMatch(end,/\+ ✓/);}
   if(['comment','string','link'].includes(style.kind))assert.match(end,/Experimental theme-dependent color/);
  }
 });
@@ -165,6 +165,7 @@ test('action emoji identifies each step, keeps progress marks separate and revea
  const style=LIVE_TYPE_STYLES.l;
  for(const [key,f] of Object.entries(FLOWS)){
   for(const frame of refinedFrames(f,{reveal:true})){
+   if(frame.done===5)continue;
    const html=renderLiveType(f,style,frame),count=Math.max(frame.done,frame.running===null?0:frame.running+1);
    const lines=html.split('\n\n')[2].split('\n');
    assert.equal(lines.length,count);
@@ -176,7 +177,7 @@ test('action emoji identifies each step, keeps progress marks separate and revea
  }
  const h=harness();await h.action('lg:typerun:y:l');
  assert.equal(h.replies.length,1);
- assert.match(h.calls.at(-1).payload.text,/✉️ <b>Invitation successfully sent<\/b> ✓/);
+ assert.match(h.calls.at(-1).payload.text,/\+ ✉️\s+Invitation successfully sent ✓/);
 });
 
 test('action diff retains semantic emoji, highlights only finished rows and uses invitation-specific success',async()=>{
@@ -203,6 +204,7 @@ test('action diff retains semantic emoji, highlights only finished rows and uses
 
 test('native quote uses no pre/code container and active bold becomes completed italic',async()=>{
  for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  if(frame.done===5)continue;
   const html=renderLiveType(f,LIVE_TYPE_STYLES.o,frame);
   const quote=html.match(/<blockquote>([\s\S]+?)<\/blockquote>/)[1];
   assert.doesNotMatch(quote,/<pre|<code|language-|Copy Text/);
@@ -212,7 +214,7 @@ test('native quote uses no pre/code container and active bold becomes completed 
   for(let i=0;i<Math.min(frame.done,4);i++)assert.match(lines[i],/<i>.*<\/i> ✓$/);
   if(frame.done===5)assert.match(lines.at(-1),/<b>.*<\/b> ✓$/);
  }
- const h=harness();await h.action('lg:typerun:y:o');assert.match(h.calls.at(-1).payload.text,/<blockquote>[\s\S]*Invitation successfully sent<\/b> ✓<\/blockquote>/);
+ const h=harness();await h.action('lg:typerun:y:o');assert.match(h.calls.at(-1).payload.text,/language-python[\s\S]*Invitation successfully sent ✓"<\/code>/);
 });
 test('python lifecycle changes running Unicode bold to comments and only final result to a quoted string',async()=>{
  for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
@@ -251,6 +253,7 @@ test('live text styles use selected bars and two spinners without changing text 
 
 test('new left lifecycle replaces action emoji with check; right status column stays fixed',()=>{
  for(const [k,f] of Object.entries(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  if(frame.done===5)continue;
   const left=renderLiveType(f,LIVE_TYPE_STYLES.q,frame).match(/<blockquote>([\s\S]*?)<\/blockquote>/)[1].split('\n');
   for(let i=0;i<frame.done;i++)assert.ok(left[i].startsWith('✓ '));
   if(frame.running!==null)assert.ok(left[frame.running].startsWith(ACTION_EMOJI[k][frame.running]+' '));
@@ -260,6 +263,7 @@ test('new left lifecycle replaces action emoji with check; right status column s
 });
 test('outer border is a single rich table cell with no internal grid',()=>{
  for(const f of Object.values(FLOWS))for(const fr of refinedFrames(f,{reveal:true})){
+  if(fr.done===5)continue;
   const {html}=renderOuterBorder(f,LIVE_TYPE_STYLES.s,fr);
   assert.match(html,/<table bordered><tr><td>/);
   assert.equal((html.match(/<td>/g)||[]).length,1);
@@ -287,8 +291,8 @@ test('outer code text and final success remain inside one border',()=>{
  const f=FLOWS.y,style=LIVE_TYPE_STYLES.t,frames=refinedFrames(f,{reveal:true});
  assert.match(renderOuterBorder(f,style,frames[0]).html,/<td>[\s\S]*<code>[\s\S]*<\/code><\/td>/);
  const end=renderOuterBorder(f,style,frames.at(-1)).html;
- assert.match(end,/✓ Invitation successfully sent[\s\S]*<\/td><\/tr><\/table>/);
- assert.doesNotMatch(end,/<pre>/);
+ assert.match(end,/language-python[\s\S]*"✓ Invitation successfully sent"<\/code>/);
+ assert.doesNotMatch(end,/<table/);
 });
 
 test('running demo can be cancelled and selected style is saved and removed',async()=>{
@@ -302,9 +306,11 @@ test('running demo can be cancelled and selected style is saved and removed',asy
  const cancel=buttons.find(b=>b.callback_data.startsWith('lg:cancel:')).callback_data;
  await action('lg:pick:typerun:y:u');if(data.loadingLabSelections['123'][0]!=='typerun:y:u'||writes!==1)throw Error('save failed');
  await action(cancel);await run;
+ assert.deepEqual(data.loadingLabCancelled['123'],['typerun:y:u']);
+ assert.ok(!(data.loadingLabTested['123']||[]).includes('typerun:y:u'));
  if(!calls.at(-1).payload.text.includes('DEMO CANCELLED'))throw Error('cancel failed');
  await action('lg:selected');if(!replies.at(-1).text.includes('typerun:y:u'))throw Error('selected list missing');
- await action('lg:pick:typerun:y:u');if(data.loadingLabSelections['123'].length||writes!==2)throw Error('remove failed');
+ await action('lg:pick:typerun:y:u');if(data.loadingLabSelections['123'].length||writes!==3)throw Error('remove failed');
 });
 
 test('action-only variants leave header and progress outside and offer Unicode frame or rich alternatives',()=>{
@@ -347,7 +353,7 @@ test('lab cleans only its own screens and remembers tested vs selected across me
  assert.ok(replies.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:typerun:y:ab'&&b.text.startsWith('✓ ')));
  await action('lg:pick:typerun:y:ab');
  await action('lg:typelist:y',replies.at(-1).msg);
- assert.ok(replies.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:typerun:y:ab'&&b.text.startsWith('★ ')));
+ assert.ok(replies.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:typerun:y:ab'&&b.text.startsWith('★ ✓ ')));
  assert.equal(saves,2);
  const deleted=calls.filter(c=>c.method==='deleteMessage').map(c=>c.payload.message_id);
  assert.deepEqual([...new Set(deleted)],[11,12,13,14]);
@@ -405,4 +411,33 @@ test('right side variants keep marks aligned and final green within same diff bl
   if(id==='ae')assert.equal(rows.filter(l=>l.startsWith('@@ ')).length,fr.running===null?0:1);
   if(id==='ac')assert.equal(new Set(rows.map(l=>l.length)).size,1);
  }
+});
+
+test('every live style attempts final green in exactly one action code block',()=>{
+ for(const f of Object.values(FLOWS))for(const [key,style] of Object.entries(LIVE_TYPE_STYLES)){
+  const fr=refinedFrames(f,{reveal:true}).at(-1);
+  const html=['outerBorder','outerCode','quoteCode','actionCell'].includes(style.kind)?renderOuterBorder(f,style,fr).html:renderLiveType(f,style,fr);
+  assert.equal((html.match(/<pre>/g)||[]).length,1);
+  const match=html.match(/<pre><code class="language-(diff|python)">([\s\S]*?)<\/code><\/pre>/);
+  assert.ok(match,key);
+  const last=match[2].split('\n').at(-1);
+  assert.ok(match[1]==='diff'?last.startsWith('+ '):last.startsWith('"')&&last.endsWith('"'),key);
+ }
+});
+test('revised styles reset review once, preserve stars, cancelled markers and unchanged tests',async()=>{
+ let handler,regex;const data={loadingLabTested:{'123':['typerun:y:a','typerun:y:e','typerun:y:ad']},loadingLabSelections:{'123':['typerun:y:a']},loadingLabCancelled:{'123':['typerun:y:y']}};
+ const replies=[];let saves=0;
+ registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{saves++},sleep:async()=>{}});
+ const ctx={chat:{type:'private',id:123},from:{id:123},reply:async(text,extra)=>{replies.push({text,extra});return {message_id:1}},answerCbQuery:async()=>{},telegram:{callApi:async()=>true}};
+ const act=x=>handler({...ctx,match:x.match(regex)});
+ await act('lg:typelist:y');const buttons=replies.at(-1).extra.reply_markup.inline_keyboard.flat();
+ assert.deepEqual(data.loadingLabTested['123'],['typerun:y:e']);
+ assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:a']);
+ assert.ok(buttons.some(b=>b.callback_data==='lg:typerun:y:a'&&b.text.startsWith('★ ○ ')));
+ assert.ok(buttons.some(b=>b.callback_data==='lg:typerun:y:y'&&b.text.startsWith('✕ ')&&b.style==='danger'));
+ assert.ok(buttons.some(b=>b.callback_data==='lg:typerun:y:e'&&b.text.startsWith('✓ ')));
+ assert.ok(buttons.some(b=>b.callback_data==='lg:typerun:y:ad'&&b.text.startsWith('○ ')));
+ await act('lg:typerun:y:a');await act('lg:typelist:y');
+ assert.ok(data.loadingLabTested['123'].includes('typerun:y:a'));assert.equal(saves,2);
+ await act('lg:typerun:y:y');assert.ok(!data.loadingLabCancelled['123'].includes('typerun:y:y'));assert.ok(data.loadingLabTested['123'].includes('typerun:y:y'));
 });
