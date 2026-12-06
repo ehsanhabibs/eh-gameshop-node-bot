@@ -412,8 +412,10 @@ function inspectMemberCardsDom(main,manager){
 function classifyMemberDetail(text,hasCancel,hasRemove){
   // An explicit action on the verified detail is stronger than a generic page label.
   if(hasCancel||hasRemove)return hasCancel===hasRemove?'unknown':hasCancel?'invited':'joined';
-  const pending=/(?:^|\n)\s*(?:invited|invitation (?:sent|pending)|pending invitation|not yet accepted)(?:\s+(?:on|since)\b[^\n]*)?\s*(?:\n|$)/i.test(text);
+  const expiry=/\binvitation\s+(?:expires?|expiration|expiry)(?:\s+(?:on|date|at))?\s*[:\-]?\s*(?:\d|[a-z]{3,9}\s+\d)/i.test(text);
+  const pending=expiry||/(?:^|\n)\s*(?:invited|invitation (?:sent|pending)|pending invitation|not yet accepted)(?:\s+(?:on|since)\b[^\n]*)?\s*(?:\n|$)/i.test(text);
   const joined=/(?:^|\n)\s*(?:family member|member|parent|child|member of your family group|joined your family group|member since\b[^\n]*|joined on\b[^\n]*)\s*(?:\n|$)/i.test(text);
+  if(expiry)return 'invited';
   return pending===joined?'unknown':pending?'invited':'joined';
 }
 async function inspectGroup(page,manager,report=async()=>{}){
@@ -469,7 +471,7 @@ async function inspectGroup(page,manager,report=async()=>{}){
       for(let attempt=0;attempt<8;attempt++){
         txt=await scope.innerText({timeout:3000});
         addresses=[...new Set(txt.toLowerCase().match(addressPattern)||[])].filter(e=>e!==manager);
-        if(addresses.length===1)break;
+        if(addresses.length===1&&classifyMemberDetail(txt,false,false)!=='unknown')break;
         await delay(250);
       }
       if(addresses.length!==1||card.email&&addresses[0]!==card.email||!await verifyManager(page,manager))continue;
@@ -753,9 +755,12 @@ async function main() {
         let outcome;
         try {
           if(job.action==='inspect'){
+            console.log('YOUTUBE_FAMILY_INSPECT_START');
+            await page.bringToFront().catch(()=>{});
             outcome=await inspectGroup(page,manager,async(stage,current,total)=>{
               try{await post('progress',{id:job.id,claim:job.claim,stage,current,total});}catch{}
             });
+            console.log('YOUTUBE_FAMILY_INSPECT_RESULT '+outcome.outcome+' '+(outcome.reason||''));
           }else if(job.action==='cancel'){
             const ready=await prepareCancellationPage(page,manager,code=>console.log('YOUTUBE_FAMILY_CANCEL_'+code));
             outcome=ready?await cancelInvite(page,manager,job.email):failure('CANCEL_NAVIGATION_UNAVAILABLE');
@@ -772,6 +777,7 @@ async function main() {
             }else outcome=failure('UNKNOWN_JOB_ACTION');
           }
         } catch(error) {
+          if(job.action==='inspect')console.log('YOUTUBE_FAMILY_INSPECT_ERROR '+(error?.name==='TimeoutError'?'TIMEOUT':'BROWSER_ERROR'));
           if(job.action==='cancel')console.log('YOUTUBE_FAMILY_CANCEL_JOB_'+(error?.name==='TimeoutError'?'TIMEOUT':'BROWSER_ERROR'));
           outcome = failure('GOOGLE_PAGE_UNAVAILABLE');
         }
