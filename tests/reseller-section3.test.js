@@ -135,3 +135,10 @@ test('YouTube price is compact text and standalone reseller back navigation is i
  assert.match(source,/<p><tg-button[^>]+style="link"[^>]*>← BACK TO DIRECTORY<\/tg-button><\/p>/);
  assert.match(source,/<tg-button-row><tg-button[^>]+style="success"[^>]*>CONFIRM ORDER<\/tg-button><\/tg-button-row>/);
 });
+
+test('YouTube request list and details offer compact refresh using existing authorized routes',()=>{
+ const source=require('node:fs').readFileSync(require.resolve('../reseller-system'),'utf8');
+ assert.match(source,/data="rs:ytrequests" style="link">↻ Refresh<\/tg-button>/);
+ assert.match(source,/data="rs:ytrequest:\$\{safe\(request\.id\)\}" style="link">↻ Refresh<\/tg-button>/);
+ assert.match(source,/data="rs:ytrequests" style="link">← Back<\/tg-button>/);
+});
