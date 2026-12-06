@@ -37,3 +37,5 @@ test('manual Netflix notification has one mode and short progress lines',()=>{
  assert.ok(text.includes('Mode: Manual\n  0/1 delivered'));
  assert.doesNotMatch(text,/Pending: 1|Manual Delivery/);
 });
+
+test('auto YouTube notice uses green diff mode and actual delivered count',()=>{const req={id:'YT1234',type:'family',deliveryMode:'Auto',price:50,unitPrice:50,createdAt:order.createdAt,items:[{status:'Pending Review'}]};assert.match(resellerOrderNotice(req),/\+ Mode: AUTO\n  0\/1 delivered/);req.items[0].status='Completed';assert.match(resellerOrderNotice(req),/\+ Mode: AUTO\n\+ DELIVERY COMPLETED · 1\/1/);});
