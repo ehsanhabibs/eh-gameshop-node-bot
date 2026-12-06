@@ -105,15 +105,15 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  assert.match(await cmd('/invitetest repeat test@example.test'),/REPEAT TEST ON/);
  const policy=data.resellers[sandbox.UID].youtubeFamilyLiveTest;
  make('YTOLD','old@example.test','2020-01-01T00:00:00Z');
- const one=make('YTNEW','one@example.test',new Date(policy.since+1).toISOString());one.deliveryMode=api.classifyOrder(one);one.telegramMessages=[{chatId:1,messageId:7,kind:'youtube_admin_request'}];assert.equal(one.deliveryMode,'Auto');
+ const one=make('YT-NEW','one@example.test',new Date(policy.since+1).toISOString());one.deliveryMode=api.classifyOrder(one);one.telegramMessages=[{chatId:1,messageId:7,kind:'youtube_admin_request'}];assert.equal(one.deliveryMode,'Auto');
  assert.equal((await post('status','primary@example.test')).pending,false);
  const {job}=await post('claim','test@example.test');assert.equal(job.email,'one@example.test');
  const options=await post('manager-options','primary@example.test');assert.equal(options.testManager,'test@example.test');
  await post('result','test@example.test',{...job,outcome:'sent'});
- assert.equal(one.items[0].status,'Completed');assert.match(await cmd('/invitecancel one@example.test YTNEW'),/cancellation queued/);
+ assert.equal(one.items[0].status,'Completed');assert.match(await cmd('/invitecancel one@example.test YT-NEW'),/cancellation queued/);
  const cancel=(await post('claim','test@example.test',{supportsCancel:true})).job;
  assert.equal(cancel.action,'cancel');await post('result','test@example.test',{...cancel,outcome:'cancelled'});
- const two=make('YTNEW2','two@example.test',new Date(policy.since+1).toISOString());two.deliveryMode=api.classifyOrder(two);
+ const two=make('YT-NEW2','two@example.test',new Date(policy.since+1).toISOString());two.deliveryMode=api.classifyOrder(two);
  assert.equal((await post('claim','test@example.test')).job.email,'two@example.test');
  assert.equal(data.youtubeFamilyInvites.length,2);assert.equal(two.items[0].status,'Pending Review');
  const active=data.youtubeFamilyInvites[1];await post('result','test@example.test',{id:active.id,claim:active.claim,outcome:'sent'});
@@ -123,7 +123,7 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  assert.equal(data.youtubeFamilyInvites.some(j=>j.orderId===more[4].id),false);
  for(let i=0;i<4;i++){const {job}=await post('claim','test@example.test');assert.ok(job);await post('result','test@example.test',{...job,outcome:'sent'});}
  assert.equal((await post('claim','test@example.test')).job,null);
- await cmd('/invitecancel two@example.test YTNEW2');const nextCancel=(await post('claim','test@example.test',{supportsCancel:true})).job;await post('result','test@example.test',{...nextCancel,outcome:'cancelled'});
+ await cmd('/invitecancel two@example.test YT-NEW2');const nextCancel=(await post('claim','test@example.test',{supportsCancel:true})).job;await post('result','test@example.test',{...nextCancel,outcome:'cancelled'});
  assert.equal((await post('claim','test@example.test')).job.email,'cap4@example.test');
  assert.ok(edits.some(v=>v[3].includes('Mode: AUTO')&&v[3].includes('DELIVERY COMPLETED · 1/1')));
  const live={id:'YTREAL',type:'family',items:[{id:'R',email:'real@example.test',status:'Pending Review'}]};data.youtubeRequests.push(live);
