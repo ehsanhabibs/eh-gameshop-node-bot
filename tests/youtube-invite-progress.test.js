@@ -26,3 +26,19 @@ test('live running indicator and small status text share one inline superscript'
   assert.ok(header.some(x=>x.type==='superscript'&&/^[⠋⠙⠹] Running step [1-3]\/3$/.test(x.text)));
  }
 });
+
+test('unified progress shows a single full order reference with extra quantity and verified email list only',()=>{
+ const {renderOrderInviteProgress,displayOrderRef}=require('../lib/youtube-invite-progress');
+ const order={id:'YT0872',createdAt:new Date(1000).toISOString()};
+ const one={email:'one@example.test',state:'sent',job:{createdAt:1000,claimedAt:2000,preparedAt:3000,resultAt:4000}};
+ const two={email:'two@example.test',state:'waiting'};
+ const partial=renderOrderInviteProgress(order,[one,two],{},5000),json=JSON.stringify(partial);
+ assert.equal(displayOrderRef(order.id,2),'YT0872-1');
+ assert.match(json,/YT0872-1/);assert.doesNotMatch(json,/✓ COMPLETED|100%|two@example.test/);
+ assert.match(json,/one@example.test/);assert.match(json,/Invited emails · 1\/2/);
+ const final=renderOrderInviteProgress(order,[one,{...two,state:'sent',job:{...one.job,resultAt:6000}}],{},6000);
+ const data=JSON.stringify(final);assert.match(data,/100%/);assert.match(data,/✓ COMPLETED/);assert.match(data,/Invited emails · 2\/2/);
+ assert.match(data,/one@example.test/);assert.match(data,/two@example.test/);assert.equal(final.blocks.length,2);
+ const failure=JSON.stringify(renderOrderInviteProgress(order,[one,{...two,state:'failed'}],{},5000));
+ assert.doesNotMatch(failure,/✓ COMPLETED|100%/);assert.match(failure,/Not sent/);
+});

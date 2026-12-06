@@ -173,15 +173,17 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
 
 test('manual invite uses separate rich progress messages for admin and order owner and leaves due ledger intact',async()=>{
  const token='test-family-worker-token-for-regression',previous=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
- const commands=new Map(),routes=new Map(),calls=[],notices=[];
- const order={id:'YT1234',type:'family',status:'Pending Review',resellerId:'12345',customerId:'12345',deliveryMode:'Manual',price:80,items:[{id:'I1',email:'customer@example.test',status:'Pending Review'}]};
+ const commands=new Map(),routes=new Map(),calls=[],notices=[];let fallback=0;
+ const order={id:'YT1234',type:'family',status:'Pending Review',resellerId:'12345',customerId:'12345',deliveryMode:'Manual',price:80,items:[{id:'I1',email:'customer@example.test',status:'Pending Review'},{id:'I2',email:'second@example.test',status:'Pending Review'}]};
  const data={youtubeRequests:[order],ledger:[{orderId:order.id,resellerId:'12345',type:'SALE_DUE',debit:80}]};
  const before=JSON.stringify(data.ledger);
- try{mount({data,requireAdmin:async ctx=>ctx.from.id===1,save:async()=>{},updateParent:o=>o.status='Completed',notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async(...v)=>notices.push(v),callApi:async(method,payload)=>{calls.push({method,payload});return {message_id:calls.length};}}}});}finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
+ try{mount({data,requireAdmin:async ctx=>ctx.from.id===1,save:async()=>{},updateParent:o=>o.status=o.items.every(it=>it.status==='Completed')?'Completed':'In Progress',notifyOwner:async()=>{fallback++},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async(...v)=>notices.push(v),callApi:async(method,payload)=>{calls.push({method,payload});return {message_id:calls.length};}}}});}finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
  const cmd=async text=>commands.get(text.split(' ')[0].slice(1))({from:{id:1},chat:{id:1,type:'private'},message:{text},reply:async()=>{}});
  const post=async(route,body={})=>{let r;await routes.get('/api/youtube-family/'+route)({body:{manager:'main@example.test',...body},get:()=> 'Bearer '+token},{set(){},json(x){r=x},sendStatus(x){r=x}});return r;};
  await cmd('/invitemanager main@example.test 0');await cmd('/invite customer@example.test YT1234');
  const {job}=await post('claim');await post('progress',{...job,stage:'prepared'});await post('result',{...job,outcome:'sent'});
+ assert.equal(order.status,'In Progress');
+ await cmd('/invite second@example.test YT1234');const second=(await post('claim')).job;await post('progress',{...second,stage:'prepared'});await post('result',{...second,outcome:'sent'});
  for(let n=0;n<100&&calls.filter(c=>c.method==='editMessageText'&&JSON.stringify(c.payload).includes('✓ COMPLETED')).length<2;n++)await new Promise(resolve=>setImmediate(resolve));
  const sends=calls.filter(c=>c.method==='sendRichMessage');
  assert.deepEqual(sends.map(c=>c.payload.chat_id).sort((a,b)=>a-b),[1,12345]);
@@ -189,7 +191,8 @@ test('manual invite uses separate rich progress messages for admin and order own
   const updates=calls.filter(c=>c.payload.chat_id===id&&c.method==='editMessageText');
   assert.ok(updates.some(c=>JSON.stringify(c.payload).includes('✓ COMPLETED')));
   assert.ok(updates.every(c=>c.payload.message_id===calls.indexOf(sends.find(s=>s.payload.chat_id===id))+1));
-  assert.ok(updates.every(c=>JSON.stringify(c.payload).includes('customer@example.test')));
+  assert.ok(updates.some(c=>JSON.stringify(c.payload).includes('customer@example.test')&&JSON.stringify(c.payload).includes('second@example.test')));
  }
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(fallback,0);
  assert.equal(JSON.stringify(data.ledger),before);assert.equal(order.deliveryMode,'Manual');assert.equal(order.status,'Completed');
 });
