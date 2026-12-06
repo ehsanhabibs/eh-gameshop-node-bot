@@ -450,7 +450,7 @@ async function inspectGroup(page,manager,report=async()=>{}){
   const memberUrl=href=>{
     try{
       const u=new URL(href),base=new URL(url);
-      if(u.origin!==google||!/^\/family\/member\/[a-zA-Z0-9_-]+\/?$/.test(familyPath(u)))return null;
+      if(u.origin!==google||!/^\/family\/member\/(?:g\/)?[a-zA-Z0-9_-]+\/?$/.test(familyPath(u)))return null;
       if([...u.searchParams.keys()].some(k=>!['hl','authuser'].includes(k)))return null;
       const prefix=base.pathname.match(/^\/u\/\d+(?=\/)/)?.[0];
       if(prefix)u.pathname=prefix+familyPath(u);
