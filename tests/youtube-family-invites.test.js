@@ -295,3 +295,36 @@ test('Family group and bulk screens emit native rich tables with supported butto
  assert.equal(data.youtubeFamilyInvites.length,0);
  assert.deepEqual(data.ledger,[]);
 });
+
+test('two complete test scans release only absent uncertain capacity and keep duplicate protection',async()=>{
+ const sandbox=require('../lib/sandbox-reseller'),token='test-family-worker-token-for-regression';
+ const previous=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const commands=new Map(),routes=new Map();
+ const email='test@example.test',now=Date.now(),run='repeat-test';
+ const old={id:'YTOLD',type:'family',sandbox:true,isTest:true,resellerId:sandbox.UID,customerId:sandbox.UID,source:'reseller_telegram',price:100,status:'Pending Review',createdAt:new Date(now-120000).toISOString(),autoFamilyRun:run,items:[{id:'old',email:'absent@example.test',status:'Pending Review'}]};
+ const next={...old,id:'YTNEW',createdAt:new Date(now-1000).toISOString(),items:[{id:'new',email:'next@example.test',status:'Pending Review'}]};
+ const review={id:'oldjob',orderId:old.id,itemId:'old',email:'absent@example.test',manager:email,source:'sandbox_live',testRun:run,state:'review',reason:'RESULT_UNKNOWN',resultAt:now-90000};
+ const sent=['one','two'].map(n=>({id:n,orderId:'YTDELIVERED',itemId:n,email:n+'@example.test',manager:email,source:'sandbox_live',state:'sent'}));
+ const data={youtubeFamilyManagers:[{email,initialUsed:2,testOnly:true}],youtubeFamilyInvites:[...sent,review],youtubeRequests:[old,next],resellers:{[sandbox.UID]:{active:true,creditAuthorized:true,youtubeFamilyLiveTest:{enabled:true,repeat:true,manager:email,run,since:now-180000,adminChatId:1}}},ledger:[old,next].map(o=>({orderId:o.id,resellerId:sandbox.UID,type:'SALE_DUE',debit:100,sandbox:true,isTest:true}))};
+ try{mount({data,requireAdmin:async()=>true,save:async()=>{},updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async()=>{}}}});}
+ finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
+ const post=async(route,body={})=>{let out;await routes.get('/api/youtube-family/'+route)({body:{manager:email,...body},get:()=> 'Bearer '+token},{set(){},json(v){out=v},sendStatus(v){out=v}});return out;};
+ const cmd=async(text)=>{await commands.get(text.split(' ')[0].slice(1))({from:{id:1},chat:{id:1,type:'private'},message:{text},reply:async()=>{}});};
+ const snapshot={free:1,members:[{email:'one@example.test',state:'invited'},{email:'two@example.test',state:'invited'},{email:'member1@example.test',state:'joined'},{email:'member2@example.test',state:'joined'}]};
+ const cap={free:1,emails:['one@example.test','two@example.test']};
+ const first=(await post('claim',{supportsInspect:true,capacity:cap})).job;
+ assert.equal(first.action,'inspect');
+ assert.equal((await post('result',{...first,outcome:'inspected',snapshot})).state,'inspected');
+ assert.ok(review.reviewAbsentAt);assert.equal(review.reviewCapacityReleasedAt,undefined);
+ review.reviewAbsentAt-=16000;
+ await cmd('/invitecheck next@example.test');
+ const second=(await post('claim',{supportsInspect:true,capacity:cap})).job;
+ assert.equal(second.action,'inspect');
+ assert.equal((await post('result',{...second,outcome:'inspected',snapshot})).state,'inspected');
+ assert.ok(review.reviewCapacityReleasedAt);assert.equal(review.state,'review');
+ assert.equal(old.items[0].status,'Pending Review');
+ const claim=(await post('claim',{supportsInspect:true,capacity:cap})).job;
+ assert.equal(claim.email,'next@example.test');
+ assert.equal(data.youtubeFamilyInvites.filter(j=>j.email===review.email).length,1);
+ assert.equal(data.ledger.length,2);
+});
