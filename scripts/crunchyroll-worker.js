@@ -32,14 +32,25 @@ function startupFailure(error) {
 // A recovery hold survives a hosted worker/Chrome restart. No PINs or account data are stored.
 function recoveryGuard(file) {
   let pending = Boolean(file && fs.existsSync(file));
-  let loginUsed = false;
-  if (pending) try { loginUsed = fs.readFileSync(file, 'utf8').trim() !== 'recovery'; } catch { loginUsed = true; }
+  let loginUsed = false, profileUsed = false;
+  if (pending) try {
+    const value = fs.readFileSync(file, 'utf8').trim();
+    loginUsed = value.includes('login-attempted') || !['recovery','profile-attempted'].includes(value);
+    profileUsed = value.includes('profile-attempted') || !['recovery','login-attempted'].includes(value);
+  } catch { loginUsed = true; profileUsed = true; }
+  function persist(login,profile) {
+    const value = [login?'login-attempted':'',profile?'profile-attempted':''].filter(Boolean).join(',');
+    if(file) try { fs.writeFileSync(file,(value || 'recovery')+'\n',{mode:0o600}); }
+    catch(error) { console.warn('CHROME_RECOVERY_HOLD_WRITE_FAILED',error.code || error.name); return false; }
+    return true;
+  }
   return {
     get pending() { return pending; },
     enter() {
       if (pending) return;
       pending = true;
       loginUsed = false;
+      profileUsed = false;
       if (file) try { fs.writeFileSync(file, 'recovery\n', { mode: 0o600 }); }
       catch (error) { console.warn('CHROME_RECOVERY_HOLD_WRITE_FAILED', error.code || error.name); }
     },
@@ -47,9 +58,14 @@ function recoveryGuard(file) {
       if (!pending) return true;
       if (loginUsed && !explicitRetry) return false;
       // Persist before submitting credentials so a crash/restart cannot loop.
-      if (file) try { fs.writeFileSync(file, 'login-attempted\n', { mode: 0o600 }); }
-      catch (error) { console.warn('CHROME_RECOVERY_HOLD_WRITE_FAILED', error.code || error.name); return false; }
+      if (!persist(true,profileUsed)) return false;
       loginUsed = true;
+      return true;
+    },
+    allowProfile() {
+      if (!pending || profileUsed) return false;
+      if (!persist(loginUsed,true)) return false;
+      profileUsed = true;
       return true;
     },
     verified() {
@@ -349,6 +365,46 @@ function controller(page) {
       }
     }
     return rejected ? 'rejected' : 'unmatched';
+  }
+
+  // In crash recovery use only an exact stock profile and a single known PIN.
+  // No manage-page probing, arbitrary live profiles, fallback PIN or retries.
+  async function selectRecoveryProfile(options, fetchPin, authorizeClick) {
+    await guard();
+    if (await pinPrompt.count() || await profilePicker.count() !== 1) return 'unmatched';
+    const allowed = [...new Set([...(options.names || []), ...(options.pinned || [])])].filter(name=>typeof name==='string'&&name);
+    for (const name of allowed) {
+      const tile = text(name);
+      if (await tile.count() !== 1) continue;
+      const isPinned = (options.pinned || []).includes(name);
+      let pin = '';
+      if(isPinned) {
+        const values = await fetchPin(name);
+        const pins = [...new Set((Array.isArray(values)?values:[values]).filter(value=>/^\d{4}$/.test(value)))];
+        if(pins.length !== 1) continue;
+        pin = pins[0];
+      } else {
+        const locked = await tile.evaluate(element=>{
+          const node=element.closest('button, a, [role="button"], [tabindex]')||element.parentElement;
+          const selector='[aria-label*="locked" i], [aria-label*="profile pin" i], [title*="locked" i], [data-testid*="lock-icon" i]';
+          return !node||node.matches(selector)||Boolean(node.querySelector(selector));
+        });
+        if(locked) continue;
+      }
+      if(await pinPrompt.count() || await profilePicker.count() !== 1 || await tile.count() !== 1 || !authorizeClick()) return 'unmatched';
+      await tile.click({timeout:4000});
+      for(let i=0;i<20;i++){
+        await guard();
+        if(await pinPrompt.count()) return pin ? enterProfilePin(pin) : 'form';
+        if(!await profilePicker.count()){
+          await delay(400);
+          if(!await profileGate.count()) return 'selected';
+        }
+        await delay(200);
+      }
+      return 'form';
+    }
+    return 'unmatched';
   }
 
   async function dismissCookieNotice() {
@@ -901,7 +957,7 @@ function controller(page) {
 
   return { accountEmail, checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn,
     waitForProfile, requiresVerification, refreshSignIn, selectUnlockedProfile, captureBrowserView,
-    selectPinnedProfile, hasCrashed: () => tabCrashed };
+    selectPinnedProfile, selectRecoveryProfile, hasCrashed: () => tabCrashed };
 }
 
 function scopedEmail(token) {
@@ -983,6 +1039,7 @@ async function run() {
     let attemptedProfileOptions;
     let attemptedSignIn = false;
     let explicitRetry = false;
+    let recoverySelectionChecked = false;
     let pinResult;
     for (;;) {
       try {
@@ -1015,6 +1072,19 @@ async function run() {
           }
         }
         if (signIn && recovery.pending && !attemptedSignIn && !approval) console.log('SIGN_IN_RECOVERY_RETRY_REQUIRED');
+        if (!signIn && autoSelect && recovery.pending && !recoverySelectionChecked && waitForUser && !Number.isFinite(loginDeadline)) {
+          recoverySelectionChecked = true;
+          const options = await post('profile-options', {});
+          const filtered = { names: (options.names || []).filter(name=>name!==avoidProfile),
+            pinned: (options.pinned || []).filter(name=>name!==avoidProfile) };
+          pinResult = await session.selectRecoveryProfile(filtered, async profile=>{
+            if(!pinBridge)return [];
+            try { const result=await post('profile-pin',{profile});return result.pins||result.pin||''; }
+            catch(error){if(error.message==='WORKER_HTTP_404')return [];throw error;}
+          },()=>recovery.allowProfile());
+          console.log('CHROME_RECOVERY_PROFILE_' + String(pinResult).toUpperCase());
+          if(pinResult==='selected')continue;
+        }
         if (!signIn && autoSelect && !recovery.pending) {
           const options = await post('profile-options', {});
           const optionsKey = JSON.stringify(options);
