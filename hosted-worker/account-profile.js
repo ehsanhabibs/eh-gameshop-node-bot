@@ -127,9 +127,19 @@ function accountInventory(volume, { activeChrome, activeKey = '', activeVerified
   return { accounts:[...known.values()].sort((a,b)=>a.email.localeCompare(b.email)), unidentified, profileCount, scanErrors };
 }
 
+// A stock label identifies the current catalog account, not a verified browser login.
+function labelUnknownProfiles(inventory, catalogRows) {
+  const emails = new Map((Array.isArray(catalogRows)?catalogRows:[]).filter(row=>row&&/^STK-\d{4}$/.test(row.stockId)&&typeof row.email==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)).map(row=>[row.stockId,row.email]));
+  return inventory.unidentified.map(row=>{
+    const stockId = row.label === 'Base profile' ? 'STK-0005' : row.label;
+    const email = emails.get(stockId);
+    return {...row,stockId,email:email||null};
+  });
+}
+
 if (require.main === module) {
   const [volume, stockId, selectionKey = ''] = process.argv.slice(2);
   process.stdout.write(resolveAccountDirectory(volume, stockId, selectionKey));
 }
 
-module.exports = { resolveAccountDirectory, workerIdentity, savedAccounts, accountInventory };
+module.exports = { resolveAccountDirectory, workerIdentity, savedAccounts, accountInventory, labelUnknownProfiles };
