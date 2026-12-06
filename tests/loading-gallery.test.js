@@ -128,12 +128,12 @@ test('circular arrow choices are runnable and separate from native button animat
  }
 });
 test('each live font and color style reveals steps with separate completion frames and final result',async()=>{
- const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,28);
+ const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,31);
  for(const [key,style] of styles){
   const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
   assert.match(start,/0%/);assert.match(end,/100%/);
-  if(!['reversePython','linkGreen'].includes(style.kind))assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
+  if(!['reversePython','linkGreen','rightDiff','diffActive'].includes(style.kind))assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
   assert.doesNotMatch(start,/<table|<tr|<td/);
   assert.match(end,/Completed/);
   if(['outerBorder','outerCode','quoteCode','actionCell'].includes(style.kind))continue;
@@ -169,14 +169,14 @@ test('action emoji identifies each step, keeps progress marks separate and revea
    const lines=html.split('\n\n')[2].split('\n');
    assert.equal(lines.length,count);
    for(let i=0;i<count;i++)assert.ok(lines[i].startsWith(ACTION_EMOJI[key][i]+' '));
-   assert.ok(lines.slice(0,frame.done).every((line,i)=>line.endsWith(i===4?'✅':'✓')));
+   assert.ok(lines.slice(0,frame.done).every((line,i)=>line.endsWith('✓')));
    if(frame.running!==null)assert.ok(lines[frame.running].endsWith(STEP_SPINNERS[style.spinner][frame.arc%STEP_SPINNERS[style.spinner].length]));
    assert.doesNotMatch(html,/\+ ✓|language-diff/);
   }
  }
  const h=harness();await h.action('lg:typerun:y:l');
  assert.equal(h.replies.length,1);
- assert.match(h.calls.at(-1).payload.text,/✉️ <b>Invitation successfully sent<\/b> ✅/);
+ assert.match(h.calls.at(-1).payload.text,/✉️ <b>Invitation successfully sent<\/b> ✓/);
 });
 
 test('action diff retains semantic emoji, highlights only finished rows and uses invitation-specific success',async()=>{
@@ -210,9 +210,9 @@ test('native quote uses no pre/code container and active bold becomes completed 
   assert.equal(lines.length,Math.max(frame.done,frame.running===null?0:frame.running+1));
   if(frame.running!==null)assert.match(lines[frame.running],/<b>.*<\/b>/);
   for(let i=0;i<Math.min(frame.done,4);i++)assert.match(lines[i],/<i>.*<\/i> ✓$/);
-  if(frame.done===5)assert.match(lines.at(-1),/<b>.*<\/b> ✅$/);
+  if(frame.done===5)assert.match(lines.at(-1),/<b>.*<\/b> ✓$/);
  }
- const h=harness();await h.action('lg:typerun:y:o');assert.match(h.calls.at(-1).payload.text,/<blockquote>[\s\S]*Invitation successfully sent<\/b> ✅<\/blockquote>/);
+ const h=harness();await h.action('lg:typerun:y:o');assert.match(h.calls.at(-1).payload.text,/<blockquote>[\s\S]*Invitation successfully sent<\/b> ✓<\/blockquote>/);
 });
 test('python lifecycle changes running Unicode bold to comments and only final result to a quoted string',async()=>{
  for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
@@ -252,7 +252,7 @@ test('live text styles use selected bars and two spinners without changing text 
 test('new left lifecycle replaces action emoji with check; right status column stays fixed',()=>{
  for(const [k,f] of Object.entries(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
   const left=renderLiveType(f,LIVE_TYPE_STYLES.q,frame).match(/<blockquote>([\s\S]*?)<\/blockquote>/)[1].split('\n');
-  for(let i=0;i<frame.done;i++)assert.ok(left[i].startsWith(i===4?'✅ ':'✓ '));
+  for(let i=0;i<frame.done;i++)assert.ok(left[i].startsWith('✓ '));
   if(frame.running!==null)assert.ok(left[frame.running].startsWith(ACTION_EMOJI[k][frame.running]+' '));
   const right=renderLiveType(f,LIVE_TYPE_STYLES.r,frame).match(/<pre>([\s\S]*?)<\/pre>/)[1].split('\n');
   assert.equal(new Set(right.map(x=>x.slice(x.indexOf(' ')+1).length)).size,1);
@@ -280,14 +280,14 @@ test('new code lifecycle, reverse Python and link green show final diff; no-plus
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
   if(key==='v')assert.match(start,/# /);
   if(key==='w')assert.match(start,/<a href=/);
-  if(key==='w'){assert.match(end,/✅ <b>/);assert.doesNotMatch(end,/<a href=|<pre>/);}else if(key==='v'||key==='x')assert.match(end,/\n"✓ [^\n]+"<\/code>/);else assert.match(end,/\n\+ ✓ /);
+  if(key==='w'){assert.match(end,/\n\+ ✓ /);assert.doesNotMatch(end,/<a href=|<blockquote>/);}else if(key==='v'||key==='x')assert.match(end,/\n"✓ [^\n]+"<\/code>/);else assert.match(end,/\n\+ ✓ /);
  }
 });
 test('outer code text and final success remain inside one border',()=>{
  const f=FLOWS.y,style=LIVE_TYPE_STYLES.t,frames=refinedFrames(f,{reveal:true});
  assert.match(renderOuterBorder(f,style,frames[0]).html,/<td>[\s\S]*<code>[\s\S]*<\/code><\/td>/);
  const end=renderOuterBorder(f,style,frames.at(-1)).html;
- assert.match(end,/✅ Invitation successfully sent[\s\S]*<\/td><\/tr><\/table>/);
+ assert.match(end,/✓ Invitation successfully sent[\s\S]*<\/td><\/tr><\/table>/);
  assert.doesNotMatch(end,/<pre>/);
 });
 
@@ -367,18 +367,21 @@ test('final string keeps every action in one Python block and highlights only th
  }
 });
 
-test('active link only is blue, all other rows plain and final check is inside one quote',()=>{
+test('active link only is blue; final entire list is one diff without emoji',()=>{
  for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
   const html=renderLiveType(f,LIVE_TYPE_STYLES.w,frame);
-  const rows=html.match(/<blockquote>([\s\S]*?)<\/blockquote>/)[1].split('\n');
-  assert.equal(rows.length,5);
-  assert.equal((html.match(/<a href=/g)||[]).length,frame.running===null?0:1);
-  for(let i=0;i<rows.length;i++){
-   if(i===frame.running)assert.match(rows[i],/<a href=/);
-   else assert.doesNotMatch(rows[i],/<a href=/);
+  if(frame.done===5){
+   assert.equal((html.match(/<pre>/g)||[]).length,1);
+   assert.doesNotMatch(html,/<blockquote>|<a href=|✅/);
+   const rows=html.match(/<pre><code class="language-diff">([\s\S]*?)<\/code><\/pre>/)[1].split('\n');
+   assert.equal(rows.length,5);assert.equal(rows[4],'+ ✓ '+f.steps[4]);
+  }else{
+   const rows=html.match(/<blockquote>([\s\S]*?)<\/blockquote>/)[1].split('\n');
+   assert.equal(rows.length,5);
+   assert.equal((html.match(/<a href=/g)||[]).length,frame.running===null?0:1);
+   for(let i=0;i<rows.length;i++)if(i===frame.running)assert.match(rows[i],/<a href=/);else assert.doesNotMatch(rows[i],/<a href=/);
+   assert.doesNotMatch(html,/<pre>/);
   }
-  assert.doesNotMatch(html,/<pre>/);
-  if(frame.done===5)assert.match(rows[4],/^✅ <b>/);
  }
 });
 test('all previously split action styles keep final result in the same single container',()=>{
@@ -388,6 +391,18 @@ test('all previously split action styles keep final result in the same single co
   const html=rich?renderOuterBorder(f,style,frame).html:renderLiveType(f,style,frame);
   assert.ok((html.match(/<pre>/g)||[]).length<=1);
   assert.doesNotMatch(html,/<\/table><pre>|<\/pre>\s*<pre>|<\/blockquote>\s*<pre>/);
-  if(['t','aa','y','w'].includes(key))assert.match(html,/✅/);
+  if(['t','aa','y','w'].includes(key))assert.match(html,/✓/);
+ }
+});
+
+test('right side variants keep marks aligned and final green within same diff block',()=>{
+ for(const f of Object.values(FLOWS))for(const id of ['ac','ad','ae'])for(const fr of refinedFrames(f,{reveal:true})){
+  const html=renderLiveType(f,LIVE_TYPE_STYLES[id],fr);
+  assert.equal((html.match(/<pre>/g)||[]).length,1);
+  const rows=html.match(/<pre><code class="language-diff">([\s\S]*?)<\/code><\/pre>/)[1].split('\n');
+  assert.equal(rows.length,5);
+  assert.equal(rows.filter(l=>l.startsWith('+ ')).length,fr.done===5?1:0);
+  if(id==='ae')assert.equal(rows.filter(l=>l.startsWith('@@ ')).length,fr.running===null?0:1);
+  if(id==='ac')assert.equal(new Set(rows.map(l=>l.length)).size,1);
  }
 });
