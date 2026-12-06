@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {FLOWS,SPINNERS,BARS,REFINED,ARC,STEP_SPINNERS,SPINNER_VARIANTS,refinedFrames,renderRefined,boldUnicode,mixedText,renderProgress,renderLoading,registerLoadingGallery}=require('../lib/loading-gallery');
+const {FLOWS,SPINNERS,BARS,REFINED,ARC,STEP_SPINNERS,SPINNER_VARIANTS,LIVE_TYPE_STYLES,renderLiveType,refinedFrames,renderRefined,boldUnicode,mixedText,renderProgress,renderLoading,registerLoadingGallery}=require('../lib/loading-gallery');
 function harness(admin=true){
  const commands={},actions=[],replies=[],calls=[];let mid=0;
  registerLoadingGallery({command(n,f){commands[n]=f},action(r,f){actions.push([r,f])}},{isAdmin:()=>admin,sleep:async()=>{},baseUrl:()=>'https://example.com/portal.html'});
@@ -115,4 +115,47 @@ test('spinner menu routes each comparison, and native button waits before acknow
  registerLoadingGallery({command(){},action(r,f){match=r;handler=f;}},{isAdmin:()=>true,sleep:async ms=>events.push(['wait',ms])});
  const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:buttonwait'.match(match),answerCbQuery:async t=>events.push(['answer',t])};
  await handler(ctx);assert.deepEqual(events,[['wait',2500],['answer','Demo update complete']]);
+});
+
+test('circular arrow choices are runnable and separate from native button animation',async()=>{
+ assert.deepEqual(STEP_SPINNERS.clockwise,['⟳','↻']);
+ assert.deepEqual(STEP_SPINNERS.counterclockwise,['⟲','↺']);
+ for(const key of ['e','f']){
+  const h=harness();await h.action('lg:spinrun:y:'+key);
+  assert.ok(h.calls.every(c=>c.method==='editMessageText'&&c.payload.message_id===1));
+  const symbols=STEP_SPINNERS[SPINNER_VARIANTS[key].spinner];
+  assert.ok(symbols.every(s=>[...h.replies.map(x=>x.text),...h.calls.map(x=>x.payload.text)].some(t=>t.includes(s))));
+ }
+});
+test('each live font and color style reveals steps with separate completion frames and final result',async()=>{
+ const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,11);
+ for(const [key,style] of styles){
+  const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
+  const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
+  assert.match(start,/0%/);assert.match(end,/100%/);
+  assert.doesNotMatch(start,/Connecting to family manager|Delivery completed/);
+  assert.doesNotMatch(start,/<table|<tr|<td/);
+  assert.match(end,/Completed/);
+  const h=harness();await h.action('lg:typerun:y:'+key);
+  assert.equal(h.replies.length,1);assert.equal(h.calls.length,frames.length-1);
+  assert.ok(h.calls.every(c=>c.method==='editMessageText'&&c.payload.message_id===1));
+  assert.ok(h.calls.at(-1).payload.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:typelist:y'));
+  if(style.kind==='button'){
+   assert.equal(h.replies[0].extra.reply_markup.inline_keyboard[0][0].style,'primary');
+   assert.equal(h.calls.at(-1).payload.reply_markup.inline_keyboard[0][0].style,'success');
+  }
+  if(style.kind==='diff'){
+   const code=end.match(/<pre><code class="language-diff">([\s\S]+?)<\/code><\/pre>/)[1];
+   assert.equal(code.split('\n').filter(l=>l.startsWith('+ ✓ ')).length,style.finalOnly?1:5);
+  }
+  if(style.kind==='emoji'){assert.match(start,/🟦/);assert.match(end,/🟩/);assert.doesNotMatch(end,/\+ ✓/);}
+  if(['comment','string','link'].includes(style.kind))assert.match(end,/Experimental theme-dependent color/);
+ }
+});
+test('live color options preserve selected workflow and reject non-admin access',async()=>{
+ const h=harness();await h.action('lg:flow:c');
+ assert.ok(h.calls.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:typelist:c'));
+ await h.action('lg:typelist:c');
+ for(const key of Object.keys(LIVE_TYPE_STYLES))assert.ok(h.replies.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:typerun:c:'+key));
+ const denied=harness(false);await denied.action('lg:typerun:y:i');assert.equal(denied.calls.length,0);assert.equal(denied.replies.length,0);
 });
