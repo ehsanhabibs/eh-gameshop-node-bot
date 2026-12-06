@@ -316,7 +316,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function switchAccount(nextStock, key) {
-    if (!restartDesktop || switching || shuttingDown || !storageReady()) return false;
+    if (!restartDesktop || familyBusy || switching || shuttingDown || !storageReady()) return false;
     switching = true;
     const finishSwitch = () => {
       try {
@@ -972,7 +972,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const pauseTime = paused ? Math.floor(fs.statSync(pausedFile).mtimeMs) : 0;
       const generation = stopGeneration;
       const next = await nextQueuedStock(pauseTime);
-      if (generation !== stopGeneration || familyWindowOpen() || familySelecting) return;
+      if (generation !== stopGeneration || familyWindowOpen() || familySelecting || familyBusy || familyRouting) return;
       if (!next?.key && binding && binding.stock !== stockId && Date.now() - familyCheckAt >= 10000) {
         familyCheckAt = Date.now();
         const response = await fetch(botUrl + '/api/youtube-family/status', {
@@ -987,7 +987,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return;
       }
       if (!next?.key || stockForKey(next.key) !== next.stockId || stoppingWorker || switching || shuttingDown ||
-          generation !== stopGeneration || (worker && queueHadJob)) return;
+          generation !== stopGeneration || familyBusy || familyRouting || (worker && queueHadJob)) return;
       if (next.stockId !== stockId) {
         if (switchAccount(next.stockId, next.key)) console.log('QUEUE_SWITCHED_STOCK', next.stockId);
         return;
