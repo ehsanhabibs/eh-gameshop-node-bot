@@ -136,7 +136,7 @@ test('each live font and color style reveals steps with separate completion fram
   if(!['reversePython','linkGreen','rightDiff','diffActive'].includes(style.kind))assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
   assert.doesNotMatch(start,/<table|<tr|<td/);
   assert.match(end,/Completed/);
-  if(['outerBorder','outerCode','quoteCode','actionCell'].includes(style.kind))continue;
+  if(['outerBorder','outerCode','quoteCode','actionCell','link'].includes(style.kind))continue;
   const h=harness();await h.action('lg:typerun:y:'+key);
   assert.equal(h.replies.length,1);assert.equal(h.calls.length,frames.length-1);
   assert.ok(h.calls.every(c=>c.method==='editMessageText'&&c.payload.message_id===1));
@@ -271,11 +271,22 @@ test('outer border is a single rich table cell with no internal grid',()=>{
   assert.doesNotMatch(html,/<pre|<code/);
  }
 });
-test('blue link uses neutral target and disables preview on every frame',async()=>{
- const h=harness();await h.action('lg:typerun:y:j');
- assert.match(h.replies[0].text,/href="https:\/\/example.com\//);
- assert.equal(h.replies[0].extra.link_preview_options.is_disabled,true);
- assert.ok(h.calls.every(c=>c.payload.link_preview_options.is_disabled));
+test('blue link retains text lifecycle inside one native border with square bar and final green check',async()=>{
+ for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  const {html}=renderOuterBorder(f,LIVE_TYPE_STYLES.j,frame);
+  assert.equal((html.match(/<table bordered>/g)||[]).length,1);
+  assert.equal((html.match(/<a href="https:\/\/example.com\/">/g)||[]).length,frame.running===null?0:1);
+  assert.ok(html.includes('■'.repeat(frame.done*2)+'□'.repeat(10-frame.done*2)));
+  assert.equal((html.match(/✅/g)||[]).length,frame.done===5?1:0);
+  assert.doesNotMatch(html,/<pre>|language-python|language-diff/);
+  if(frame.done===5)assert.match(html,/✅ <b>/);
+ }
+ let handler,regex;const calls=[];
+ registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,sleep:async()=>{}});
+ const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:typerun:y:j'.match(regex),reply:async()=>{throw Error('Unexpected plain reply')},answerCbQuery:async()=>{},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});return method==='sendRichMessage'?{message_id:1}:true;}}};
+ await handler(ctx);
+ assert.equal(calls.length,15);assert.equal(calls[0].method,'sendRichMessage');
+ assert.ok(calls.slice(1).every(c=>c.method==='editMessageText'&&c.payload.message_id===1&&c.payload.rich_message.html.includes('<table bordered>')));
 });
 
 test('new code lifecycle, reverse Python and link green show final diff; no-plus variant uses string',()=>{
@@ -416,7 +427,7 @@ test('right side variants keep marks aligned and final green within same diff bl
 test('only explicitly Python styles use Python; native styles retain their original final containers',()=>{
  for(const f of Object.values(FLOWS))for(const [key,style] of Object.entries(LIVE_TYPE_STYLES)){
   const fr=refinedFrames(f,{reveal:true}).at(-1);
-  const html=['outerBorder','outerCode','quoteCode','actionCell'].includes(style.kind)?renderOuterBorder(f,style,fr).html:renderLiveType(f,style,fr);
+  const html=['outerBorder','outerCode','quoteCode','actionCell','link'].includes(style.kind)?renderOuterBorder(f,style,fr).html:renderLiveType(f,style,fr);
   assert.equal(/language-python/.test(html),['g','h','p','v','x'].includes(key),key);
   assert.ok((html.match(/<pre>/g)||[]).length<=1);
   if(['s','t','aa'].includes(key)){assert.match(html,/<table bordered>/);assert.doesNotMatch(html,/<pre>/);}
@@ -474,7 +485,7 @@ test('second review migration resets only revised outer code tested status',asyn
  await handler(ctx);
  assert.deepEqual(data.loadingLabTested['123'],['typerun:y:e','typerun:y:r']);
  assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:t']);
- assert.equal(data.loadingLabReviewVersions['123'],3);
+ assert.equal(data.loadingLabReviewVersions['123'],4);
 });
 
 test('outer border keeps native cell, active blue link only and completed green button without code swap',()=>{
@@ -495,4 +506,33 @@ test('third review migration resets native changes only and keeps selections',as
  await handler(ctx);
  assert.deepEqual(data.loadingLabTested['123'],['typerun:y:x','typerun:y:ad']);
  assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:s','typerun:y:x']);
+});
+
+test('priority shortlist ranks up to five, reorders, preserves selection and removes independently',async()=>{
+ let handler,regex;const data={},replies=[],answers=[];let writes=0;
+ registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{writes++},sleep:async()=>{}});
+ const ctx={chat:{type:'private',id:123},from:{id:123},reply:async(text,extra)=>{replies.push({text,extra});return {message_id:1}},answerCbQuery:async(text)=>answers.push(text),telegram:{callApi:async()=>true}};
+ const act=x=>handler({...ctx,match:x.match(regex)});
+ const ids=['a','b','c','d','e','f'].map(x=>'typerun:y:'+x);
+ for(const id of ids)await act('lg:rank:'+id);
+ assert.deepEqual(data.loadingLabPriority['123'],ids.slice(0,5));
+ assert.deepEqual(data.loadingLabSelections['123'],ids.slice(0,5));
+ assert.match(answers.at(-1),/full/);
+ await act('lg:rankup:'+ids[2]);
+ assert.deepEqual(data.loadingLabPriority['123'],[ids[0],ids[2],ids[1],ids[3],ids[4]]);
+ await act('lg:priority');assert.match(replies.at(-1).text,/★★ #1/);
+ await act('lg:typelist:y');
+ const ranked=replies.at(-1).extra.reply_markup.inline_keyboard.flat().filter(b=>b.callback_data.startsWith('lg:typerun:')).slice(0,5);
+ assert.deepEqual(ranked.map(b=>b.callback_data.slice(3)),data.loadingLabPriority['123']);
+ assert.ok(ranked[0].text.startsWith('★★1 '));
+ await act('lg:unrank:'+ids[2]);assert.ok(data.loadingLabSelections['123'].includes(ids[2]));
+ await act('lg:pick:'+ids[0]);assert.ok(!data.loadingLabPriority['123'].includes(ids[0]));
+ assert.ok(!data.loadingLabSelections['123'].includes(ids[0]));assert.equal(writes,8);
+});
+test('fourth review migration resets blue link only and preserves rankings',async()=>{
+ let handler,regex;const data={loadingLabReviewVersions:{'123':3},loadingLabTested:{'123':['typerun:y:j','typerun:y:s']},loadingLabSelections:{'123':['typerun:y:j']},loadingLabPriority:{'123':['typerun:y:j']}};
+ registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{},sleep:async()=>{}});
+ const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:typelist:y'.match(regex),reply:async()=>({message_id:1}),answerCbQuery:async()=>{},telegram:{callApi:async()=>true}};
+ await handler(ctx);
+ assert.deepEqual(data.loadingLabTested['123'],['typerun:y:s']);assert.deepEqual(data.loadingLabPriority['123'],['typerun:y:j']);assert.equal(data.loadingLabReviewVersions['123'],4);
 });
