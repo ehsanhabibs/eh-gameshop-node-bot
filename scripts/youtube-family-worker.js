@@ -379,6 +379,23 @@ function inspectMemberCardsDom(main,manager){
   const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[aria-hidden="true"],[hidden]');};
   const emails=v=>[...new Set((String(v||'').toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[]))];
   const nodes=[...main.querySelectorAll(selector)];
+  // Google renders the member anchor and an inner clickable wrapper. Prefer
+  // the actual member href over a nested element selected by position.
+  const links=[...main.querySelectorAll('a[href]')].filter(visible);
+  const exact=[];
+  for(const el of links){
+    try{
+      const u=new URL(el.getAttribute('href'),location.href),p=u.pathname.replace(/^\/u\/\d+(?=\/)/,'');
+      if(u.origin!=='https://myaccount.google.com'||!/^\/family\/member\/(?:g\/)?[a-zA-Z0-9_-]+\/?$/.test(p))continue;
+      const value=(el.innerText||'').trim();
+      if(!value||/\bfamily manager\b/i.test(value)||emails(value).includes(manager))continue;
+      const addr=emails(value);
+      if(addr.length>1)continue;
+      const key=p.replace(/\/$/,'');
+      const name=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)[0]||'';
+      if(!exact.some(c=>c.key===key))exact.push({index:nodes.indexOf(el),key,email:addr[0]||'',name,detailHref:u.href,state:'unknown'});
+    }catch{}
+  }
   const marker=/(?:^|\n)\s*(?:family member|member|parent|child|invited|invitation sent|invitation pending|pending invitation|not yet accepted|invitation\s+(?:expires?|expiration|expiry)\b[^\n]*|member since\b[^\n]*|joined on\b[^\n]*)\s*(?:\n|$)/i;
   const unsafe=/\b(?:family manager|send invitations?|invite (?:a new|family member|someone)|add family member|remove (?:member|family|this|the)|delete|cancel invitation|resend|settings|learn more|help|manage family|leave family|create family|sign out|switch account)\b/i;
   const candidates=[];
@@ -410,7 +427,8 @@ function inspectMemberCardsDom(main,manager){
     // link/button/click semantics before considering name-only sibling cards.
     const actionable=el.matches('a,button,[role="link"],[role="button"],[jsaction*="click"],[onclick]');
     if(!actionable&&!strong)continue;
-    candidates.push({index,key:detailHref||value,email:addresses[0]||rowAddresses[0]||'',strong,el,row,detailHref});
+    const name=(text||rowText||label).split(/\r?\n/).map(x=>x.trim()).filter(Boolean)[0]||'';
+    candidates.push({index,key:detailHref||value,email:addresses[0]||rowAddresses[0]||'',name,strong,el,row,detailHref});
   }
   // Name-only cards may share a repeated structure with a verified member
   // card, or with the manager row (whose own address is never selected).
@@ -424,12 +442,16 @@ function inspectMemberCardsDom(main,manager){
   });
   // Select one navigation control per member row; prefer direct detail links
   // and explicit member evidence over nested focusable wrappers.
-  return matching.filter(c=>!matching.some(d=>d!==c&&(
+  const fallback=matching.filter(c=>!matching.some(d=>d!==c&&(
     (c.row&&c.row===d.row||c.el.contains(d.el)||d.el.contains(c.el))&&
     (Number(Boolean(d.detailHref))>Number(Boolean(c.detailHref))||
      Boolean(d.detailHref)===Boolean(c.detailHref)&&(Number(d.strong)>Number(c.strong)||
      d.strong===c.strong&&c.el.contains(d.el)))
-  ))).map(({index,key,email,detailHref})=>({index,key,email,detailHref,state:'unknown'}));
+  ))).map(({index,key,email,name,detailHref})=>({index,key,email,name,detailHref,state:'unknown'}));
+  // Prefer actual member links when the complete set is represented; otherwise
+  // keep the missing card candidates, matching by unique visible identity.
+  if(exact.length&&exact.length>=fallback.length)return exact;
+  return [...exact,...fallback.filter(c=>!exact.some(e=>e.key===c.key||e.email&&e.email===c.email||e.name&&e.name===c.name))];
 }
 function classifyMemberDetail(text,hasCancel,hasRemove){
   // An explicit action on the verified detail is stronger than a generic page label.
@@ -451,7 +473,8 @@ async function inspectGroup(page,manager,report=async()=>{}){
     try{
       const u=new URL(href),base=new URL(url);
       if(u.origin!==google||!/^\/family\/member\/(?:g\/)?[a-zA-Z0-9_-]+\/?$/.test(familyPath(u)))return null;
-      if([...u.searchParams.keys()].some(k=>!['hl','authuser'].includes(k)))return null;
+      // Reconstruct a clean, read-only URL from the verified member path.
+      u.search='';u.hash='';
       const prefix=base.pathname.match(/^\/u\/\d+(?=\/)/)?.[0];
       if(prefix)u.pathname=prefix+familyPath(u);
       if(base.searchParams.has('authuser'))u.searchParams.set('authuser',base.searchParams.get('authuser'));
@@ -507,16 +530,27 @@ async function inspectGroup(page,manager,report=async()=>{}){
       }
       const dialogs=page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true});
       const overviewMarker=()=>main.getByText(/^family manager$/i,{exact:true}).filter({visible:true});
-      const inlineDetail=async()=>isFamilyOverview(page)&&await main.count()===1&&await overviewMarker().count()===0;
-      for(let attempt=0;attempt<20;attempt++){
-        if(await dialogs.count()===1||!isFamilyOverview(page)||await inlineDetail())break;
+      const detailPath=()=>{
+        try{return new URL(page.url()).origin===google&&/^\/family\/member\/(?:g\/)?[a-zA-Z0-9_-]+\/?$/.test(familyPath(new URL(page.url())));}catch{return false;}
+      };
+      // Never interpret a transient overview render (missing marker) as a
+      // detail page. That caused the same visible invite to be read 4 times.
+      let scope=null;
+      for(let attempt=0;attempt<32;attempt++){
+        if(!trustedFamilyPage(page))break;
+        if(await verifyManager(page,manager).catch(()=>false)){
+          if(await dialogs.count()===1){
+            const d=await dialogs.innerText({timeout:1000}).catch(()=>'');
+            const lines=d.split(/\r?\n/).map(x=>x.trim().toLowerCase());
+            const identity=String(card.email||card.name||'').toLowerCase();
+            if(identity&&lines.includes(identity)&&!/your family on google/i.test(d)){scope=dialogs;break;}
+          }
+          if(detailPath()&&await main.count()===1&&await overviewMarker().count()===0){scope=main;break;}
+        }
         await delay(250);
       }
-      if(!trustedFamilyPage(page)||!await awaitManager()){trace(i+1,'IDENTITY_UNVERIFIED');continue;}
-      if(direct&&familyPath(new URL(page.url())).replace(/\/$/,'')!==familyPath(new URL(direct)).replace(/\/$/,'')){trace(i+1,'DETAIL_URL_CHANGED');continue;}
-      await main.first().waitFor({timeout:5000}).catch(()=>{});
-      const scope=await dialogs.count()===1?dialogs:((!isFamilyOverview(page)&&isFamilyTab(page)||await inlineDetail())&&await main.count()===1?main:null);
       if(!scope){trace(i+1,'DETAIL_SCOPE_MISSING');continue;}
+      if(direct&&familyPath(new URL(page.url())).replace(/\/$/,'')!==familyPath(new URL(direct)).replace(/\/$/,'')){trace(i+1,'DETAIL_URL_CHANGED');continue;}
       const addressPattern=/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g;
       let txt='',addresses=[];
       for(let attempt=0;attempt<20;attempt++){
@@ -527,6 +561,8 @@ async function inspectGroup(page,manager,report=async()=>{}){
       }
       if(addresses.length!==1){trace(i+1,addresses.length?'EMAIL_AMBIGUOUS':'EMAIL_MISSING');continue;}
       if(card.email&&addresses[0]!==card.email||!await verifyManager(page,manager)){trace(i+1,'EMAIL_OR_MANAGER_MISMATCH');continue;}
+      if(!card.email&&initial.some(m=>m.email===addresses[0])){trace(i+1,'OVERVIEW_EMAIL_REUSED');continue;}
+      if(!card.email&&members.has(addresses[0])){trace(i+1,'DUPLICATE_MEMBER_EMAIL');continue;}
       const control=pattern=>scope.getByRole('button',{name:pattern}).or(scope.getByRole('link',{name:pattern})).filter({visible:true});
       const cancel=await control(/^cancel (?:the |this )?(?:invitation|invite)(?:\s+to\s+.+)?$/i).count()===1;
       const remove=await control(/^remove (?:this |the )?(?:family )?member(?:\s+.+)?$/i).count()===1;
@@ -536,7 +572,7 @@ async function inspectGroup(page,manager,report=async()=>{}){
       members.set(email,{email,state:state==='unknown'?prior?.state||'unknown':state});
       trace(i+1,'READ_'+state.toUpperCase());
     }catch(error){trace(i+1,error?.name==='TimeoutError'?'TIMEOUT':'BROWSER_ERROR');}finally{
-      if(await verifyManager(page,manager).catch(()=>false))await openOverview().catch(()=>false);
+      if(!page.isClosed()&&await awaitManager())await openOverview().catch(()=>false);
     }
   }
   await notify('finalizing');
@@ -761,7 +797,7 @@ async function main() {
   function watchPage(p){
     p.setDefaultTimeout(12000);
     p.once('close',()=>{if(page===p)stopped=true;});
-    p.once('crash',()=>{if(page===p)stopped=true;});
+    p.once('crash',()=>{console.warn('YOUTUBE_FAMILY_PAGE_CRASH');if(page===p)stopped=true;});
   }
   watchPage(page);
   context.on('close', () => { stopped = true; });
@@ -829,10 +865,10 @@ async function main() {
       }
       if (draining || stopped) break;
       busy = true;
+      if(hosted)process.send('family-job-started');
       const capacity=await readFamilyCapacity(page,manager);
       const { job } = await post('claim', { supportsCancel: true, supportsInspect:true, ...(capacity?{capacity}:{}), ...(process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY?{routingPrimary:process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY}:{}) });
       if (job) {
-        if (hosted) process.send('family-job-started');
         let outcome;
         try {
           if(job.action==='inspect'){
@@ -871,7 +907,7 @@ async function main() {
       console.warn(code);
     } finally {
       busy = false;
-      if (hosted) process.send('family-job-idle');
+      if (hosted&&!result) process.send('family-job-idle');
     }
     if (result||(!stopped && !draining)) await delay(5000);
   }
