@@ -108,6 +108,9 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  const one=make('YT-NEW','one@example.test',new Date(policy.since+1).toISOString());one.deliveryMode=api.classifyOrder(one);one.telegramMessages=[{chatId:1,messageId:7,kind:'youtube_admin_request'}];assert.equal(one.deliveryMode,'Auto');
  assert.equal((await post('status','primary@example.test')).pending,false);
  const {job}=await post('claim','test@example.test');assert.equal(job.email,'one@example.test');
+ assert.equal(await post('progress','primary@example.test',{...job,stage:'prepared'}),409);
+ assert.deepEqual(await post('progress','test@example.test',{...job,stage:'prepared'}),{ok:true});
+ assert.ok(data.youtubeFamilyInvites[0].preparedAt);
  const options=await post('manager-options','primary@example.test');assert.equal(options.testManager,'test@example.test');
  await post('result','test@example.test',{...job,outcome:'sent'});
  assert.equal(one.items[0].status,'Completed');assert.match(await cmd('/invitecancel one@example.test YT-NEW'),/cancellation queued/);
