@@ -118,6 +118,11 @@ test('YouTube type chooser keeps Individual on the left and Family on the right 
  const source=require('node:fs').readFileSync(require.resolve('../reseller-system'),'utf8');
  const rows=source.match(/<tg-button-row><tg-button[^>]+data="rs:youtube:individual"[^>]*>[^<]+<\/tg-button><tg-button[^>]+data="rs:youtube:family"[^>]*>[^<]+<\/tg-button><\/tg-button-row>/g);
  assert.equal(rows?.length,2);
- assert.equal((source.match(/data="rs:yt:emails">↓ SUBMIT EMAILS/g)||[]).length,3);
+ assert.match(source,/<b>SUBMIT EMAILS ↓<\/b>/);
+ assert.match(source,/Press Telegram’s Send button to place your order/);
+ assert.match(source,/if\(action==='youtube:family'\)\{f\.mode='youtubeFamilyEmails'/);
+ assert.match(source,/youtubeFamilyEntryHtml\(f\)/);
+ assert.doesNotMatch(source,/data="rs:yt:emails">/);
+ assert.equal((source.match(/<p><tg-button type="callback_data" data="rs:shop" style="link">← BACK TO PRODUCTS<\/tg-button><\/p>/g)||[]).length,2);
  assert.doesNotMatch(source,/CONTINUE · ENTER EMAILS/);
 });
