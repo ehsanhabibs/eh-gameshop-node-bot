@@ -50,3 +50,35 @@ test('observed duplicate option rows do not block an independently selected exac
 test('duplicate options without chip remain blocked',async()=>{
  const f=fixture({options:[2],chips:[0]});assert.equal(await f.run(),null);assert.equal(f.stats().trials,0);
 });
+
+test('scoped send uses one unique email rather than counting duplicate option nodes',async()=>{
+ const {waitForScopedInviteSend}=require('../scripts/youtube-family-worker');
+ let selected=0,trials=0;
+ const state={scope:true,inputCount:1,inputSafe:true,typed:true,checked:true,independent:false,target:true,otherAddresses:0,optionCount:2};
+ const controls={filter(){return this},count:async()=>1,evaluate:async()=>state,isEnabled:async()=>true,click:async o=>{assert.equal(o.trial,true);trials++}};
+ const page={url:()=> 'https://myaccount.google.com/u/2/family/invitemembers',getByRole:()=>controls};
+ const suggestion={count:async()=>2,click:async()=>{selected++}};
+ assert.equal(await waitForScopedInviteSend(page,recipient,suggestion),controls);
+ assert.equal(selected,0);assert.equal(trials,1);
+});
+test('scoped send blocks any other email or suggestion-only evidence',async()=>{
+ const {safeInviteForm,waitForScopedInviteSend}=require('../scripts/youtube-family-worker');
+ const base={scope:true,inputSafe:true,target:true,otherAddresses:0,typed:true};
+ assert.equal(safeInviteForm(base),true);
+ for(const state of [{...base,otherAddresses:1},{...base,typed:false},{...base,inputSafe:false}]){
+  assert.equal(safeInviteForm(state),false);
+  let now=0,clicks=0;
+  const controls={filter(){return this},count:async()=>1,evaluate:async()=>state,isEnabled:async()=>true,click:async()=>{clicks++}};
+  const page={url:()=> 'https://myaccount.google.com/u/2/family/invitemembers',getByRole:()=>controls};
+  assert.equal(await waitForScopedInviteSend(page,recipient,{count:async()=>2,click:async()=>{clicks++}},{timeout:1000,clock:()=>now,sleep:async n=>{now+=n}}),null);
+  assert.equal(clicks,0);
+ }
+});
+test('scoped send selects one unselected option only when disabled',async()=>{
+ const {waitForScopedInviteSend}=require('../scripts/youtube-family-worker');
+ let selected=0,now=0;
+ const controls={filter(){return this},count:async()=>1,evaluate:async()=>({scope:true,inputSafe:true,target:true,otherAddresses:0,typed:true,checked:selected>0}),isEnabled:async()=>selected>0,click:async o=>assert.equal(o.trial,true)};
+ const page={url:()=> 'https://myaccount.google.com/u/2/family/invitemembers',getByRole:()=>controls};
+ assert.equal(await waitForScopedInviteSend(page,recipient,{count:async()=>1,click:async()=>{selected++}},{timeout:1000,clock:()=>now,sleep:async n=>{now+=n}}),controls);
+ assert.equal(selected,1);
+});

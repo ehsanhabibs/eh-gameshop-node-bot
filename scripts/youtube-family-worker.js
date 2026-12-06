@@ -144,6 +144,68 @@ async function waitForInviteSend(page,recipient,inputs,suggestion,selected,{time
   return null;
 }
 
+function inspectInviteFormDom(send, recipient){
+  const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[aria-hidden="true"],[hidden]');};
+  const inputSelector='input[type=email], input[placeholder*="email" i], input[aria-label*="email" i]';
+  let scope=send.closest('main,[role="main"],form');
+  if(!scope){for(let el=send.parentElement;el&&el!==document.body;el=el.parentElement){if([...el.querySelectorAll(inputSelector)].some(visible)){scope=el;break;}}}
+  if(!scope||!visible(scope))return {scope:false};
+  const addresses=v=>String(v||'').toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[];
+  const all=new Set();
+  const inputs=[...scope.querySelectorAll(inputSelector)].filter(visible);
+  for(const input of inputs)for(const email of addresses(input.value))all.add(email);
+  for(const element of scope.querySelectorAll('[aria-label],[title]'))if(visible(element))for(const email of addresses((element.getAttribute('aria-label')||'')+' '+(element.getAttribute('title')||'')))all.add(email);
+  const inputSafe=inputs.length<=1&&inputs.every(input=>!input.value.trim()||input.value.trim().toLowerCase()===recipient);
+  const typed=inputs.some(input=>input.value.trim().toLowerCase()===recipient);
+  const options=[...scope.querySelectorAll('[role="option"]')].filter(visible);
+  const selectedOptions=new Set(options.filter(el=>el.getAttribute('aria-selected')==='true'||el.getAttribute('aria-checked')==='true'));
+  let checked=[...selectedOptions].some(el=>addresses(el.getAttribute('aria-label')).includes(recipient));
+  const walker=document.createTreeWalker(scope,NodeFilter.SHOW_TEXT);
+  let node,independent=false;
+  while(node=walker.nextNode()){const el=node.parentElement;if(!el||!visible(el))continue;const found=addresses(node.nodeValue);for(const email of found)all.add(email);if(found.includes(recipient)){if(!el.closest('[role="option"],[role="listbox"]'))independent=true;for(let p=el;p&&p!==scope;p=p.parentElement)if(selectedOptions.has(p))checked=true;}}
+  const wrong=[...all].filter(email=>email!==recipient).length;
+  return {scope:true,inputCount:inputs.length,inputSafe,typed,checked,independent,target:all.has(recipient),otherAddresses:wrong,optionCount:options.length};
+}
+function safeInviteForm(state){
+  return Boolean(state?.scope&&state.inputSafe&&state.target&&state.otherAddresses===0&&(state.typed||state.checked||state.independent));
+}
+async function waitForScopedInviteSend(page,recipient,suggestion,{timeout=12000,sleep=delay,clock=Date.now,allowSelect=true}={}){
+  const deadline=clock()+timeout;
+  const controls=page.getByRole('button',{name:/^send(?: (?:invite|invitation|invitations))?$/i}).filter({visible:true});
+  let selectionAttempted=false,diagnostic={reason:'UNAVAILABLE'};
+  do{
+    if(!trustedFamilyPage(page))return null;
+    const count=await controls.count();
+    diagnostic={reason:'SEND_CONTROL_COUNT',sendCount:count};
+    if(count===1){
+      try{
+        const state=await controls.evaluate(inspectInviteFormDom,recipient,{timeout:1000});
+        const enabled=await controls.isEnabled({timeout:1000});
+        diagnostic={reason:'RECIPIENT_OR_ACTION_NOT_READY',...state,enabled};
+        // An enabled Send with a verified single distinct address takes precedence
+        // over option counts. Never toggle a recipient merely because a dropdown is open.
+        if(safeInviteForm(state)&&enabled){
+          await controls.click({trial:true,timeout:Math.max(100,Math.min(1000,deadline-clock()))});
+          const after=await controls.evaluate(inspectInviteFormDom,recipient,{timeout:1000});
+          if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled({timeout:1000})&&safeInviteForm(after)){
+            console.log('YOUTUBE_FAMILY_SCOPED_SEND_READY '+JSON.stringify(after));return controls;
+          }
+        }else if(allowSelect&&!selectionAttempted&&safeInviteForm(state)&&state.typed&&!state.checked&&!state.independent&&!enabled&&await suggestion.count()===1){
+          // Only select an exact unselected option once, if Send is disabled.
+          // An exception must not cause another potentially toggling click.
+          selectionAttempted=true;
+          await suggestion.click({timeout:2000});
+          console.log('YOUTUBE_FAMILY_EXACT_OPTION_SELECTED');
+        }
+      }catch(error){diagnostic.reason='FORM_READ_OR_ACTIONABILITY_FAILED';}
+    }
+    if(clock()>=deadline)break;
+    await sleep(250);
+  }while(clock()<deadline);
+  console.warn('YOUTUBE_FAMILY_SCOPED_SEND_BLOCKED '+JSON.stringify(diagnostic));
+  return null;
+}
+
 async function invite(page, manager, recipient, onReady=async()=>{}) {
   let sentAttempt = false;
   try {
@@ -175,11 +237,11 @@ async function invite(page, manager, recipient, onReady=async()=>{}) {
     const suggestion = page.getByRole('option').filter({
       has: page.getByText(recipient, { exact: true })
     }).filter({ visible: true }).locator('xpath=self::*[not(descendant::*[@role="option"])]');
-    const send=await waitForInviteSend(page,recipient,inputs,suggestion,false);
+    const send=await waitForScopedInviteSend(page,recipient,suggestion);
     if(!send)return failure('GOOGLE_SEND_NOT_READY');
     // The verified button is ready, now report the real send stage.
     await onReady();
-    if(!trustedFamilyPage(page)||await send.count()!==1||!await send.isEnabled())return failure('GOOGLE_SEND_NOT_READY');
+    if(!trustedFamilyPage(page)||await send.count()!==1||!await send.isEnabled()||!safeInviteForm(await send.evaluate(inspectInviteFormDom,recipient,{timeout:1000})))return failure('GOOGLE_SEND_NOT_READY');
     sentAttempt = true;
     await send.click({timeout:5000});
     const success = page.getByText(/^(?:(?:the |your )?invitations? (?:has been |have been )?sent(?: to .+)?|you(?:'ve| have) sent an invitation)[.!]?$/i).filter({ visible: true });
@@ -570,4 +632,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
