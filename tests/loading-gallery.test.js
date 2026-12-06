@@ -494,7 +494,7 @@ test('second review migration resets only revised outer code tested status',asyn
  await handler(ctx);
  assert.deepEqual(data.loadingLabTested['123'],['typerun:y:e','typerun:y:r']);
  assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:t']);
- assert.equal(data.loadingLabReviewVersions['123'],10);
+ assert.equal(data.loadingLabReviewVersions['123'],11);
 });
 
 test('outer border keeps native cell, active blue link only and completed green button without code swap',()=>{
@@ -543,7 +543,7 @@ test('fourth review migration resets blue link only and preserves rankings',asyn
  registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{},sleep:async()=>{}});
  const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:typelist:y'.match(regex),reply:async()=>({message_id:1}),answerCbQuery:async()=>{},telegram:{callApi:async()=>true}};
  await handler(ctx);
- assert.deepEqual(data.loadingLabTested['123'],['typerun:y:s']);assert.deepEqual(data.loadingLabPriority['123'],['typerun:y:j']);assert.equal(data.loadingLabReviewVersions['123'],10);
+ assert.deepEqual(data.loadingLabTested['123'],['typerun:y:s']);assert.deepEqual(data.loadingLabPriority['123'],['typerun:y:j']);assert.equal(data.loadingLabReviewVersions['123'],11);
 });
 
 test('italic action cell has one border and envelope final without monospace',()=>{
@@ -586,7 +586,7 @@ test('priority link demo restores two-row border, small inline timers and open a
   assert.equal(header.at(-1).type,'superscript');
   for(const x of actions.filter(x=>x.type==='superscript'))assert.doesNotMatch(x.text,/◷|⏱/);
   if(frame.running!==null){
-   assert.ok(header.some(x=>x.type==='italic'&&x.text===ARC[frame.arc%ARC.length]+' Running step '+(frame.running+1)+'/5'));
+   assert.ok(header.some(x=>x.type==='superscript'&&x.text==='Running step '+(frame.running+1)+'/5'));
    assert.ok(actions.includes(STEP_SPINNERS.clockwise[frame.arc%STEP_SPINNERS.clockwise.length]+' '));
   }
  }
@@ -601,11 +601,21 @@ test('priority style keeps spacious frame, separate status and measured small ti
   assert.equal(table.is_bordered,true);assert.equal(table.is_compact,undefined);
   assert.equal(table.cells.length,2);assert.ok(table.cells.every(row=>row.length===1));
   assert.ok(header.includes('\n\n'));
-  assert.equal(actions.filter(x=>x.type==='superscript'&&x.text==='\u00a0').length,count-1);
+  assert.equal(actions.filter(x=>x==='\n').length,count-1);
+  assert.equal(actions.filter(x=>x.type==='superscript'&&x.text==='\u00a0').length,0);
   assert.equal(actions.filter(x=>x.type==='superscript'&&x.text.endsWith('s')).length,count);
   assert.equal(header.at(-1).text,'◷ 15.3s');
   assert.match(header.at(-2),/^[   ]+$/);
   for(let k=0;k<actions.length;k++)if(actions[k]?.type==='superscript'&&actions[k].text.endsWith('s'))assert.match(actions[k-1],/^[   ]+$/);
-  if(fr.done!==5)assert.ok(header.some(x=>x.type==='italic'&&x.text.includes('Running step')));
+  if(fr.done!==5)assert.ok(header.some(x=>x.type==='superscript'&&x.text.includes('Running step')));
  }
+});
+
+test('priority action labels have stronger two-word bold emphasis and no extra blank rows',()=>{
+ const f=FLOWS.y,frame=refinedFrames(f,{reveal:true}).at(-1);
+ const {cells}=renderOuterBorder(f,LIVE_TYPE_STYLES.j,frame).blocks[0];
+ const actions=cells[1][0].text;
+ assert.deepEqual(actions.filter(x=>x.type==='bold').map(x=>x.text),['Checking invitation','Connecting to','Submitting sample','Verifying invitation','Invitation successfully sent']);
+ assert.equal(actions.filter(x=>x==='\n').length,4);
+ assert.equal(actions.filter(x=>x.type==='italic').length,0);
 });
