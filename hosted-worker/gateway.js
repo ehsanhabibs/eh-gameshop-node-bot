@@ -76,6 +76,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let familyRouting=false;
   let familyPreferred=primaryFamilyManager;
   let familyRouteCheckAt=0;
+  const familyRouteNotes=new Map();
   const familyToken = process.env.YOUTUBE_FAMILY_WORKER_TOKEN || '';
   const familyEnabled = primaryFamilyManager.includes('@') && familyToken.length >= 32;
   const familySelectionFile=join(stateDir,'youtube-family-selected-manager');
@@ -888,22 +889,48 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     familyRouting=true;familyRouteCheckAt=Date.now();
     try{
       const response=await fetch(botUrl+'/api/youtube-family/routing',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager})});
-      if(!response.ok)return false;
+      if(!response.ok){console.warn('YOUTUBE_FAMILY_ROUTING_HTTP_'+response.status);return false;}
       const route=await response.json();
+      const report=async(manager,reason)=>{
+        const last=familyRouteNotes.get(manager);
+        if(last?.reason===reason&&Date.now()-last.at<30000)return;
+        familyRouteNotes.set(manager,{reason,at:Date.now()});
+        console.log('YOUTUBE_FAMILY_ROUTE_'+reason+' '+(manager===primaryFamilyManager?'PRIMARY':'OTHER'));
+        try{await fetch(botUrl+'/api/youtube-family/routing-feedback',{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager,target:manager,reason})});}catch{}
+      };
       const availableManager=list=>Array.isArray(list)?list.find(m=>typeof m==='string'&&familyBinding(m)):null;
       // Finish the selected read-only check before automatic queue routing can
       // switch it back to the test account. Active work is guarded above.
       const inspect=Array.isArray(route.inspectManagers)?route.inspectManagers:[];
+      for(const m of inspect)if(!familyBinding(m))await report(m,'BINDING_REQUIRED');
       const requested=inspect.includes(familyManager)&&familyBinding(familyManager)?familyManager:
         inspect.includes(primaryFamilyManager)&&familyBinding(primaryFamilyManager)?primaryFamilyManager:availableManager(inspect);
       const next=requested||(route.primaryPending?primaryFamilyManager:(availableManager(route.workManagers)||(route.inspectManager&&familyBinding(route.inspectManager)?route.inspectManager:null)||(route.testManager===familyPreferred?familyPreferred:primaryFamilyManager)));
-      if(next===familyManager)return false;
+      if(next===familyManager){
+        if(!requested)return false;
+        const currentBinding=familyBinding(next);
+        if(!currentBinding)return false;
+        if(familyWindowOpen()&&familyStatus!=='WORKER_READY'){await report(next,'LOGIN_PENDING');return false;}
+        // Even the selected identity can be attached to a different Chrome
+        // stock. Explicit checks must switch to that binding, not fall through
+        // to unrelated queued Crunchyroll work.
+        if(currentBinding.stock!==stockId){
+          if(!await keyWorks(currentBinding.key,currentBinding.stock)){await report(next,'BINDING_INVALID');return false;}
+          if(familyBusy||switching||shuttingDown||(worker&&queueHadJob))return false;
+          await report(next,'SWITCHING_CHROME');
+          return switchAccount(currentBinding.stock,currentBinding.key);
+        }
+        if(!familyWorker){await report(next,'STARTING_WORKER');startFamilyTab(true,true);return true;}
+        await report(next,familyStatus==='WORKER_READY'?'WORKER_READY':'LOGIN_PENDING');
+        return false;
+      }
       // Do not close an administrator's unresolved sign-in session automatically.
-      if(familyWindowOpen()&&familyStatus!=='WORKER_READY')return false;
+      if(familyWindowOpen()&&familyStatus!=='WORKER_READY'){if(requested)await report(next,'LOGIN_PENDING');return false;}
       const binding=familyBinding(next);
       if(!binding){console.warn('YOUTUBE_FAMILY_AUTO_SWITCH_BINDING_REQUIRED');return false;}
-      if(binding.stock!==stockId&&!await keyWorks(binding.key,binding.stock))return false;
+      if(binding.stock!==stockId&&!await keyWorks(binding.key,binding.stock)){if(requested)await report(next,'BINDING_INVALID');return false;}
       if(familySelecting||familyBusy||switching||shuttingDown||(worker&&queueHadJob)||stoppingWorker)return false;
+      if(requested)await report(next,'SWITCHING_CHROME');
       familySelecting=true;
       try{
         if(familyWorker){
