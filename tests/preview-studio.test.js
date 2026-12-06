@@ -151,7 +151,7 @@ test('Reseller detail uses static status badges and highlighted priority privile
 
 
 test('Reseller detail Back and directory pagination edit the same Rich Message',()=>{
- assert.match(reseller,/if \(action === 'list'\)\s*\{[\s\S]*?sendRichDirectory/);
+ assert.match(reseller,/if \(action === 'list'\)\s*\{\s*directoryModes\.set[^\n]*return editRichDirectory/);
  assert.match(reseller,/if \(action\.startsWith\('listpage:'\)\)\s*\{[\s\S]*?editRichDirectory/);
  assert.match(reseller,/rs:detail:\$\{safe\(id\)\}/);
 });
