@@ -212,7 +212,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   }
 
   function startedCustomerRows() {
-    const byId = new Map(Object.entries(data.customers || {}).filter(([id])=>/^\d{5,20}$/.test(id)&&!data.resellers?.[id]).map(([id,c])=>[id,{id,name:c.name||id,username:c.username||'',orders:0,total:0,lastPurchase:null,joinedAt:c.joinedAt||c.createdAt||null,lastSeen:c.lastSeen||null}]));
+    const byId = new Map(Object.entries(data.customers || {}).filter(([id])=>/^\d{5,20}$/.test(id)&&!data.resellers?.[id]).map(([id,c])=>[id,{id,name:c.name||id,username:c.username||'',orders:0,total:0,lastPurchase:null,joinedAt:c.startedAt||c.joinedAt||c.createdAt||null,lastSeen:c.lastSeen||null}]));
     for (const o of data.orders || []) {
       if (o.isTest || o.resellerId || ['Rejected','Cancelled'].includes(o.status)) continue;
       if (!['Verified','Paid','Completed'].includes(String(o.paymentStatus||'')) && o.status !== 'Completed') continue;
@@ -228,22 +228,28 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
       if (!customer.name && o.customerName) row.name = o.customerName;
       byId.set(id, row);
     }
-    return [...byId.values()].sort((a,b) => String(b.lastPurchase || '').localeCompare(String(a.lastPurchase || '')) || a.name.localeCompare(b.name));
+    const recency=c=>Math.max(...[c.lastSeen,c.joinedAt,c.lastPurchase].map(x=>Date.parse(x)||0));
+    return [...byId.values()].sort((a,b)=>recency(b)-recency(a)||String(a.id).localeCompare(String(b.id)));
   }
-  function addCandidatesHtml(page=0) {
-    const all = startedCustomerRows(), size = 7, rows = all.slice(page*size,(page+1)*size);
-    let html = `<h2>ADD RESELLER</h2><p>Users registered with EH Gameshop who are not resellers. No purchase required.</p><p><b>${all.length}</b> eligible customers · Page ${page+1}</p><table bordered compact>`;
-    for (const c of rows) {
-      const details = `<b>${safe(shortLabel(c.name,28))}</b><br/><i>${safe(shortLabel(c.username ? '@'+c.username : 'No username',22))}</i><br/><i>UID: <code>${safe(c.id)}</code></i><br/><i>Orders: ${c.orders} · Purchases: ${money(c.total)}<br/>Last Purchase: ${safe(c.lastPurchase ? formatDhaka(c.lastPurchase) : 'No purchases')}<br/>Joined: ${safe(c.joinedAt ? formatDhaka(c.joinedAt) : 'Not available')}</i>`;
-      html += `<tr><td>${details}</td><td align="right"><tg-button type="callback_data" data="rs:adduser:${safe(c.id)}" style="success">ADD RESELLER</tg-button></td></tr>`;
+  function managementHtml(){
+    return '<h2>🤝 RESELLER MANAGEMENT</h2><tg-button-row><tg-button type="callback_data" style="success" data="rs:add">ADD RESELLER</tg-button><tg-button type="callback_data" style="primary" data="rs:list">DIRECTORY</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:assign">RATE TIER</tg-button><tg-button type="callback_data" style="primary" data="rs:special">SPECIAL RATE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rf:list:0">PURCHASE &amp; DUE</tg-button></tg-button-row><p><tg-button type="callback_data" style="link" data="rs:adduid">Add by UID ›</tg-button></p>';
+  }
+  function addCandidatesHtml(page=0){
+    const all=startedCustomerRows(),size=5,pages=Math.max(1,Math.ceil(all.length/size));
+    page=Math.max(0,Math.min(page,pages-1));
+    const rows=all.slice(page*size,(page+1)*size).reverse();
+    let html='<a name="candidates-top"></a><h2>ADD RESELLER</h2><p><small>'+all.length+' eligible · Page '+(page+1)+' / '+pages+' · Recent activity ↓</small></p>';
+    if(rows.length>=4)html+='<p><a href="#candidates-bottom">↓ Latest on this page</a></p>';
+    for(const c of rows){
+      const name=safe(shortLabel(c.name,40)),user=c.username?safe('@'+c.username):'No username';
+      html+='<table compact><tr><td><b>'+name+'</b><br/>'+user+' · <code>'+safe(c.id)+'</code></td><td align="right"><tg-button type="callback_data" style="success" data="rs:adduser:'+safe(c.id)+'">+ ADD</tg-button></td></tr><tr><td colspan="2"><small>Orders '+c.orders+' · '+money(c.total)+'<br/>Last seen: '+safe(c.lastSeen?formatDhaka(c.lastSeen):'Not recorded')+'</small></td></tr></table><details><summary>More details</summary><p>Joined: '+safe(c.joinedAt?formatDhaka(c.joinedAt):'Not recorded')+'<br/>Last purchase: '+safe(c.lastPurchase?formatDhaka(c.lastPurchase):'No purchases')+'</p></details>';
     }
-    if (!rows.length) html += `<tr><td colspan="2">No eligible users found.</td></tr>`;
-    html += `</table>`;
+    if(!rows.length)html+='<p>No eligible users found.</p>';
     const nav=[];
-    if(page>0) nav.push(`<tg-button type="callback_data" data="rs:userpage:${page-1}">PREVIOUS</tg-button>`);
-    if((page+1)*size<all.length) nav.push(`<tg-button type="callback_data" data="rs:userpage:${page+1}">NEXT</tg-button>`);
-    if(nav.length) html += `<tg-button-row>${nav.join('')}</tg-button-row>`;
-    return html;
+    if(page>0)nav.push('<td><tg-button type="callback_data" style="link" data="rs:userpage:'+(page-1)+'">← Newer</tg-button></td>');
+    if(page+1<pages)nav.push('<td align="right"><tg-button type="callback_data" style="link" data="rs:userpage:'+(page+1)+'">Older →</tg-button></td>');
+    if(nav.length)html+='<table compact><tr>'+nav.join('')+'</tr></table>';
+    return html+'<a name="candidates-bottom"></a><table compact><tr><td><tg-button type="callback_data" style="link" data="rs:manage">← Back</tg-button></td><td align="center"><tg-button type="callback_data" style="link" data="rs:userpage:0">↻ Refresh</tg-button></td>'+(rows.length>=4?'<td align="right"><a href="#candidates-top">↑ Top</a></td>':'')+'</tr></table>';
   }
   function resellerRows(mode='recent') {return resellerAdmin.directoryRows(data,mode);}
   function resellerDirectoryHtml(page=0,mode='recent') {
@@ -258,7 +264,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     html+='</table>';
     const nav=[];if(page>0)nav.push(`<tg-button type="callback_data" style="primary" data="rs:listpage:${page-1}">PREVIOUS</tg-button>`);if((page+1)*size<all.length)nav.push(`<tg-button type="callback_data" style="primary" data="rs:listpage:${page+1}">NEXT</tg-button>`);
     if(nav.length)html+=`<tg-button-row>${nav.join('')}</tg-button-row>`;
-    return html;
+    return html+`<table compact><tr><td><tg-button type="callback_data" style="link" data="rs:manage">← Back</tg-button></td><td align="right"><tg-button type="callback_data" style="link" data="rs:listpage:${page}">↻ Refresh</tg-button></td></tr></table>`;
   }
   function resellerDetailHtml(id,page=0){
     const r=data.resellers?.[String(id)];if(!r)return '<h2>RESELLER NOT FOUND</h2>';
@@ -289,6 +295,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const rows=resellerRows(),size=6;page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1)));
     const keyboard=rows.slice(page*size,(page+1)*size).map(([id,r])=>[styledCallback(shortLabel(r.name||id,38)+' · '+(r.creditAuthorized?'Credit ON':'Credit OFF'),'rs:rate:'+id+':0','primary')]);
     const nav=[];if(page>0)nav.push(styledCallback('‹ Previous','rs:rateusers:'+String(page-1),'primary'));if((page+1)*size<rows.length)nav.push(styledCallback('Next ›','rs:rateusers:'+String(page+1),'primary'));if(nav.length)keyboard.push(nav);
+    keyboard.push([styledCallback('← Management','rs:manage','primary')]);
     return ctx.reply('💰 <b>SPECIAL PRODUCT RATE</b>\nSelect a reseller · '+(page+1)+'/'+Math.max(1,Math.ceil(rows.length/size)),{parse_mode:'HTML',reply_markup:{inline_keyboard:keyboard}});
   }
   async function rateScreen(ctx,id,page=0){
@@ -372,16 +379,27 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const rows=finance.financialRows(data),view=financeView.renderPage(rows,formatDhakaDateTime(dateKey()),page),kb=[];
     for(const r of view.list){
       const buttons=[];
-      if(r.daily.products.length>5)buttons.push(styledCallback('Breakdown · '+shortLabel(r.name,18),'rf:products:'+r.id+':0:'+view.page,'primary'));
+      if(r.daily.orders)buttons.push(styledCallback('Orders · '+shortLabel(r.name,18),'rf:orders:'+r.id+':0:'+view.page,'primary'));
+      if(r.daily.products.length>5)buttons.push(styledCallback('Products · '+shortLabel(r.name,18),'rf:products:'+r.id+':0:'+view.page,'primary'));
       if(finance.reminderRecipients(data,r.id).length)buttons.push(styledCallback('Remind · '+shortLabel(r.name,20),'rf:remind:'+r.id,'primary'));
       if(buttons.length)kb.push(buttons);
     }
     const nav=[];if(view.page>0)nav.push(styledCallback('‹ Previous','rf:list:'+(view.page-1),'primary'));
     nav.push(styledCallback('Refresh','rf:list:'+view.page,'primary'));
     if(view.page+1<view.pages)nav.push(styledCallback('Next ›','rf:list:'+(view.page+1),'primary'));kb.push(nav);
-    kb.push([styledCallback('REMIND ALL WITH DUE','rf:remind:all','danger')]);
+    kb.push([styledCallback('← Management','rs:manage','primary'),styledCallback('REMIND ALL WITH DUE','rf:remind:all','danger')]);
     return financeScreen(ctx,view.html,kb);
   }
+  bot.action(/^rf:orders:(\d+):(\d+):(\d+)$/,async ctx=>{
+    await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
+    const [,id,p,back]=ctx.match,r=finance.financialSummary(data,id);
+    if(!data.resellers?.[id])return ctx.reply('Reseller not found.');
+    const details=r.daily.details,size=6,pages=Math.max(1,Math.ceil(details.length/size)),page=Math.min(Number(p),pages-1);
+    const lines=details.slice(page*size,(page+1)*size).map(o=>'<blockquote><code>'+safe(o.id)+'</code> · <b>'+money(o.amount)+'</b>\n'+safe(o.product)+' ×'+o.quantity+'\n'+(o.charged?'Credit purchase':'No linked due entry')+' · '+safe(o.status)+'</blockquote>');
+    const html='<b>'+safe(r.name)+' · TODAY’S ORDERS</b>\n'+safe(r.today)+'\n\n'+(lines.join('\n\n')||'No orders today.')+'\n\nNew due: <b>'+money(r.daily.newDue)+'</b>\nReceived: '+money(r.daily.received)+'\nTotal outstanding: <b>'+money(r.due)+'</b>\n<small>Payments apply to the reseller balance; not necessarily to an individual order.</small>\nPage '+(page+1)+' / '+pages;
+    const nav=[];if(page)nav.push(styledCallback('‹ Previous','rf:orders:'+id+':'+(page-1)+':'+back,'primary'));if(page+1<pages)nav.push(styledCallback('Next ›','rf:orders:'+id+':'+(page+1)+':'+back,'primary'));
+    return financeScreen(ctx,html.replace(/<\/?small>/g,''),[...(nav.length?[nav]:[]),[styledCallback('← Purchase & Due','rf:list:'+back,'primary')]]);
+  });
   bot.action(/^rf:products:(\d+):(\d+):(\d+)$/,async ctx=>{
     await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
     const [,id,p,back]=ctx.match,r=finance.financialRows(data).find(r=>r.id===id);
@@ -498,6 +516,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   bot.command('resellermanagement', async ctx => {
     flows.delete(ctx.from.id);
     if (!await adminOnly(ctx)) return;
+    try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:managementHtml()}});}catch(error){console.warn('RESELLER_MANAGEMENT_RICH_UNAVAILABLE');}
     return ctx.reply('🤝 <b>RESELLER MANAGEMENT</b>\nChoose a management action:', { parse_mode: 'HTML', ...Markup.inlineKeyboard([
       [styledCallback('➕ Add Reseller', 'rs:add', 'success')],
       [styledCallback('🆔 Add by Telegram UID', 'rs:adduid', 'success')],
@@ -561,7 +580,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
 
   bot.action(/^rs:order:(.+)$/,async ctx=>{await ctx.answerCbQuery();const order=resellerOrders(data,ctx.from.id).find(o=>String(o.id)===String(ctx.match[1]));if(!order)return ctx.answerCbQuery('Order not found.',{show_alert:true});const items=(order.items||[]).map(i=>`<tr><td>${safe(i.product||order.product)}</td><td>${safe(i.packageName||'Standard')}</td><td>${safe(i.status||order.status||'Pending')}</td><td>${money(i.price||0)}</td></tr>`).join('');const status=String(order.status||'Pending'),style=status==='Completed'?'success':(['Cancelled','Rejected'].includes(status)?'danger':(['Processing','Accepted'].includes(status)?'primary':'primary'));return editResellerRich(ctx,`<h2>🧾 ORDER DETAILS</h2><table bordered compact><tr><th>ORDER ID</th><td><code>${safe(order.id)}</code></td></tr><tr><th>STATUS</th><td><tg-button type="disabled" style="${style}">${safe(status.toUpperCase())}</tg-button></td></tr><tr><th>DATE</th><td>${safe(formatDhaka(order.createdAt||order.date))}</td></tr><tr><th>TOTAL</th><td><b>${money(order.price)}</b></td></tr></table><h3>ITEMS</h3><table bordered compact><tr><th>PRODUCT</th><th>PACKAGE</th><th>STATUS</th><th>PRICE</th></tr>${items||'<tr><td colspan="4">No item details.</td></tr>'}</table><p><tg-button type="callback_data" data="rs:orders" style="link">← ORDER HISTORY</tg-button></p>`);});
 
-  bot.action(/^rs:(today|report|due|search|add|list|assign|special|shop|addusers|adduid|support|request|orders|sales|statement|menu|confirm|cancel|qty:(?:plus|minus)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|ytrequests|ytrequest:[A-Za-z0-9-]+|ytemail:[A-Za-z0-9-]+:[A-Za-z0-9-]+|userpage:\d+|adduser:\d+|listpage:\d+|profile:\d+|detail:\d+|toggle:\d+|credit:\d+|product:\d+|delivery:(auto|manual))$/, async ctx => {
+  bot.action(/^rs:(today|report|due|search|manage|add|list|assign|special|shop|addusers|adduid|support|request|orders|sales|statement|menu|confirm|cancel|qty:(?:plus|minus)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|ytrequests|ytrequest:[A-Za-z0-9-]+|ytemail:[A-Za-z0-9-]+:[A-Za-z0-9-]+|userpage:\d+|adduser:\d+|listpage:\d+|profile:\d+|detail:\d+|toggle:\d+|credit:\d+|product:\d+|delivery:(auto|manual))$/, async ctx => {
     await ctx.answerCbQuery();
     const action = ctx.match[1];
     if(action==='youtube:back'){
@@ -584,13 +603,14 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
       if(!f||!['youtubeFamilyQty','youtubeFamilyEmails'].includes(f.mode)||!r?.active||!r.creditAuthorized||f.submitting)return ctx.reply('Please reopen the YouTube order.');
       f.mode='youtubeFamilyEmails';f.step='emails';flows.set(ctx.from.id,f);return editResellerRich(ctx,youtubeFamilyEntryHtml(f));
     }
-    if (['add', 'list', 'assign', 'special', 'addusers', 'adduid'].includes(action) || action.startsWith('userpage:') || action.startsWith('adduser:') || action.startsWith('listpage:') || action.startsWith('profile:') || action.startsWith('detail:') || action.startsWith('toggle:') || action.startsWith('credit:')) { if (!await adminOnly(ctx)) return; }
+    if (['manage', 'add', 'list', 'assign', 'special', 'addusers', 'adduid'].includes(action) || action.startsWith('userpage:') || action.startsWith('adduser:') || action.startsWith('listpage:') || action.startsWith('profile:') || action.startsWith('detail:') || action.startsWith('toggle:') || action.startsWith('credit:')) { if (!await adminOnly(ctx)) return; }
     if(action==='support'){const r=data.resellers[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');flows.delete(ctx.from.id);flows.set(ctx.from.id,{mode:'ticket',step:'order'});await editResellerRich(ctx,'<h2>🛟 RESELLER SUPPORT</h2><p>Send the Order ID you need help with in your next Telegram message.</p><p><i>Telegram Rich Messages cannot collect free text directly, so the Order ID is entered in the next chat message.</i></p><p><tg-button type="callback_data" data="rs:menu" style="link">← BACK TO RESELLER MENU</tg-button></p>');return ctx.reply('যে Order ID নিয়ে সমস্যা, সেটি পাঠাও:');}
     if(action==='request')return beginDueClearance(ctx);
+    if(action==='manage'){flows.delete(ctx.from.id);return editRichDirectory(ctx,managementHtml(),'Use /resellermanagement to reopen.');}
     if (action === 'add' || action === 'addusers' || action.startsWith('userpage:')) {
       const page = action.startsWith('userpage:') ? Math.max(0, Number(action.split(':')[1]) || 0) : 0;
       const html=addCandidatesHtml(page);
-      return sendRichDirectory(ctx,html,`ADD RESELLER\n${startedCustomerRows().length} eligible users. Rich Message view is unavailable.`);
+      return editRichDirectory(ctx,html,`ADD RESELLER\n${startedCustomerRows().length} eligible users. Use /resellermanagement to reopen.`);
     }
     if(action==='adduid'){flows.set(ctx.from.id,{mode:'reseller',step:'id'});return ctx.reply('Send the Telegram UID of the user. They must have started the bot at least once so EH Gameshop can notify them:');}
     if(action.startsWith('adduser:')){
@@ -646,7 +666,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     if(action==='statement'){const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});const due=domain.dueForReseller(data,ctx.from.id),ledger=(data.ledger||[]).filter(x=>String(x.resellerId)===String(ctx.from.id)&&!x.isTest).slice().reverse().slice(0,12);const rows=ledger.map(x=>`<tr><td>${safe(x.type||'Entry')}</td><td>${money(x.debit||0)}</td><td>${money(x.credit||0)}</td><td>${safe(dateKey(x.createdAt||new Date()))}</td></tr>`).join('');return editResellerRich(ctx,`<a name="statement-top"></a><h2>💳 ACCOUNT STATEMENT</h2>${ledger.length>=6?'<p><a href="#statement-entries">Ledger entries ↓</a></p>':''}<table bordered compact><tr><th>OUTSTANDING DUE</th><td><b>${money(due)}</b></td></tr><tr><th>LEDGER ENTRIES</th><td>${ledger.length}</td></tr></table><a name="statement-entries"></a><table bordered compact><tr><th>TYPE</th><th>DEBIT</th><th>CREDIT</th><th>DATE</th></tr>${rows||'<tr><td colspan="4">No ledger entries.</td></tr>'}</table>${ledger.length>=6?'<p><a href="#statement-top">↑ Back to top</a> · <tg-button type="callback_data" data="rs:statement" style="link">↻ Refresh</tg-button></p>':''}<tg-button-row>${due>0?'<tg-button type="callback_data" data="rs:request" style="success">REQUEST DUE CLEARANCE</tg-button>':''}<tg-button type="callback_data" data="rs:menu" style="link">← MENU</tg-button></tg-button-row>`);}
     if(action==='support'){const r=data.resellers[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');flows.set(ctx.from.id,{mode:'ticket',step:'order'});return ctx.reply('🛟 SUPPORT TICKET\nযে Order ID নিয়ে সমস্যা, সেটি পাঠাও। Rich Message-এ সরাসরি free-text input নেওয়া যায় না, তাই এই উত্তরটি আলাদা Telegram message হিসেবে পাঠাতে হবে।');}
     if (action === 'list') {
-      directoryModes.set(String(ctx.from.id),'recent');return sendRichDirectory(ctx,resellerDirectoryHtml(0,'recent'),`RESELLER DIRECTORY\n${resellerRows().length} registered resellers. Rich Message view is unavailable.`);
+      directoryModes.set(String(ctx.from.id),'recent');return editRichDirectory(ctx,resellerDirectoryHtml(0,'recent'),`RESELLER DIRECTORY\n${resellerRows().length} registered resellers. Rich Message view is unavailable.`);
     }
     if (action.startsWith('listpage:')) {
       const page=Math.max(0,Number(action.split(':')[1])||0);

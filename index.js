@@ -722,8 +722,9 @@ function stockCompactPreviewHtml(product,expandedStockId=null){
  const rows=stockView.sortedAccounts(stocks,product,dhakaToday());
  const groupOf=st=>{const c=stockView.capacity(st,dhakaToday());return !c.usable?'expired':c.ready+c.empty>0?'available':'full';};
  const groups=[...new Set(rows.map(groupOf))],long=rows.length>=4,quick=long&&groups.length>1;
- const labels={available:'Available capacity',full:'Full accounts',expired:'Expired accounts'};
- const nav=quick?'<p>'+groups.map(g=>'<a href="#stock-'+g+'">'+labels[g]+' ↓</a>').join(' · ')+'</p>':'';
+ const labels={available:'Available',full:'Full accounts',expired:'Expired'};
+ const jumps=quick?groups.map(g=>'<td align="center"><a href="#stock-'+g+'">'+labels[g]+' ↓</a></td>').join(''):'';
+ const nav=long?'<table compact><tr>'+jumps+'<td align="right"><a href="#stock-bottom">↓ Bottom</a></td></tr></table>':'';
  const blocks=rows.map((st,n)=>{
   const group=groupOf(st),anchor=quick&&(n===0||groupOf(rows[n-1])!==group)?'<a name="stock-'+group+'"></a>':'';
   const profiles=(st.profiles||[]).filter(p=>p.active!==false&&p.status!=="Deleted");
@@ -737,7 +738,7 @@ function stockCompactPreviewHtml(product,expandedStockId=null){
   const head=`<table compact><tr><td><code>${esc(st.email||'—')}</code></td><td align="right">${status}</td></tr><tr><td><code>${esc(st.password||'—')}</code></td><td align="right"><b>${esc(expiry)}</b></td></tr></table>`;
   return `${anchor}${head}<details><summary>${freeLabel}</summary><table bordered compact><tr><th>PROFILE</th><th>PIN</th><th>EXPIRY</th><th>STATUS</th></tr>${profileRows}</table><tg-button-row><tg-button type="callback_data" style="primary" data="stock_account:${esc(st.id)}">OPEN ACCOUNT</tg-button></tg-button-row></details>`;
  }).join('');
- return `<a name="stock-top"></a><h2>📦 STOCK CENTER · ACCOUNTS</h2>${nav}<p>Tap an email or password to copy it. Tap the arrow to see profiles. Free capacity includes ready profiles and empty slots. Available capacity first, then earliest account expiry.</p>${blocks||'<p>No stock accounts in this category.</p>'}<p><tg-button type="callback_data" style="link" data="stock_view">← Categories</tg-button> · <tg-button type="callback_data" style="link" data="stock_cat:${esc(stockCategoryRef(product))}">↻ Refresh</tg-button>${long?' · <a href="#stock-top">↑ Top</a>':''}</p>`;
+ return `<a name="stock-top"></a><h2>📦 STOCK CENTER · ACCOUNTS</h2>${nav}${blocks||'<p>No stock accounts in this category.</p>'}<a name="stock-bottom"></a><table compact><tr><td><tg-button type="callback_data" style="link" data="stock_view">← Categories</tg-button></td><td align="center"><tg-button type="callback_data" style="link" data="stock_cat:${esc(stockCategoryRef(product))}">↻ Refresh</tg-button></td>${long?'<td align="right"><a href="#stock-top">↑ Top</a></td>':''}</tr></table>`;
 }
 
 async function editStockRichScreen(ctx,html,fallbackText=null,fallbackMarkup=null){return editRichMessageOrSend({telegram:ctx.telegram,chatId:ctx.callbackQuery?.message?.chat?.id||ctx.chat?.id,messageId:ctx.callbackQuery?.message?.message_id,html,fallbackText,fallbackMarkup,reply:(text,markup)=>ctx.reply(text,markup)});}

@@ -14,3 +14,5 @@ test('Reminder recipients exclude inactive, zero due and pending payment',()=>{
 });
 
 test('Monthly purchases survive due settlement and daily reset',()=>{const d=sample();d.ledger.push({type:'FULL_SETTLEMENT',resellerId:'1',credit:100,createdAt:'2026-12-04T07:00:00Z'});const r=financialSummary(d,'1',new Date('2026-12-04T18:01:00Z'));assert.equal(r.daily.sales,0);assert.equal(r.monthly.sales,120);assert.equal(r.due,0);assert.equal(r.monthly.received,120);});
+
+test('daily credit charges and receipts use ledger dates, not inferred per-order allocation',()=>{const d=sample();d.ledger[0].createdAt='2026-12-03T18:20:00Z';d.ledger[1].createdAt='2026-12-03T18:30:00Z';const r=financialSummary(d,'1',now);assert.equal(r.daily.newDue,120);assert.equal(r.daily.movement,100);assert.equal(r.daily.details.length,2);assert.ok(r.daily.details.every(o=>o.charged));assert.equal(r.due,100);});

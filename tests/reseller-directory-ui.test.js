@@ -101,3 +101,7 @@ test('Reseller due clearance only offers configured payment methods',()=>{
  assert.match(reseller,/paymentInstructions\(method,number,f\.amount\)/);
  assert.match(reseller,/bot\.action\(\/\^rs:paymethod:/);
 });
+
+test('Add Reseller prioritizes recent activity and puts newest users nearest bottom with native navigation',()=>{
+ assert.match(reseller,/recency\(b\)-recency\(a\)/);assert.match(reseller,/all.slice\(page\*size,\(page\+1\)\*size\).reverse\(\)/);assert.match(reseller,/href="#candidates-top"/);assert.match(reseller,/data="rs:manage">← Back/);assert.match(reseller,/<summary>More details<\/summary>/);
+});
