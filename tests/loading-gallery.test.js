@@ -280,7 +280,7 @@ test('new code lifecycle, reverse Python and link green show final diff; no-plus
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
   if(key==='v')assert.match(start,/# /);
   if(key==='w')assert.match(start,/<a href=/);
-  assert.match(end,key==='x'?/language-python">"/:/language-diff">\+ ✓/);
+  assert.match(end,key==='x'?/\n"✓ [^\n]+"<\/code>/:/language-diff">\+ ✓/);
  }
 });
 test('outer code text remains inside one border and final diff is a sibling',()=>{
@@ -349,4 +349,18 @@ test('lab cleans only its own screens and remembers tested vs selected across me
  assert.equal(saves,2);
  const deleted=calls.filter(c=>c.method==='deleteMessage').map(c=>c.payload.message_id);
  assert.deepEqual([...new Set(deleted)],[11,12,13,14]);
+});
+
+test('final string keeps every action in one Python block and highlights only the final quoted line',()=>{
+ for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  const html=renderLiveType(f,LIVE_TYPE_STYLES.x,frame);
+  assert.equal((html.match(/<pre>/g)||[]).length,1);
+  const lines=html.match(/<pre><code class="language-python">([\s\S]*?)<\/code><\/pre>/)[1].split('\n');
+  assert.equal(lines.length,Math.max(frame.done,frame.running===null?0:frame.running+1));
+  assert.equal(lines.filter(l=>l.startsWith('"')).length,frame.done===5?1:0);
+  if(frame.done===5){
+   assert.ok(lines.slice(0,4).every((line,i)=>line==='✓ '+f.steps[i]));
+   assert.ok(lines[4].startsWith('"✓ ')&&lines[4].endsWith('"'));
+  }
+ }
 });
