@@ -174,6 +174,56 @@ async function verifyCancellationOnOverview(page, manager, recipient, before) {
     return cancellationListProof(before, second);
   } catch { return false; }
 }
+// Only open a unique, verified recipient. Trial clicks do not dispatch actions.
+async function openCancellationTarget(page,manager,recipient,trace=()=>{}){
+  const address=()=>page.getByText(recipient,{exact:true}).filter({visible:true});
+  const candidates=[
+    ['ROW',()=>address().locator('xpath=ancestor-or-self::*[self::a or self::button or @role="link" or @role="button"][1]').filter({visible:true})],
+    ['EMAIL',address]
+  ];
+  for(const [kind,locate] of candidates){
+    if(!await verifyManager(page,manager)||await address().count()!==1)return false;
+    const target=locate();
+    if(await target.count()!==1||!await target.isEnabled()){trace('TARGET_'+kind+'_UNAVAILABLE');continue;}
+    try{await target.click({trial:true,timeout:6000});}
+    catch(error){trace('TARGET_'+kind+'_'+(error?.name==='TimeoutError'?'TIMEOUT':'NOT_ACTIONABLE'));continue;}
+    if(!await verifyManager(page,manager)||await address().count()!==1||await target.count()!==1)return false;
+    trace('TARGET_'+kind+'_ACTIONABLE');
+    await target.click({timeout:12000}); // never force or repeat a dispatched click
+    trace('TARGET_'+kind+'_OPENED');
+    return true;
+  }
+  return false;
+}
+async function prepareCancellationPage(page,manager,trace=()=>{}){
+  let url=familyUrl;
+  if(await verifyManager(page,manager)){
+    const current=new URL(page.url());
+    if(current.origin===google&&current.pathname.replace(/\/$/,'')==='/family/details'){
+      trace('OVERVIEW_REUSED');return true;
+    }
+    if(current.origin===google&&current.searchParams.has('authuser')){
+      const selected=new URL(familyUrl);
+      selected.searchParams.set('authuser',current.searchParams.get('authuser'));
+      url=selected.href;
+    }
+  }
+  for(let attempt=1;attempt<=2;attempt++){
+    try{
+      await page.goto(url,{waitUntil:'domcontentloaded',timeout:25000});
+      if(!await verifyManager(page,manager)){trace('NAVIGATION_MANAGER_UNVERIFIED');return false;}
+      trace('NAVIGATION_READY');return true;
+    }catch(error){
+      trace('NAVIGATION_'+(error?.name==='TimeoutError'?'TIMEOUT':'FAILED')+'_'+attempt);
+      if(await verifyManager(page,manager).catch(()=>false)){
+        const current=new URL(page.url());
+        if(current.origin===google&&current.pathname.replace(/\/$/,'')==='/family/details')return true;
+      }
+      if(page.isClosed())return false;
+    }
+  }
+  return false;
+}
 // Only revoke a pending invitation, never remove an accepted family member.
 async function cancelInvite(page, manager, recipient) {
   let attempted = false;
@@ -190,8 +240,7 @@ async function cancelInvite(page, manager, recipient) {
     if (await address().count() !== 1) return failure('CANCEL_TARGET_NOT_UNIQUE');
     before = await familyOverviewSnapshot(page, manager, recipient);
     trace(before ? 'OVERVIEW_BASELINE_VERIFIED' : 'OVERVIEW_BASELINE_UNAVAILABLE');
-    const entry = address().locator('xpath=ancestor-or-self::*[self::a or self::button or @role="link" or @role="button"][1]');
-    await (await entry.count() === 1 ? entry : address()).click({ timeout: 5000 });
+    if(!await openCancellationTarget(page,manager,recipient,trace))return failure('CANCEL_TARGET_NOT_ACTIONABLE');
     const dialog = page.getByRole('dialog').filter({ has: address(), visible: true });
     const main = page.locator('main, [role="main"]').filter({ has: address(), visible: true });
     const controls = scope => scope.getByRole('button', { name: cancelName }).or(scope.getByRole('link', { name: cancelName })).filter({ visible: true });
@@ -255,8 +304,9 @@ async function cancelInvite(page, manager, recipient) {
     trace('SUCCESS_VERIFIED');
     await dismissInviteConfirmation(page, success);
     return { outcome: 'cancelled' };
-  } catch {
+  } catch (error) {
     trace(stage + '_FAILED');
+    trace(stage + '_' + (error?.name === 'TimeoutError' ? 'TIMEOUT' : 'BROWSER_ERROR'));
     if (confirmClicked) {
       if (await verifyCancellationOnOverview(page, manager, recipient, before)) {
         trace('OVERVIEW_RESULT_VERIFIED');
@@ -352,10 +402,17 @@ async function main() {
         if (hosted) process.send('family-job-started');
         let outcome;
         try {
-          await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
-          outcome = job.action === 'cancel' ? await cancelInvite(page, manager, job.email) :
-            job.action === undefined || job.action === 'invite' ? await invite(page, manager, job.email) : failure('UNKNOWN_JOB_ACTION');
-        } catch { outcome = failure('GOOGLE_PAGE_UNAVAILABLE'); }
+          if(job.action==='cancel'){
+            const ready=await prepareCancellationPage(page,manager,code=>console.log('YOUTUBE_FAMILY_CANCEL_'+code));
+            outcome=ready?await cancelInvite(page,manager,job.email):failure('CANCEL_NAVIGATION_UNAVAILABLE');
+          }else{
+            await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
+            outcome=job.action===undefined||job.action==='invite'?await invite(page,manager,job.email):failure('UNKNOWN_JOB_ACTION');
+          }
+        } catch(error) {
+          if(job.action==='cancel')console.log('YOUTUBE_FAMILY_CANCEL_JOB_'+(error?.name==='TimeoutError'?'TIMEOUT':'BROWSER_ERROR'));
+          outcome = failure('GOOGLE_PAGE_UNAVAILABLE');
+        }
         result = { id: job.id, claim: job.claim, ...outcome };
         await post('result', result);
         result = undefined;
@@ -379,4 +436,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
