@@ -886,7 +886,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const response=await fetch(botUrl+'/api/youtube-family/routing',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager})});
       if(!response.ok)return false;
       const route=await response.json();
-      const next=route.primaryPending?primaryFamilyManager:(route.testManager===familyPreferred?familyPreferred:primaryFamilyManager);
+      const next=route.primaryPending?primaryFamilyManager:(route.inspectManager&&familyBinding(route.inspectManager)?route.inspectManager:(route.testManager===familyPreferred?familyPreferred:primaryFamilyManager));
       if(next===familyManager)return false;
       // Do not close an administrator's unresolved sign-in session automatically.
       if(familyWindowOpen()&&familyStatus!=='WORKER_READY')return false;

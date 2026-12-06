@@ -334,6 +334,63 @@ async function readFamilyCapacity(page,manager){
     return {free:Number(slots[0]),emails};
   }catch{return null;}
 }
+function inspectFamilyOverviewDom(main,manager){
+  const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[aria-hidden="true"],[hidden]');};
+  const addresses=v=>[...new Set((String(v||'').toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[]))];
+  const list=addresses(main.innerText).filter(e=>e!==manager);
+  const rows=[...main.querySelectorAll('a,button,[role="link"],[role="button"],[role="listitem"],li')].filter(visible);
+  const pending=/(?:^|\n)\s*(?:invitation sent|invited|pending invitation|invitation pending|not yet accepted|pending)\s*(?:\n|$)/i;
+  const member=/(?:^|\n)\s*(?:family member|member|parent|child|joined|member of your family group)\s*(?:\n|$)/i;
+  return list.map(email=>{
+    const found=rows.filter(r=>{const a=addresses(r.innerText).filter(e=>e!==manager);return a.length===1&&a[0]===email;});
+    const states=new Set(found.flatMap(r=>{const t=r.innerText;return pending.test(t)?['invited']:member.test(t)?['joined']:[];}));
+    return {email,state:states.size===1?[...states][0]:'unknown'};
+  });
+}
+async function inspectGroup(page,manager){
+  if(!await verifyManager(page,manager))return failure('MANAGER_NOT_VERIFIED');
+  const url=familyOverviewUrl(page);
+  await page.goto(url,{waitUntil:'domcontentloaded',timeout:20000});
+  if(!isFamilyOverview(page)||!await verifyManager(page,manager))return failure('MANAGER_NOT_VERIFIED');
+  const main=page.locator('main, [role="main"]').filter({visible:true});
+  if(await main.count()!==1)return failure('GROUP_OVERVIEW_UNAVAILABLE');
+  await main.getByText(/^family manager$/i,{exact:true}).first().waitFor({timeout:7000});
+  if(await main.getByText(/^family manager$/i,{exact:true}).filter({visible:true}).count()!==1||await page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true}).count())return failure('GROUP_OVERVIEW_UNAVAILABLE');
+  const capacity=await readFamilyCapacity(page,manager);
+  const members=await main.evaluate(inspectFamilyOverviewDom,manager,{timeout:4000});
+  if(members.length>5||!await verifyManager(page,manager))return failure('GROUP_OVERVIEW_AMBIGUOUS');
+  // If overview does not explicitly distinguish a row, inspect only that
+  // recipient's verified detail. Never click cancel/remove or other mutation.
+  for(const m of members.filter(m=>m.state==='unknown')){
+    try{
+      if(!isFamilyOverview(page))await page.goto(url,{waitUntil:'domcontentloaded',timeout:10000});
+      if(!await verifyManager(page,manager)||!await openCancellationTarget(page,manager,m.email))continue;
+      const address=page.getByText(m.email,{exact:true}).filter({visible:true});
+      const dialog=page.getByRole('dialog').filter({has:address,visible:true});
+      const detail=page.locator('main, [role="main"]').filter({has:address,visible:true});
+      if(!await verifyManager(page,manager)||await address.count()!==1)continue;
+      const scope=await dialog.count()===1?dialog:await detail.count()===1?detail:null;
+      if(!scope)continue;
+      const txt=await scope.innerText();
+      const emails=[...new Set(txt.toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[])].filter(e=>e!==manager);
+      if(emails.length!==1||emails[0]!==m.email)continue;
+      const cancel=scope.getByRole('button',{name:/^cancel (?:the )?invit(?:e|ation)$/i}).or(scope.getByRole('link',{name:/^cancel (?:the )?invit(?:e|ation)$/i})).filter({visible:true});
+      const joined=scope.getByText(/^(?:family member|member of your family group|joined your family group|parent|child)$/i,{exact:true}).filter({visible:true});
+      if(await cancel.count()===1)m.state='invited';
+      else if(await joined.count()===1)m.state='joined';
+    }catch{}finally{
+      if(await verifyManager(page,manager).catch(()=>false))await page.goto(url,{waitUntil:'domcontentloaded',timeout:10000}).catch(()=>{});
+    }
+  }
+  if(!isFamilyOverview(page)||!await verifyManager(page,manager))return failure('MANAGER_NOT_VERIFIED');
+  // Revalidate identities after detail navigation; if group changed, do not publish mixed snapshot.
+  const after=await main.evaluate(inspectFamilyOverviewDom,manager,{timeout:4000});
+  if(JSON.stringify(after.map(x=>x.email).sort())!==JSON.stringify(members.map(x=>x.email).sort()))return failure('GROUP_CHANGED_DURING_CHECK');
+  const finalCapacity=await readFamilyCapacity(page,manager);
+  if((capacity?.free??null)!==(finalCapacity?.free??null))return failure('GROUP_CHANGED_DURING_CHECK');
+  console.log('YOUTUBE_FAMILY_GROUP_INSPECTED '+JSON.stringify({members:members.length,free:finalCapacity?.free??null,unknown:members.filter(m=>m.state==='unknown').length}));
+  return {outcome:'inspected',snapshot:{members,free:finalCapacity?.free??null}};
+}
 async function verifyCancellationOnOverview(page, manager, recipient, before) {
   if (!before?.verified || before.recipientCount !== 1 || !Number.isInteger(before.slots) || before.slots >= 5) return false;
   try {
@@ -585,12 +642,14 @@ async function main() {
       if (draining || stopped) break;
       busy = true;
       const capacity=await readFamilyCapacity(page,manager);
-      const { job } = await post('claim', { supportsCancel: true, ...(capacity?{capacity}:{}), ...(process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY?{routingPrimary:process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY}:{}) });
+      const { job } = await post('claim', { supportsCancel: true, supportsInspect:true, ...(capacity?{capacity}:{}), ...(process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY?{routingPrimary:process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY}:{}) });
       if (job) {
         if (hosted) process.send('family-job-started');
         let outcome;
         try {
-          if(job.action==='cancel'){
+          if(job.action==='inspect'){
+            outcome=await inspectGroup(page,manager);
+          }else if(job.action==='cancel'){
             const ready=await prepareCancellationPage(page,manager,code=>console.log('YOUTUBE_FAMILY_CANCEL_'+code));
             outcome=ready?await cancelInvite(page,manager,job.email):failure('CANCEL_NAVIGATION_UNAVAILABLE');
           }else{
@@ -632,4 +691,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { inspectFamilyOverviewDom, inspectGroup, inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
