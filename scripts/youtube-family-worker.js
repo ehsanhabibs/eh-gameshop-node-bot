@@ -13,6 +13,33 @@ function trustedFamilyPage(page) {
   return [google, families].includes(url.origin);
 }
 
+function familyPath(url){return url.pathname.replace(/^\/u\/\d+(?=\/)/,'');}
+function isFamilyOverview(page){
+ const url=new URL(page.url());
+ return url.origin===google&&familyPath(url).replace(/\/$/,'')==='/family/details';
+}
+function isFamilyTab(page){
+ const url=new URL(page.url());
+ if(trustedFamilyPage(page))return /^\/famil(?:y|ies)(?:\/|$)/.test(familyPath(url));
+ if(url.origin!==auth)return false;
+ return [url.searchParams.get('continue'),url.searchParams.get('followup')].some(target=>{
+   try{const next=new URL(target);return next.origin===google&&/^\/family(?:\/|$)/.test(familyPath(next));}catch{return false;}
+ });
+}
+function familyOverviewUrl(page){
+ const current=new URL(page.url()),next=new URL(familyUrl);
+ if(current.origin!==google)return next.href;
+ const prefix=current.pathname.match(/^\/u\/\d+(?=\/)/)?.[0];
+ if(prefix)next.pathname=prefix+'/family/details';
+ if(current.searchParams.has('authuser'))next.searchParams.set('authuser',current.searchParams.get('authuser'));
+ return next.href;
+}
+async function findVerifiedFamilyTab(pages,manager){
+ for(const page of pages){
+   try{if(!page.isClosed()&&isFamilyTab(page)&&trustedFamilyPage(page)&&await verifyManager(page,manager))return page;}catch{}
+ }
+ return null;
+}
 const failure = (reason, outcome = 'failed') => ({ outcome, reason });
 
 async function verifyManager(page, manager) {
@@ -25,7 +52,7 @@ async function verifyManager(page, manager) {
 }
 
 // The send confirmation is already verified; dismissing it is best-effort only.
-async function dismissInviteConfirmation(page, success) {
+async function dismissInviteConfirmation(page, success, manager) {
   try {
     const gotIt = page.getByRole('button', { name: /^got it$/i }).filter({ visible: true });
     await gotIt.first().waitFor({ timeout: 3000 });
@@ -40,7 +67,8 @@ async function dismissInviteConfirmation(page, success) {
   }
   try {
     if (trustedFamilyPage(page)) {
-      await page.goto(familyUrl, { waitUntil: 'domcontentloaded', timeout: 5000 });
+      if(!await verifyManager(page,manager))return;
+      await page.goto(familyOverviewUrl(page), { waitUntil: 'domcontentloaded', timeout: 5000 });
       return;
     }
   } catch {}
@@ -92,7 +120,7 @@ async function invite(page, manager, recipient) {
     const success = page.getByText(/^(?:(?:the |your )?invitations? (?:has been |have been )?sent(?: to .+)?|you(?:'ve| have) sent an invitation)[.!]?$/i).filter({ visible: true });
     await success.first().waitFor({ timeout: 12000 });
     if (!trustedFamilyPage(page)) return failure('RESULT_UNKNOWN', 'review');
-    await dismissInviteConfirmation(page, success);
+    await dismissInviteConfirmation(page, success, manager);
     return { outcome: 'sent' };
   } catch {
     return sentAttempt ? failure('RESULT_UNKNOWN', 'review') : failure('GOOGLE_PAGE_UNAVAILABLE');
@@ -146,7 +174,7 @@ function cancellationListProof(before, after) {
 async function familyOverviewSnapshot(page, manager, recipient) {
   try {
     const url = new URL(page.url());
-    if (url.origin !== google || url.pathname.replace(/\/$/, '') !== '/family/details' ||
+    if (!isFamilyOverview(page) ||
         !await verifyManager(page, manager)) return null;
     const main = page.locator('main, [role="main"]').filter({ visible: true });
     if (await main.count() !== 1) return null;
@@ -158,18 +186,19 @@ async function familyOverviewSnapshot(page, manager, recipient) {
     const slots = availableFamilySlots(await labels.allInnerTexts());
     if (slots === null || !await verifyManager(page, manager)) return null;
     const recipientCount = await main.getByText(recipient, { exact: true }).filter({ visible: true }).count();
-    return { verified: true, slots, recipientCount };
+    return { verified: true, slots, recipientCount, overviewUrl: familyOverviewUrl(page) };
   } catch { return null; }
 }
 async function verifyCancellationOnOverview(page, manager, recipient, before) {
   if (!before?.verified || before.recipientCount !== 1 || !Number.isInteger(before.slots) || before.slots >= 5) return false;
   try {
     if (!trustedFamilyPage(page)) return false;
-    await page.goto(familyUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+    const overviewUrl=before.overviewUrl||familyOverviewUrl(page);
+    await page.goto(overviewUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
     const first = await familyOverviewSnapshot(page, manager, recipient);
     if (!cancellationListProof(before, first)) return false;
     // Require the same completed state after a second server navigation.
-    await page.goto(familyUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+    await page.goto(overviewUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
     const second = await familyOverviewSnapshot(page, manager, recipient);
     return cancellationListProof(before, second);
   } catch { return false; }
@@ -198,15 +227,10 @@ async function openCancellationTarget(page,manager,recipient,trace=()=>{}){
 async function prepareCancellationPage(page,manager,trace=()=>{}){
   let url=familyUrl;
   if(await verifyManager(page,manager)){
-    const current=new URL(page.url());
-    if(current.origin===google&&current.pathname.replace(/\/$/,'')==='/family/details'){
+    if(isFamilyOverview(page)){
       trace('OVERVIEW_REUSED');return true;
     }
-    if(current.origin===google&&current.searchParams.has('authuser')){
-      const selected=new URL(familyUrl);
-      selected.searchParams.set('authuser',current.searchParams.get('authuser'));
-      url=selected.href;
-    }
+    url=familyOverviewUrl(page);
   }
   for(let attempt=1;attempt<=2;attempt++){
     try{
@@ -216,8 +240,7 @@ async function prepareCancellationPage(page,manager,trace=()=>{}){
     }catch(error){
       trace('NAVIGATION_'+(error?.name==='TimeoutError'?'TIMEOUT':'FAILED')+'_'+attempt);
       if(await verifyManager(page,manager).catch(()=>false)){
-        const current=new URL(page.url());
-        if(current.origin===google&&current.pathname.replace(/\/$/,'')==='/family/details')return true;
+        if(isFamilyOverview(page))return true;
       }
       if(page.isClosed())return false;
     }
@@ -302,7 +325,7 @@ async function cancelInvite(page, manager, recipient) {
       return failure('CANCEL_RESULT_UNKNOWN', 'review');
     }
     trace('SUCCESS_VERIFIED');
-    await dismissInviteConfirmation(page, success);
+    await dismissInviteConfirmation(page, success, manager);
     return { outcome: 'cancelled' };
   } catch (error) {
     trace(stage + '_FAILED');
@@ -334,20 +357,18 @@ async function main() {
   const context = browser ? browser.contexts()[0] :
     await chromium.launchPersistentContext(directory, { channel: 'chrome', headless: false });
   const hosted = Boolean(debugPort && process.connected);
-  const isFamilyTab = page => {
-    const url = new URL(page.url());
-    if (trustedFamilyPage(page)) return /^\/famil(?:y|ies)(?:\/|$)/.test(url.pathname);
-    return url.origin === auth && [url.searchParams.get('continue'), url.searchParams.get('followup')]
-      .some(target => target?.startsWith(google + '/family/'));
-  };
-  const page = (hosted ? context.pages().find(isFamilyTab) : !debugPort && context.pages()[0]) || await context.newPage();
+  let page=await findVerifiedFamilyTab(context.pages(),manager) ||
+    (hosted ? context.pages().find(isFamilyTab) : !debugPort && context.pages()[0]) || await context.newPage();
   if (hosted && process.env.YOUTUBE_FAMILY_FOCUS_ON_START === '1') await page.bringToFront();
-  page.setDefaultTimeout(12000);
   let stopped = false;
   let draining = false;
   let busy = false;
-  page.on('close', () => { stopped = true; });
-  page.on('crash', () => { stopped = true; });
+  function watchPage(p){
+    p.setDefaultTimeout(12000);
+    p.once('close',()=>{if(page===p)stopped=true;});
+    p.once('crash',()=>{if(page===p)stopped=true;});
+  }
+  watchPage(page);
   context.on('close', () => { stopped = true; });
   if (hosted) process.on('message', message => {
     if (message === 'focus') void page.bringToFront().catch(() => {});
@@ -372,6 +393,12 @@ async function main() {
       if (result) {
         await post('result', result);
         result = undefined;
+      }
+      // A Google account switch may open a new tab. Adopt only a Family tab
+      // whose visible account identity exactly matches the registered manager.
+      if(!isFamilyTab(page)||!await verifyManager(page,manager).catch(()=>false)){
+        const matching=await findVerifiedFamilyTab(context.pages().filter(p=>p!==page),manager);
+        if(matching){page=matching;watchPage(page);console.log('YOUTUBE_FAMILY_VERIFIED_TAB_SELECTED');}
       }
       const current = new URL(page.url());
       if (current.origin !== auth && !isFamilyTab(page)) {
@@ -406,8 +433,8 @@ async function main() {
             const ready=await prepareCancellationPage(page,manager,code=>console.log('YOUTUBE_FAMILY_CANCEL_'+code));
             outcome=ready?await cancelInvite(page,manager,job.email):failure('CANCEL_NAVIGATION_UNAVAILABLE');
           }else{
-            await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
-            outcome=job.action===undefined||job.action==='invite'?await invite(page,manager,job.email):failure('UNKNOWN_JOB_ACTION');
+            const ready=await prepareCancellationPage(page,manager,code=>console.log('YOUTUBE_FAMILY_INVITE_'+code));
+            outcome=!ready?failure('MANAGER_PAGE_UNAVAILABLE'):(job.action===undefined||job.action==='invite'?await invite(page,manager,job.email):failure('UNKNOWN_JOB_ACTION'));
           }
         } catch(error) {
           if(job.action==='cancel')console.log('YOUTUBE_FAMILY_CANCEL_JOB_'+(error?.name==='TimeoutError'?'TIMEOUT':'BROWSER_ERROR'));
@@ -436,4 +463,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
