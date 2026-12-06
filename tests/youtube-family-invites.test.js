@@ -155,6 +155,7 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  const live={id:'YTREAL',type:'family',items:[{id:'R',email:'real@example.test',status:'Pending Review'}]};data.youtubeRequests.push(live);
  await cmd('/invite real@example.test');assert.equal(data.youtubeFamilyInvites.at(-1).manager,'primary@example.test');
  assert.equal((await post('routing','primary@example.test')).primaryPending,true);
+ assert.deepEqual(await post('claim','test@example.test',{routingPrimary:'primary@example.test'}),{job:null});
  const realJob=(await post('claim','primary@example.test')).job;await post('result','primary@example.test',{...realJob,outcome:'sent'});
  assert.equal((await post('routing','primary@example.test')).primaryPending,false);
  data.resellers['12345']={active:true,creditAuthorized:true};
