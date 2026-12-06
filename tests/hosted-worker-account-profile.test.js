@@ -5,7 +5,7 @@ const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
-const { resolveAccountDirectory, workerIdentity, savedAccounts, accountInventory } = require('../hosted-worker/account-profile');
+const { resolveAccountDirectory, workerIdentity, savedAccounts, accountInventory, labelUnknownProfiles } = require('../hosted-worker/account-profile');
 
 function workerKey(stockId, email) {
   return 'cr1.' + Buffer.from(stockId + ':' + email).toString('base64url') + '.' + 'a'.repeat(43);
@@ -76,4 +76,13 @@ test('inventory includes legacy unkeyed profile directories and scoped active as
   const verified=accountInventory(root,{activeChrome:active,activeKey:workerKey('STK-0001','active@example.test'),activeVerified:true});
   assert.equal(verified.accounts[0].verifiedNow,true);
  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('unkeyed profiles show only exact current stock email association, not verified login',()=>{
+ const inventory={unidentified:[{label:'STK-0002',current:false},{label:'Base profile',current:false},{label:'STK-0003',current:false}]};
+ assert.deepEqual(labelUnknownProfiles(inventory,[{stockId:'STK-0002',email:'two@example.test'},{stockId:'STK-0005',email:'base@example.test'},{stockId:'STK-0003',email:'invalid'}]),[
+ {label:'STK-0002',current:false,stockId:'STK-0002',email:'two@example.test'},
+ {label:'Base profile',current:false,stockId:'STK-0005',email:'base@example.test'},
+ {label:'STK-0003',current:false,stockId:'STK-0003',email:null}
+ ]);
 });
