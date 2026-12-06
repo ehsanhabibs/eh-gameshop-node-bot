@@ -347,50 +347,118 @@ function inspectFamilyOverviewDom(main,manager){
     return {email,state:states.size===1?[...states][0]:'unknown'};
   });
 }
-async function inspectGroup(page,manager){
+// Locate only member detail cards on the verified Google Family overview.
+// Cards can contain a display name rather than an email. Do not use the
+// invitation/cancellation mutation workflow to discover members.
+function inspectMemberCardsDom(main,manager){
+  const selector='a,button,[role="link"],[role="button"],[tabindex="0"]';
+  const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[aria-hidden="true"],[hidden]');};
+  const emails=v=>[...new Set((String(v||'').toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[]))];
+  const nodes=[...main.querySelectorAll(selector)];
+  const cards=[];
+  for(let index=0;index<nodes.length;index++){
+    const el=nodes[index];if(!visible(el))continue;
+    const text=(el.innerText||'').trim(),label=(el.getAttribute('aria-label')||'').trim(),value=[text,label].filter(Boolean).join('\n');
+    if(!value||value.length>400||/family manager|send invitation|invite (?:a new|family member|someone)|add family member|remove|delete|cancel|resend|settings|learn more|help|manage family|leave family|create family/i.test(value))continue;
+    const addresses=emails(value);if(addresses.includes(manager)||addresses.length>1)continue;
+    const href=el.getAttribute('href');let detailHref='';
+    if(href){
+      try{const u=new URL(href,location.href),p=u.pathname.replace(/^\/u\/\d+(?=\/)/,'');
+        if(u.origin!=='https://myaccount.google.com'&&u.origin!=='https://families.google.com')continue;
+        if(!/^\/famil(?:y|ies)(?:\/|$)/i.test(p)||/invite|remove|delete|cancel|leave|settings|create/i.test(p))continue;
+        if(p.replace(/\/$/,'')==='/family/details'&&!u.searchParams.has('memberId')&&!u.searchParams.has('member'))continue;
+        detailHref=u.href;
+      }catch{continue;}
+    }
+    const memberMarker=/(?:^|\n)\s*(?:family member|member|parent|child|invited|invitation sent|invitation pending|pending invitation|not yet accepted|member since\b[^\n]*)\s*(?:\n|$)/i.test(value);
+    if(!detailHref&&!memberMarker&&!addresses.length)continue;
+    cards.push({index,key:detailHref||value,email:addresses[0]||'',state:'unknown'});
+  }
+  // Nested controls for the same card must not cause duplicate clicks.
+  return cards.filter((c,i)=>!cards.some((d,j)=>j!==i&&nodes[c.index].contains(nodes[d.index])&&(c.key===d.key||c.email&&c.email===d.email)));
+}
+function classifyMemberDetail(text,hasCancel,hasRemove){
+  const pending=hasCancel||/(?:^|\n)\s*(?:invited|invitation (?:sent|pending)|pending invitation|not yet accepted)(?:\s+(?:on|since)\b[^\n]*)?\s*(?:\n|$)/i.test(text);
+  const joined=hasRemove||/(?:^|\n)\s*(?:family member|member|parent|child|member of your family group|joined your family group|member since\b[^\n]*|joined on\b[^\n]*)\s*(?:\n|$)/i.test(text);
+  return pending===joined?'unknown':pending?'invited':'joined';
+}
+async function inspectGroup(page,manager,report=async()=>{}){
+  const notify=async(stage,current,total)=>{try{await report(stage,current,total);}catch{}};
   if(!await verifyManager(page,manager))return failure('MANAGER_NOT_VERIFIED');
   const url=familyOverviewUrl(page);
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:20000});
-  if(!isFamilyOverview(page)||!await verifyManager(page,manager))return failure('MANAGER_NOT_VERIFIED');
   const main=page.locator('main, [role="main"]').filter({visible:true});
-  if(await main.count()!==1)return failure('GROUP_OVERVIEW_UNAVAILABLE');
-  await main.getByText(/^family manager$/i,{exact:true}).first().waitFor({timeout:7000});
-  if(await main.getByText(/^family manager$/i,{exact:true}).filter({visible:true}).count()!==1||await page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true}).count())return failure('GROUP_OVERVIEW_UNAVAILABLE');
+  const openOverview=async()=>{
+    await page.goto(url,{waitUntil:'domcontentloaded',timeout:12000});
+    if(!isFamilyOverview(page)||!await verifyManager(page,manager)||await main.count()!==1)return false;
+    await main.getByText(/^family manager$/i,{exact:true}).first().waitFor({timeout:7000});
+    return await main.getByText(/^family manager$/i,{exact:true}).filter({visible:true}).count()===1&&
+      !await page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true}).count();
+  };
+  await notify('opening');
+  if(!await openOverview())return failure('GROUP_OVERVIEW_UNAVAILABLE');
   const capacity=await readFamilyCapacity(page,manager);
-  const members=await main.evaluate(inspectFamilyOverviewDom,manager,{timeout:4000});
-  if(members.length>5||!await verifyManager(page,manager))return failure('GROUP_OVERVIEW_AMBIGUOUS');
-  // If overview does not explicitly distinguish a row, inspect only that
-  // recipient's verified detail. Never click cancel/remove or other mutation.
-  for(const m of members.filter(m=>m.state==='unknown')){
+  const initial=await main.evaluate(inspectFamilyOverviewDom,manager,{timeout:4000});
+  const cards=await main.evaluate(inspectMemberCardsDom,manager,{timeout:4000});
+  if(initial.length>5||cards.length>5||!await verifyManager(page,manager))return failure('GROUP_OVERVIEW_AMBIGUOUS');
+  const signature=rows=>JSON.stringify(rows.map(c=>c.key).sort());
+  const members=new Map(initial.map(m=>[m.email,m]));
+  const selector='a,button,[role="link"],[role="button"],[tabindex="0"]';
+  await notify('overview');
+  for(let i=0;i<cards.length;i++){
+    const card=cards[i];
+    await notify('member',i+1,cards.length);
     try{
-      if(!isFamilyOverview(page))await page.goto(url,{waitUntil:'domcontentloaded',timeout:10000});
-      if(!await verifyManager(page,manager)||!await openCancellationTarget(page,manager,m.email))continue;
-      const address=page.getByText(m.email,{exact:true}).filter({visible:true});
-      const dialog=page.getByRole('dialog').filter({has:address,visible:true});
-      const detail=page.locator('main, [role="main"]').filter({has:address,visible:true});
-      if(!await verifyManager(page,manager)||await address.count()!==1)continue;
-      const scope=await dialog.count()===1?dialog:await detail.count()===1?detail:null;
+      if(!isFamilyOverview(page)||!await verifyManager(page,manager))return failure('MANAGER_NOT_VERIFIED');
+      const fresh=await main.evaluate(inspectMemberCardsDom,manager,{timeout:4000});
+      if(signature(fresh)!==signature(cards))return failure('GROUP_CHANGED_DURING_CHECK');
+      const match=fresh.filter(c=>c.key===card.key);
+      if(match.length!==1)continue;
+      const target=main.locator(selector).nth(match[0].index);
+      if(!await target.isVisible()||!await target.isEnabled())continue;
+      await target.click({trial:true,timeout:2500});
+      const recheck=await main.evaluate(inspectMemberCardsDom,manager,{timeout:4000});
+      if(!await verifyManager(page,manager)||!recheck.some(c=>c.index===match[0].index&&c.key===card.key))continue;
+      await target.click({timeout:5000});
+      // Wait for a real detail scope, not the still-visible overview.
+      const dialogs=page.getByRole('dialog').filter({visible:true});
+      for(let attempt=0;attempt<12;attempt++){
+        if(await dialogs.count()===1||!isFamilyOverview(page))break;
+        await delay(250);
+      }
+      if(!trustedFamilyPage(page)||!await verifyManager(page,manager))continue;
+      const scope=await dialogs.count()===1?dialogs:!isFamilyOverview(page)&&isFamilyTab(page)&&await main.count()===1?main:null;
       if(!scope)continue;
-      const txt=await scope.innerText();
-      const emails=[...new Set(txt.toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[])].filter(e=>e!==manager);
-      if(emails.length!==1||emails[0]!==m.email)continue;
-      const cancel=scope.getByRole('button',{name:/^cancel (?:the )?invit(?:e|ation)$/i}).or(scope.getByRole('link',{name:/^cancel (?:the )?invit(?:e|ation)$/i})).filter({visible:true});
-      const joined=scope.getByText(/^(?:family member|member of your family group|joined your family group|parent|child)$/i,{exact:true}).filter({visible:true});
-      if(await cancel.count()===1)m.state='invited';
-      else if(await joined.count()===1)m.state='joined';
+      const addressPattern=/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g;
+      let txt='',addresses=[];
+      for(let attempt=0;attempt<8;attempt++){
+        txt=await scope.innerText({timeout:3000});
+        addresses=[...new Set(txt.toLowerCase().match(addressPattern)||[])].filter(e=>e!==manager);
+        if(addresses.length===1)break;
+        await delay(250);
+      }
+      if(addresses.length!==1||card.email&&addresses[0]!==card.email||!await verifyManager(page,manager))continue;
+      const control=pattern=>scope.getByRole('button',{name:pattern}).or(scope.getByRole('link',{name:pattern})).filter({visible:true});
+      const cancel=await control(/^cancel (?:the )?(?:invitation|invite)$/i).count()===1;
+      const remove=await control(/^remove (?:this |the )?(?:family )?member$/i).count()===1;
+      const email=addresses[0],state=classifyMemberDetail(txt,cancel,remove);
+      const prior=members.get(email);
+      // Conflicting evidence is not a verified state.
+      members.set(email,{email,state:state==='unknown'?prior?.state||'unknown':prior?.state&&prior.state!=='unknown'&&prior.state!==state?'unknown':state});
     }catch{}finally{
-      if(await verifyManager(page,manager).catch(()=>false))await page.goto(url,{waitUntil:'domcontentloaded',timeout:10000}).catch(()=>{});
+      if(await verifyManager(page,manager).catch(()=>false))await openOverview().catch(()=>false);
     }
   }
+  await notify('finalizing');
   if(!isFamilyOverview(page)||!await verifyManager(page,manager))return failure('MANAGER_NOT_VERIFIED');
-  // Revalidate identities after detail navigation; if group changed, do not publish mixed snapshot.
-  const after=await main.evaluate(inspectFamilyOverviewDom,manager,{timeout:4000});
-  if(JSON.stringify(after.map(x=>x.email).sort())!==JSON.stringify(members.map(x=>x.email).sort()))return failure('GROUP_CHANGED_DURING_CHECK');
+  const after=await main.evaluate(inspectMemberCardsDom,manager,{timeout:4000});
+  const afterEmails=await main.evaluate(inspectFamilyOverviewDom,manager,{timeout:4000});
   const finalCapacity=await readFamilyCapacity(page,manager);
-  if((capacity?.free??null)!==(finalCapacity?.free??null))return failure('GROUP_CHANGED_DURING_CHECK');
-  console.log('YOUTUBE_FAMILY_GROUP_INSPECTED '+JSON.stringify({members:members.length,free:finalCapacity?.free??null,unknown:members.filter(m=>m.state==='unknown').length}));
-  const free=finalCapacity?.free??(members.length===5&&members.every(m=>m.state!=='unknown')?0:null);
-  return {outcome:'inspected',snapshot:{members,free}};
+  if(signature(after)!==signature(cards)||JSON.stringify(afterEmails.map(x=>x.email).sort())!==JSON.stringify(initial.map(x=>x.email).sort())||(capacity?.free??null)!==(finalCapacity?.free??null))return failure('GROUP_CHANGED_DURING_CHECK');
+  const result=[...members.values()];
+  const free=finalCapacity?.free??(result.length===5&&result.every(m=>m.state!=='unknown')?0:null);
+  if(result.length>5||free!==null&&result.length>5-free)return failure('GROUP_OVERVIEW_AMBIGUOUS');
+  console.log('YOUTUBE_FAMILY_GROUP_INSPECTED '+JSON.stringify({members:result.length,free,unknown:result.filter(m=>m.state==='unknown').length}));
+  return {outcome:'inspected',snapshot:{members:result,free}};
 }
 async function verifyCancellationOnOverview(page, manager, recipient, before) {
   if (!before?.verified || before.recipientCount !== 1 || !Number.isInteger(before.slots) || before.slots >= 5) return false;
@@ -649,7 +717,9 @@ async function main() {
         let outcome;
         try {
           if(job.action==='inspect'){
-            outcome=await inspectGroup(page,manager);
+            outcome=await inspectGroup(page,manager,async(stage,current,total)=>{
+              try{await post('progress',{id:job.id,claim:job.claim,stage,current,total});}catch{}
+            });
           }else if(job.action==='cancel'){
             const ready=await prepareCancellationPage(page,manager,code=>console.log('YOUTUBE_FAMILY_CANCEL_'+code));
             outcome=ready?await cancelInvite(page,manager,job.email):failure('CANCEL_NAVIGATION_UNAVAILABLE');
@@ -692,4 +762,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { inspectFamilyOverviewDom, inspectGroup, inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { inspectFamilyOverviewDom, inspectMemberCardsDom, classifyMemberDetail, inspectGroup, inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
