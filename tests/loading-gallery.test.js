@@ -128,7 +128,7 @@ test('circular arrow choices are runnable and separate from native button animat
  }
 });
 test('each live font and color style reveals steps with separate completion frames and final result',async()=>{
- const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,27);
+ const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,28);
  for(const [key,style] of styles){
   const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
@@ -320,4 +320,33 @@ test('action-only variants leave header and progress outside and offer Unicode f
  assert.match(cell,/<\/p><table bordered><tr><td><code>/);
  assert.doesNotMatch(cell,/<pre>/);
  assert.equal((cell.match(/<td>/g)||[]).length,1);
+});
+
+test('unified copy block stays five rows and only final success uses diff plus',()=>{
+ for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  const html=renderLiveType(f,LIVE_TYPE_STYLES.ab,frame);
+  const lines=html.match(/<pre><code class="language-diff">([\s\S]*?)<\/code><\/pre>/)[1].split('\n');
+  assert.equal((html.match(/<pre>/g)||[]).length,1);
+  assert.equal(lines.length,5);
+  assert.equal(lines.filter(l=>l.startsWith('+ ')).length,frame.done===5?1:0);
+ }
+});
+test('lab cleans only its own screens and remembers tested vs selected across menus',async()=>{
+ let handler,regexp,command,mid=10;const data={},calls=[],replies=[];let saves=0;
+ registerLoadingGallery({command(n,f){command=f},action(r,f){regexp=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{saves++},sleep:async()=>{},cleanup:true});
+ const ctx={chat:{type:'private',id:123},from:{id:123},reply:async(text,extra)=>{const msg={message_id:++mid,reply_markup:extra.reply_markup};replies.push({text,extra,msg});return msg;},answerCbQuery:async()=>{},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});return true;}}};
+ const action=async(value,msg)=>handler({...ctx,callbackQuery:msg?{message:msg}:undefined,match:value.match(regexp)});
+ await command(ctx);
+ await action('lg:typelist:y',replies.at(-1).msg);
+ await action('lg:typerun:y:ab',replies.at(-1).msg);
+ assert.deepEqual(data.loadingLabTested['123'],['typerun:y:ab']);
+ assert.equal((data.loadingLabSelections['123']||[]).length,0);
+ await action('lg:typelist:y',replies.at(-1).msg);
+ assert.ok(replies.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:typerun:y:ab'&&b.text.startsWith('✓ ')));
+ await action('lg:pick:typerun:y:ab');
+ await action('lg:typelist:y',replies.at(-1).msg);
+ assert.ok(replies.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:typerun:y:ab'&&b.text.startsWith('★ ')));
+ assert.equal(saves,2);
+ const deleted=calls.filter(c=>c.method==='deleteMessage').map(c=>c.payload.message_id);
+ assert.deepEqual([...new Set(deleted)],[11,12,13,14]);
 });
