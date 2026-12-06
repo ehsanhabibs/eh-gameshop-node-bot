@@ -225,3 +225,24 @@ test('python lifecycle changes running Unicode bold to comments and only final r
  }
  const h=harness();await h.action('lg:typerun:y:p');assert.match(h.calls.at(-1).payload.text,/language-python/);
 });
+
+test('live text styles vary all eleven bars and distinct spinner/bar pairings without changing text lifecycle',()=>{
+ const styles=Object.values(LIVE_TYPE_STYLES);
+ assert.equal(new Set(styles.map(s=>s.barIndex)).size,BARS.length);
+ assert.equal(new Set(styles.map(s=>s.barIndex+':'+s.spinner)).size,styles.length);
+ assert.ok(styles.filter(s=>s.spinner==='arc').length>=3);
+ for(const f of Object.values(FLOWS))for(const style of styles){
+  const b=BARS[style.barIndex],symbols=STEP_SPINNERS[style.spinner];
+  assert.ok(b&&symbols.length>=2);
+  const frames=refinedFrames(f,{reveal:true});
+  let previous=null;
+  for(const frame of frames){
+   const html=renderLiveType(f,style,frame);
+   const expected=b[1].repeat(frame.done*2)+b[2].repeat(10-frame.done*2);
+   assert.ok(html.includes('<code>'+expected+'</code>'));
+   if(frame.running!==null)assert.ok(html.includes(symbols[frame.arc%symbols.length]));
+   assert.notEqual(html,previous,'successive edits must change message text');
+   previous=html;
+  }
+ }
+});
