@@ -241,7 +241,7 @@ test('Family group and bulk screens emit native rich tables with supported butto
  await cmd('/invite');await click(last.reply_markup.inline_keyboard[0][0]);
  const overview=calls.at(-1).payload.rich_message.blocks;
  assert.equal(overview.find(b=>b.type==='table').cells[0].length,3);
- assert.match(JSON.stringify(overview),/BDT/);
+ assert.match(JSON.stringify(overview),/🇧🇩/);
  const managerLink=overview.flatMap(b=>Array.isArray(b.text)?b.text:[]).find(t=>t?.button?.text==='primary@example.test').button;
  assert.equal(managerLink.style,'link');
  await click(managerLink);
@@ -249,12 +249,29 @@ test('Family group and bulk screens emit native rich tables with supported butto
  const tables=blocks.filter(b=>b.type==='table');
  assert.equal(tables[0].cells[0].length,3);
  assert.equal(tables[0].cells[0][0].text[2].button.style,'success');
- assert.equal(tables[1].cells[2][1].text.button.style,'primary');
- assert.equal(tables[1].cells[1][1].text.button.disabled.constructor,Object);
+ assert.equal(tables[1].is_bordered,undefined);
+ assert.equal(tables[1].cells[0][1].align,'right');
+ assert.equal(tables[2].cells[0][1].text.button.style,'primary');
+ assert.equal(tables[1].cells[0][1].text.button.disabled.constructor,Object);
+ assert.equal(blocks.filter(b=>b.type==='divider').length,2);
+ for(const cell of tables[0].cells[0]){
+   assert.ok(cell.text[2].button.callback_data);
+   assert.equal(cell.text[2].button.disabled,undefined);
+ }
+ assert.match(JSON.stringify(blocks),/GOOGLE VERIFIED/);
+ await click(tables[0].cells[0][1].text[2].button);
+ const filtered=calls.at(-1).payload.rich_message.blocks;
+ assert.match(JSON.stringify(filtered),/pending@example.test/);
+ assert.doesNotMatch(JSON.stringify(filtered),/member@example.test/);
+ await click(tables[0].cells[0][2].text[2].button);
+ assert.match(JSON.stringify(calls.at(-1).payload.rich_message.blocks),/3 available slots/);
  const detailNav=blocks.flatMap(b=>Array.isArray(b.text)?b.text:[]).filter(t=>t?.button).map(t=>t.button);
  await click(detailNav.find(b=>b.text.includes('Check Google')));
  const loading=calls.at(-1).payload.rich_message.blocks;
  assert.match(JSON.stringify(loading),/Waiting for Google Worker/);
+ assert.match(JSON.stringify(loading),/CHECKING GOOGLE/);
+ assert.match(JSON.stringify(loading),/STEP 0\/4/);
+ assert.match(JSON.stringify(loading),/▱▱▱▱/);
  assert.doesNotMatch(JSON.stringify(loading),/View result/);
  const refresh=(await post('claim',{supportsInspect:true})).job;
  assert.deepEqual(await post('progress',{...refresh,stage:'member',current:2,total:4}),{ok:true});
