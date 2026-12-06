@@ -63,9 +63,29 @@ function resolveAccountDirectory(volume, stockId, selectionKey = '') {
   return stockId === 'STK-0005' ? volume : join(volume, 'accounts', stockId);
 }
 
+// Read only worker identity and verification metadata, never cookies or passwords.
+function savedAccounts(volume) {
+  const byEmail = new Map();
+  for (const directory of accountDirectories(volume)) {
+    try {
+      const identity = workerIdentity(readWorkerKey(directory));
+      if (!identity || !statSync(join(directory, 'chrome')).isDirectory()) continue;
+      let verifiedAt = 0;
+      try {
+        const record = JSON.parse(readFileSync(join(directory, 'home', 'crunchyroll-last-verified'), 'utf8'));
+        if (record.email === identity.email && Number.isFinite(record.at) && record.at > 0 && record.at <= Date.now()) verifiedAt = record.at;
+      } catch {}
+      const row = { ...identity, verifiedAt, modifiedAt: modifiedAt(directory) };
+      const prior = byEmail.get(identity.email);
+      if (!prior || row.verifiedAt > prior.verifiedAt || (row.verifiedAt === prior.verifiedAt && row.modifiedAt > prior.modifiedAt)) byEmail.set(identity.email, row);
+    } catch {}
+  }
+  return [...byEmail.values()].sort((a,b)=>a.email.localeCompare(b.email)).map(({modifiedAt,...row})=>row);
+}
+
 if (require.main === module) {
   const [volume, stockId, selectionKey = ''] = process.argv.slice(2);
   process.stdout.write(resolveAccountDirectory(volume, stockId, selectionKey));
 }
 
-module.exports = { resolveAccountDirectory, workerIdentity };
+module.exports = { resolveAccountDirectory, workerIdentity, savedAccounts };
