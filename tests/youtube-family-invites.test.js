@@ -254,29 +254,32 @@ test('Family group and bulk screens emit native rich tables with supported butto
  assert.equal(tables[2].cells[0][1].text.button.style,'primary');
  assert.equal(tables[1].cells[0][1].text.button.disabled.constructor,Object);
  assert.equal(blocks.filter(b=>b.type==='divider').length,2);
- for(const cell of tables[0].cells[0]){
+ for(const cell of tables[0].cells[0].slice(0,2)){
    assert.ok(cell.text[2].button.callback_data);
    assert.equal(cell.text[2].button.disabled,undefined);
  }
+ assert.equal(tables[0].cells[0][2].text[2].button.callback_data,undefined);
+ assert.deepEqual(tables[0].cells[0][2].text[2].button.disabled,{});
  assert.match(JSON.stringify(blocks),/GOOGLE VERIFIED/);
  await click(tables[0].cells[0][1].text[2].button);
  const filtered=calls.at(-1).payload.rich_message.blocks;
  assert.match(JSON.stringify(filtered),/pending@example.test/);
  assert.doesNotMatch(JSON.stringify(filtered),/member@example.test/);
- await click(tables[0].cells[0][2].text[2].button);
- assert.match(JSON.stringify(calls.at(-1).payload.rich_message.blocks),/3 available slots/);
+
  const detailNav=blocks.flatMap(b=>Array.isArray(b.text)?b.text:[]).filter(t=>t?.button).map(t=>t.button);
  await click(detailNav.find(b=>b.text.includes('Check Google')));
  const loading=calls.at(-1).payload.rich_message.blocks;
  assert.match(JSON.stringify(loading),/Waiting for Google Worker/);
- assert.match(JSON.stringify(loading),/CHECKING GOOGLE/);
+ assert.match(JSON.stringify(loading),/Checking Google/);
  assert.match(JSON.stringify(loading),/STEP 0\/4/);
- assert.match(JSON.stringify(loading),/▱▱▱▱/);
+ assert.match(JSON.stringify(loading),/⬜⬜⬜⬜/);
  assert.doesNotMatch(JSON.stringify(loading),/View result/);
  const refresh=(await post('claim',{supportsInspect:true})).job;
+ assert.equal(data.youtubeFamilyManagers[0].groupInspection.id,refresh.id);
  assert.deepEqual(await post('progress',{...refresh,stage:'member',current:2,total:4}),{ok:true});
  assert.equal(await post('progress',{...refresh,stage:'member',current:6,total:4}),400);
  await post('result',{...refresh,outcome:'inspected',snapshot:{free:3,members:[{email:'member@example.test',state:'joined'},{email:'pending@example.test',state:'invited'}]}});
+ assert.equal(data.youtubeFamilyManagers[0].groupInspection,undefined);
  await cmd('/invite');await click(last.reply_markup.inline_keyboard[1][0]);
  const bulk=calls.at(-1).payload.rich_message.blocks;
  const cell=bulk.find(b=>b.type==='table').cells[0][1].text.button;
