@@ -95,10 +95,10 @@ test('admin can arm exactly one existing sandbox order and status exposes worker
 test('repeat mode isolates test manager, excludes backlog and lets verified cancellation unlock a fresh test',async()=>{
  const sandbox=require('../lib/sandbox-reseller'),token='test-family-worker-token-for-regression';
  const previous=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
- const commands=new Map(),routes=new Map(),actions=new Map(),notices=[],edits=[];let api;
+ const commands=new Map(),routes=new Map(),actions=new Map(),notices=[],edits=[],progress=[];let api;
  const data={youtubeRequests:[],resellers:{[sandbox.UID]:{active:true,creditAuthorized:true}},ledger:[]};
  const make=(id,email,createdAt)=>{const o={id,type:'family',sandbox:true,isTest:true,resellerId:sandbox.UID,customerId:sandbox.UID,source:'reseller_telegram',price:100,status:'Pending Review',createdAt,items:[{id:id+'-1',email,status:'Pending Review'}]};data.youtubeRequests.push(o);data.ledger.push({orderId:id,resellerId:sandbox.UID,type:'SALE_DUE',debit:100,sandbox:true,isTest:true});return o;};
- try{api=mount({data,requireAdmin:async ctx=>ctx.from.id===1,save:async()=>{},updateParent:o=>{o.status='Completed'},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),action:(r,h)=>actions.set(r,h),telegram:{sendMessage:async(...v)=>notices.push(v),editMessageText:async(...v)=>edits.push(v)}}});}finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
+ try{api=mount({data,requireAdmin:async ctx=>ctx.from.id===1,save:async()=>{},updateParent:o=>{o.status='Completed'},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),action:(r,h)=>actions.set(r,h),telegram:{sendMessage:async(...v)=>notices.push(v),editMessageText:async(...v)=>edits.push(v),callApi:async(method,payload)=>{progress.push({method,payload});return {message_id:100+progress.length};}}}});}finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
  const cmd=async(text)=>{let r;await commands.get(text.split(' ')[0].slice(1))({from:{id:1},chat:{id:1,type:'private'},message:{text},reply:async x=>{r=x}});return r;};
  const post=async(route,manager,body={})=>{let r;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(x){r=x},sendStatus(x){r=x}});return r;};
  await cmd('/invitemanager primary@example.test 0');await cmd('/invitemanager test@example.test 0 test');
@@ -106,6 +106,7 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  const policy=data.resellers[sandbox.UID].youtubeFamilyLiveTest;
  make('YTOLD','old@example.test','2020-01-01T00:00:00Z');
  const one=make('YT-NEW','one@example.test',new Date(policy.since+1).toISOString());one.deliveryMode=api.classifyOrder(one);one.telegramMessages=[{chatId:1,messageId:7,kind:'youtube_admin_request'}];assert.equal(one.deliveryMode,'Auto');
+ await api.startOrderProgress(one);assert.equal(progress.length,1);assert.equal(progress[0].method,'sendRichMessage');assert.ok(JSON.stringify(progress[0].payload).includes('Waiting for family worker'));
  assert.equal((await post('status','primary@example.test')).pending,false);
  const {job}=await post('claim','test@example.test');assert.equal(job.email,'one@example.test');
  assert.equal(await post('progress','primary@example.test',{...job,stage:'prepared'}),409);
@@ -124,6 +125,7 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  for(const o of more)o.deliveryMode=api.classifyOrder(o);
  await post('status','test@example.test');assert.equal(data.youtubeFamilyInvites.filter(j=>j.manager==='test@example.test'&&['sent','queued','sending'].includes(j.state)).length,5);
  assert.equal(data.youtubeFamilyInvites.some(j=>j.orderId===more[4].id),false);
+ await api.startOrderProgress(more[4]);assert.ok(progress.some(x=>x.method==='sendRichMessage'&&JSON.stringify(x.payload).includes('Waiting for available slot')));
  for(let i=0;i<4;i++){const {job}=await post('claim','test@example.test');assert.ok(job);await post('result','test@example.test',{...job,outcome:'sent'});}
  assert.equal((await post('claim','test@example.test')).job,null);
  await cmd('/invitecancel two@example.test YT-NEW2');const nextCancel=(await post('claim','test@example.test',{supportsCancel:true})).job;await post('result','test@example.test',{...nextCancel,outcome:'cancelled'});

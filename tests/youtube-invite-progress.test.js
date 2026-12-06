@@ -17,3 +17,5 @@ test('customer-facing invitation progress reveals only the active and finished s
  assert.match(JSON.stringify(renderInviteProgress(job,'review')),/Verification required/);
  assert.doesNotMatch(JSON.stringify(renderInviteProgress(job,'cancelled')),/LIVE TEST|Sandbox/);
 });
+
+test('full-slot waiting screen is honest and starts at zero percent',()=>{const rich=renderInviteProgress({createdAt:1000,waiting:'slot'},'waiting',2000);const json=JSON.stringify(rich);assert.match(json,/Waiting for available slot/);assert.match(json,/"text":"0%"/);assert.doesNotMatch(json,/Sending family invitation|Invitation successfully sent/);});
