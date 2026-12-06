@@ -129,6 +129,12 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.deepEqual((await call('desktop-access', { action: 'select', ticket: opened.admin, email: account.email }, '', bridge)).body,
       { stockId: account.id, key: scoped });
     assert.equal((await call('desktop-access', { action: 'select', ticket: grant, email: account.email }, '', bridge)).code, 401);
+    const inventory = {action:'inventory',ticket:opened.admin,stockIds:[account.id,account.id,'STK-9999']};
+    assert.deepEqual((await call('desktop-access',inventory,'',bridge)).body,{accounts:[{stockId:account.id,email:account.email}]});
+    assert.equal((await call('desktop-access',inventory,'','wrong-bridge')).code,403);
+    assert.equal((await call('desktop-access',{...inventory,ticket:grant},'',bridge)).code,401);
+    assert.equal((await call('desktop-access',{...inventory,stockIds:['invalid']},'',bridge)).code,400);
+    assert.equal((await call('desktop-access',{...inventory,stockIds:Array(101).fill(account.id)},'',bridge)).code,400);
     assert.equal((await call('session-login', { email: account.email }, scoped)).code, 403);
     assert.equal((await call('session-login', { email: 'other@example.test' }, scoped, bridge)).code, 404);
     account.password = 'updated-fixture-password';
