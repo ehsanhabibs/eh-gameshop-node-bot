@@ -3,6 +3,7 @@
 const { lstatSync, mkdirSync, readlinkSync, readdirSync, rmSync, statfsSync, symlinkSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 const { tmpdir } = require('node:os');
+const { execFile } = require('node:child_process');
 
 const caches = ['Cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'GrShaderCache',
   'GraphiteDawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'DawnCache', 'WebGPUCache', 'Media Cache'];
@@ -87,6 +88,21 @@ function redirectBrowserCaches(chrome, temporary) {
   }
 }
 
+// Read only directory sizes, not browser content. Do not follow symlinks.
+async function profileStorageUsage(volume, run = execFile) {
+  const roots = [{ label: 'Base profile', path: join(volume, 'chrome') }];
+  const accounts = join(volume, 'accounts');
+  if (directoryExists(accounts)) for (const entry of readdirSync(accounts, { withFileTypes: true })) {
+    if (entry.isDirectory() && /^STK-\d{4}$/.test(entry.name)) roots.push({label:entry.name,path:join(accounts,entry.name,'chrome')});
+  }
+  const available = roots.filter(r=>directoryExists(r.path));
+  if (!available.length) return [];
+  return new Promise(resolve=>run('du',['-smx','--',...available.map(r=>r.path)],{timeout:4000,maxBuffer:128*1024},(err,stdout)=>{
+    if (err) return resolve(null);
+    const sizes = new Map(String(stdout).trim().split('\n').map(line=>{const [size,path]=line.split('\t');return [path,Number(size)];}));
+    resolve(available.filter(r=>Number.isFinite(sizes.get(r.path))).map(r=>({label:r.label,miB:sizes.get(r.path)})).sort((a,b)=>b.miB-a.miB));
+  }));
+}
 function browserStorage(volume, stat = statfsSync) {
   try {
     const { blocks, bavail, bsize } = stat(volume);
@@ -110,4 +126,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches };
+module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches, profileStorageUsage };
