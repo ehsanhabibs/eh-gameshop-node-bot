@@ -129,7 +129,26 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  for(let i=0;i<4;i++){const {job}=await post('claim','test@example.test');assert.ok(job);await post('result','test@example.test',{...job,outcome:'sent'});}
  assert.equal((await post('claim','test@example.test')).job,null);
  await cmd('/invitecancel two@example.test YT-NEW2');const nextCancel=(await post('claim','test@example.test',{supportsCancel:true})).job;await post('result','test@example.test',{...nextCancel,outcome:'cancelled'});
- assert.equal((await post('claim','test@example.test')).job.email,'cap4@example.test');
+ const last=(await post('claim','test@example.test')).job;assert.equal(last.email,'cap4@example.test');
+ await post('result','test@example.test',{...last,outcome:'sent'});
+ const testManager=data.youtubeFamilyManagers.find(m=>m.email==='test@example.test');
+ // Simulate a stale registration baseline (one extra slot). All five
+ // tracked invites are visible, so the verified count repairs the baseline.
+ testManager.initialUsed=1;
+ const visible=data.youtubeFamilyInvites.filter(j=>j.manager===testManager.email&&j.state==='sent').map(j=>j.email);
+ assert.equal(visible.length,5);
+ await post('claim','test@example.test',{capacity:{free:0,emails:visible}});
+ assert.equal(testManager.initialUsed,0);
+ // A missing tracked recipient is not enough evidence to release it.
+ await post('claim','test@example.test',{capacity:{free:1,emails:visible.slice(1)}});
+ assert.equal(data.youtubeFamilyInvites.filter(j=>j.manager===testManager.email&&j.state==='sent').length,5);
+ await cmd('/invitecancel cap4@example.test '+more[4].id);
+ const againCancel=(await post('claim','test@example.test',{supportsCancel:true})).job;
+ await post('result','test@example.test',{...againCancel,outcome:'cancelled'});
+ const repeat=make('YT-REPEAT','cap4@example.test',new Date(policy.since+2).toISOString());
+ repeat.deliveryMode=api.classifyOrder(repeat);
+ const again=(await post('claim','test@example.test')).job;
+ assert.equal(again.email,'cap4@example.test');
  assert.ok(edits.some(v=>v[3].includes('Mode: AUTO')&&v[3].includes('DELIVERY COMPLETED · 1/1')));
  const live={id:'YTREAL',type:'family',items:[{id:'R',email:'real@example.test',status:'Pending Review'}]};data.youtubeRequests.push(live);
  await cmd('/invite real@example.test');assert.equal(data.youtubeFamilyInvites.at(-1).manager,'primary@example.test');
