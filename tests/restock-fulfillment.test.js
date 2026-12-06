@@ -39,3 +39,25 @@ test('uncertain send stays reserved and never gets a second automatic delivery',
  const first=await q.fulfill(x.data,o,x.deps);assert.equal(first.length,1);assert.equal(first[0].delivered,false);
  assert.equal((await q.fulfill(x.data,o,x.deps)).length,0);assert.equal(o.items[0].stockId,'first');assert.equal(x.data.ledger.length,1);
 });
+
+test('reactivated expired Amazon Prime profile is immediately eligible for an existing waiting order',async()=>{
+ const domain=require('../lib/domain'),customer=require('../lib/customer-delivery');
+ const x=setup(),o=x.order('pending','2026-12-06T01:00:00Z');
+ const st=x.stock('reactivated','Prime','2027-01-06'),p=st.profiles[0];
+ Object.assign(p,{customerId:'654321',customerLinked:true,customerExpiry:'2026-12-05',resellerId:'654321',assignedOrderItemId:'old-item',status:'Expired'});
+ st.status='Fully Allocated';
+ assert.equal(q.choice(x.data,o,o.items[0],today()),null);
+ domain.reactivateExpiredProfile(st,p.id,{by:'admin',now:'2026-12-06T12:00:00+06:00',data:x.data});
+ assert.equal(p.status,'Available');assert.equal(p.history.length,1);
+ assert.equal(q.choice(x.data,o,o.items[0],today()).profile,p);
+ let sent=0;
+ const results=await q.fulfill(x.data,o,{today,assign:async(o,i,s,p)=>customer.assign(o,i,s,p,today()),deliver:async(o,i)=>{assert.equal(customer.recipient(o,i),o.resellerId);assert.equal(customer.stockError(o,i,st,p,today()),'');sent++;domain.markResellerDeliverySuccess(o,i,p,st);}});
+ assert.equal(results[0].delivered,true);assert.equal(sent,1);assert.equal(o.status,'Completed');assert.equal(o.items[0].stockProfileId,p.id);assert.equal(x.data.ledger.length,1);
+ assert.equal((await q.fulfill(x.data,o,x.deps)).length,0);
+});
+test('reactivation and startup both invoke the pending delivery queue after persistence',()=>{
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','index.js'),'utf8');
+ assert.match(source,/domain\.reactivateExpiredProfile\(st,ctx\.match\[2\],[^\n]*?await saveData\(\{strict:true\}\);await stockBecameAvailable\(\)/);
+ assert.match(source,/domain\.reactivateExpiredProfile\(st,p\.id,[^\n]*?await saveData\(\{strict:true\}\);await stockBecameAvailable\(\)/);
+ assert.match(source,/await stockBecameAvailable\(\);\s*setInterval\(\(\)=>stockBecameAvailable/);
+});

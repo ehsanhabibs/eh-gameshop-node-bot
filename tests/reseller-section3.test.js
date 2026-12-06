@@ -80,7 +80,11 @@ test('Telegram reseller auto delivery sends the Rich Message to the prepared res
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','index.js'),'utf8');
  assert.match(source,/sendPreviewMessage\(recipient,rendered\)/);
  assert.doesNotMatch(source,/sendPreviewMessage\(resellerRecipient,rendered\)/);
- assert.match(source,/const \{item,stock,profile,recipient\}=row/);
+ assert.match(source,/assign:\(o,i,st,p\)=>assignFulfillment\(o,i,st,p,'auto-restock'\)/);
+ assert.match(source,/deliver:\(o,i\)=>deliverFulfillment\(o,i,'auto-restock'\)/);
+ assert.match(source,/recipient=customerDelivery\.recipient\(o,item\)/);
+ const queue=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','lib','restock-fulfillment.js'),'utf8');
+ assert.match(queue,/delivery\.recipient\(order,item\)===String\(order\.resellerId\)/);
 });
 
 test('Telegram reseller shop contains four equal-style product choices and YouTube Family quantity/email flow',()=>{

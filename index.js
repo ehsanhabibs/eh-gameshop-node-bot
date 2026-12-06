@@ -1405,6 +1405,7 @@ async function fulfillWaitingProfiles(order){
   onError:(o,i,e)=>console.error('Reseller stock delivery requires review:',o.id,i.id,String(e.message||e).slice(0,160))
  });
  if(results.some(x=>x.delivered)){
+  console.info('Reseller auto stock delivery completed:',order.id,results.filter(x=>x.delivered).map(x=>x.itemId).join(','));
   try{await ensureOrderStatusMessage(order,String(order.resellerId));await syncOrderTelegramMessages(order);}catch(e){console.error('Reseller status sync:',order.id,e.message);}
  }
  return results;
