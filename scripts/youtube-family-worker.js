@@ -82,23 +82,32 @@ async function waitForInviteSend(page,recipient,inputs,suggestion,selected,{time
   const deadline=clock()+timeout;
   const controls=page.getByRole('button',{name:/^send(?: (?:invite|invitation|invitations))?$/i}).filter({visible:true});
   let reason='UNAVAILABLE';
-  // Wait through validation and a possible transition from input to recipient chip.
-  // Never treat an arbitrary suggestion as a selected recipient.
+  // Google may display the selected recipient chip AND the same checked
+  // dropdown row at once. An open dropdown is not a reason to reject Send.
+  // Exclude option/listbox text when looking for independent chip evidence.
   async function recipientState(){
     const count=await inputs.count();
     if(count>1)return 'AMBIGUOUS';
+    let typed=false;
     if(count===1){
       let value;
       try{value=await inputs.inputValue({timeout:700});}catch{return 'WAIT';}
       if(value&&value.trim().toLowerCase()!==recipient)return 'CHANGED';
-      if(value.trim().toLowerCase()===recipient)return 'TYPED';
+      typed=value.trim().toLowerCase()===recipient;
     }
-    if(selected)return 'SELECTED';
     const exact=page.getByText(recipient,{exact:true}).filter({visible:true});
-    const n=await exact.count();
-    if(n===1&&await exact.locator('xpath=ancestor-or-self::*[@role="option" or @role="listbox"][1]').count()===0)return 'CHIP';
-    return 'WAIT';
+    const chips=exact.locator('xpath=self::*[not(ancestor-or-self::*[@role="option" or @role="listbox"])]');
+    if(await chips.count()===1)return 'CHIP';
+    const options=await suggestion.count();
+    if(options===1){
+      const checked=await suggestion.getAttribute('aria-selected',{timeout:700}).catch(()=>null);
+      const check=await suggestion.getAttribute('aria-checked',{timeout:700}).catch(()=>null);
+      if(checked==='true'||check==='true')return 'CHECKED';
+    }
+    if(selected&&options===0)return 'SELECTED';
+    return typed?'TYPED':'WAIT';
   }
+  const confirmed=state=>['CHIP','CHECKED','SELECTED'].includes(state);
   do{
     if(!trustedFamilyPage(page)){console.warn('YOUTUBE_FAMILY_SEND_ORIGIN_CHANGED');return null;}
     const options=await suggestion.count();
@@ -109,8 +118,8 @@ async function waitForInviteSend(page,recipient,inputs,suggestion,selected,{time
         try{await suggestion.click({timeout:2000});selected=true;state=await recipientState();}
         catch{state='WAIT';}
       }
-      if(!['TYPED','SELECTED','CHIP'].includes(state))reason='RECIPIENT_'+state;
-      else if(!selected&&options===1)reason='RECIPIENT_OPTION_PENDING';
+      if(!confirmed(state)&&state!=='TYPED')reason='RECIPIENT_'+state;
+      else if(!confirmed(state)&&await suggestion.count()!==0)reason='RECIPIENT_OPTION_PENDING';
       else{
         const count=await controls.count();
         if(count!==1)reason=count===0?'MISSING':'AMBIGUOUS';
@@ -118,9 +127,9 @@ async function waitForInviteSend(page,recipient,inputs,suggestion,selected,{time
         else{
           try{
             await controls.click({trial:true,timeout:Math.max(100,Math.min(1000,deadline-clock()))});
-            const after=await recipientState();
-            if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled()&&
-              ['TYPED','SELECTED','CHIP'].includes(after)&&await suggestion.count()===0){
+            const after=await recipientState(),remaining=await suggestion.count();
+            if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled()&&remaining<=1&&
+              (confirmed(after)||(after==='TYPED'&&remaining===0))){
               console.log('YOUTUBE_FAMILY_SEND_READY');return controls;
             }
             reason='CHANGED';

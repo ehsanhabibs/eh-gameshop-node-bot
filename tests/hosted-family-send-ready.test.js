@@ -2,14 +2,14 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {waitForInviteSend}=require('../scripts/youtube-family-worker');
 const recipient='recipient@example.test';
-function fixture({counts=[1],enabled=[true],options=[0],values=[recipient],inputCounts=[1],chips=[0],chipInOption=false,origin='https://myaccount.google.com/family/details'}={}){
+function fixture({counts=[1],enabled=[true],options=[0],values=[recipient],inputCounts=[1],chips=[0],chipInOption=false,checked=false,keepOpen=false,origin='https://myaccount.google.com/family/details'}={}){
  let now=0,checks=0,trials=0,selected=0;
  const at=(a,i)=>a[Math.min(i,a.length-1)];
  const controls={filter(o){assert.equal(o.visible,true);return this},count:async()=>at(counts,checks),isEnabled:async()=>at(enabled,checks),click:async o=>{assert.equal(o.trial,true);trials++}};
- const chip={filter(){return this},count:async()=>at(chips,checks),locator:()=>({count:async()=>chipInOption?1:0})};
+ const chip={filter(){return this},count:async()=>at(chips,checks),locator:selector=>({count:async()=>{assert.ok(selector.includes('not(ancestor-or-self'));return chipInOption?0:at(chips,checks)}})};
  const page={url:()=>origin,getByRole:(role,o)=>{assert.equal(role,'button');assert.ok(o.name.test('Send invitation'));return controls},getByText:(value,o)=>{assert.equal(value,recipient);assert.equal(o.exact,true);return chip}};
  const inputs={count:async()=>at(inputCounts,checks),inputValue:async()=>at(values,checks)};
- const suggestion={count:async()=>selected?0:at(options,checks),click:async()=>{selected++}};
+ const suggestion={count:async()=>selected&&!keepOpen?0:at(options,checks),getAttribute:async name=>name==='aria-selected'&&(checked||selected>0)?'true':null,click:async()=>{selected++}};
  const config={timeout:1000,clock:()=>now,sleep:async n=>{now+=n;checks++}};
  return {run:()=>waitForInviteSend(page,recipient,inputs,suggestion,false,config),controls,stats:()=>({trials,selected,checks})};
 }
@@ -28,4 +28,17 @@ test('never acts on ambiguous or disabled Send, changed email, untrusted origin 
  for(const opts of [{counts:[2]},{enabled:[false]},{values:['other@example.test']},{origin:'https://example.com'},{options:[2]},{inputCounts:[0],chips:[1],chipInOption:true}]){
   const f=fixture(opts);assert.equal(await f.run(),null);assert.equal(f.stats().trials,0);
  }
+});
+
+test('observed Google screen: selected recipient chip and same dropdown row remain visible',async()=>{
+ const f=fixture({options:[1],chips:[1],keepOpen:true});
+ assert.equal(await f.run(),f.controls);assert.equal(f.stats().selected,0);assert.equal(f.stats().trials,1);
+});
+test('already checked option is never clicked again',async()=>{
+ const f=fixture({options:[1],checked:true,keepOpen:true});
+ assert.equal(await f.run(),f.controls);assert.equal(f.stats().selected,0);
+});
+test('clicked exact option can remain checked and open without blocking Send',async()=>{
+ const f=fixture({options:[1],keepOpen:true});
+ assert.equal(await f.run(),f.controls);assert.equal(f.stats().selected,1);
 });
