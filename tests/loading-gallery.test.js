@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {FLOWS,SPINNERS,BARS,renderProgress,renderLoading,registerLoadingGallery}=require('../lib/loading-gallery');
+const {FLOWS,SPINNERS,BARS,REFINED,ARC,refinedFrames,renderRefined,boldUnicode,mixedText,renderProgress,renderLoading,registerLoadingGallery}=require('../lib/loading-gallery');
 function harness(admin=true){
  const commands={},actions=[],replies=[],calls=[];let mid=0;
  registerLoadingGallery({command(n,f){commands[n]=f},action(r,f){actions.push([r,f])}},{isAdmin:()=>admin,sleep:async()=>{},baseUrl:()=>'https://example.com/portal.html'});
@@ -43,4 +43,54 @@ test('sequential variants reveal only started steps and preserve correct color s
   for(let j=0;j<Math.min(done,4);j++)assert.equal(lines[j],(mode==='reveal-check'?'+ ✓ ':'  ✓ ')+f.steps[j]);
   if(done<5)assert.equal(lines[done],'  › '+f.steps[done]);
  }
+});
+
+test('refined skins preserve separate completion frames, rotating arcs and final-only color',()=>{
+ for(const f of Object.values(FLOWS))for(const style of Object.values(REFINED)){
+  const frames=refinedFrames(f,style);
+  assert.equal(frames.filter(x=>x.running===null).length,5);
+  assert.equal(frames.at(-1).done,5);
+  for(let i=0;i<frames.length;i++){
+   const fr=frames[i],html=renderRefined(f,style,fr);
+   const code=html.match(/<pre><code class="language-diff">([\s\S]+?)<\/code><\/pre>/)[1];
+   const lines=code.split('\n');
+   assert.equal(lines.length,style.reveal?fr.running===null?fr.done:fr.running+1:5);
+   assert.equal(lines.filter(l=>l.startsWith('+ ✓ ')).length,style.finalOnly?(fr.done===5?1:0):fr.done);
+   if(fr.running!==null)assert.ok(lines[fr.running].startsWith('  '+ARC[fr.arc%ARC.length]+' '));
+   else{
+    assert.ok(lines.slice(0,fr.done).every(l=>l.startsWith('+ ✓ ')||l.startsWith('  ✓ ')));
+    if(i<frames.length-1)assert.equal(frames[i+1].running,fr.done);
+   }
+   assert.doesNotMatch(html,/<table|<tr|<td/);
+  }
+  assert.match(renderRefined(f,style,frames.at(-1)),/100%/);
+ }
+});
+test('streaming adds word chunks with ellipsis rather than tall cursor and mixed weight is Unicode',()=>{
+ assert.equal(boldUnicode('Ab9'),'𝗔𝗯𝟵');
+ assert.equal(mixedText('Delivery completed'),'𝗗𝗲𝗹𝗶𝘃𝗲𝗿𝘆 completed');
+ const f=FLOWS.y,frames=refinedFrames(f,REFINED.f);
+ assert.equal(frames[0].partial,'Checking');
+ assert.match(renderRefined(f,REFINED.f,frames[0]),/𝗖𝗵𝗲𝗰𝗸𝗶𝗻𝗴…/);
+ assert.doesNotMatch(renderRefined(f,REFINED.f,frames[0]),/▏|invitation request/);
+ assert.ok(frames.some(x=>x.partial==='Checking invitation'));
+ assert.equal(frames[3].running,null);
+ assert.equal(frames[3].done,1);
+});
+test('refined options use one edited message and old skins stay separately accessible',async()=>{
+ const h=harness();
+ await h.action('lg:flow:y');
+ const buttons=h.calls.at(-1).extra.reply_markup.inline_keyboard.flat();
+ for(const id of Object.keys(REFINED))assert.ok(buttons.some(b=>b.callback_data==='lg:ref:y:'+id));
+ await h.action('lg:legacy:y');
+ assert.ok(h.replies.at(-1).extra.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='lg:run:y:v:1'));
+ const run=harness();await run.action('lg:ref:y:f');
+ assert.equal(run.replies.length,1);
+ assert.equal(run.calls.length,refinedFrames(FLOWS.y,REFINED.f).length-1);
+ assert.ok(run.calls.every(c=>c.method==='editMessageText'&&c.payload.message_id===1));
+ assert.ok(run.calls.at(-1).payload.reply_markup);
+ const denied=harness(false);await denied.action('lg:ref:y:f');assert.equal(denied.calls.length,0);
+});
+test('color comparison explicitly labels no-plus syntax as client-dependent',async()=>{
+ const h=harness();await h.action('lg:typecolors');assert.match(h.replies.at(-1).text,/language-python/);assert.match(h.replies.at(-1).text,/language-diff/);assert.match(h.replies.at(-1).text,/no supported way to hide/);
 });
