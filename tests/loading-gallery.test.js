@@ -128,7 +128,7 @@ test('circular arrow choices are runnable and separate from native button animat
  }
 });
 test('each live font and color style reveals steps with separate completion frames and final result',async()=>{
- const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,14);
+ const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,16);
  for(const [key,style] of styles){
   const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
@@ -198,4 +198,30 @@ test('action diff retains semantic emoji, highlights only finished rows and uses
  }
  assert.equal(FLOWS.y.steps.at(-1),'Invitation successfully sent');
  assert.equal(ACTION_EMOJI.y.at(-1),'✉️');
+});
+
+test('native quote uses no pre/code container and active bold becomes completed italic',async()=>{
+ for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  const html=renderLiveType(f,LIVE_TYPE_STYLES.o,frame);
+  const quote=html.match(/<blockquote>([\s\S]+?)<\/blockquote>/)[1];
+  assert.doesNotMatch(quote,/<pre|<code|language-|Copy Text/);
+  const lines=quote.split('\n');
+  assert.equal(lines.length,Math.max(frame.done,frame.running===null?0:frame.running+1));
+  if(frame.running!==null)assert.match(lines[frame.running],/<b>.*<\/b>/);
+  for(let i=0;i<Math.min(frame.done,4);i++)assert.match(lines[i],/<i>.*<\/i> ✓$/);
+  if(frame.done===5)assert.match(lines.at(-1),/<b>.*<\/b> ✅$/);
+ }
+ const h=harness();await h.action('lg:typerun:y:o');assert.match(h.calls.at(-1).payload.text,/<blockquote>[\s\S]*Invitation successfully sent<\/b> ✅<\/blockquote>/);
+});
+test('python lifecycle changes running Unicode bold to comments and only final result to a quoted string',async()=>{
+ for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  const html=renderLiveType(f,LIVE_TYPE_STYLES.p,frame);
+  const lines=html.match(/<pre><code class="language-python">([\s\S]+?)<\/code><\/pre>/)[1].split('\n');
+  assert.equal(lines.filter(l=>l.startsWith('# ')).length,Math.min(4,frame.done));
+  assert.equal(lines.filter(l=>l.startsWith('"')).length,frame.done===5?1:0);
+  if(frame.running!==null){assert.ok(!lines[frame.running].startsWith('# '));assert.match(lines[frame.running],/[\u{1D5D4}-\u{1D621}]/u);}
+  if(frame.done===5)assert.match(lines.at(-1),/^".* ✓"$/);
+  assert.match(html,/Experimental theme-dependent color/);
+ }
+ const h=harness();await h.action('lg:typerun:y:p');assert.match(h.calls.at(-1).payload.text,/language-python/);
 });
