@@ -42,3 +42,20 @@ test('unified progress shows a single full order reference with extra quantity a
  const failure=JSON.stringify(renderOrderInviteProgress(order,[one,{...two,state:'failed'}],{},5000));
  assert.doesNotMatch(failure,/✓ COMPLETED|100%/);assert.match(failure,/Not sent/);
 });
+
+test('order copy button copies canonical ID, compact count follows confirmed recipients, and marks only sent emails',()=>{
+ const {renderOrderInviteProgress}=require('../lib/youtube-invite-progress');
+ const order={id:'YT0872',createdAt:new Date(1000).toISOString()};
+ const items=['a','b','c'].map(x=>({email:x+'@example.test',state:'waiting'}));
+ for(let n=0;n<=3;n++){
+  const entries=items.map((e,k)=>k<n?{...e,state:'sent',job:{createdAt:1000,claimedAt:2000,preparedAt:3000,resultAt:4000+k*1000}}:e);
+  const rich=renderOrderInviteProgress(order,entries,{},7000);
+  const header=rich.blocks[0].cells[0][0].text,actions=rich.blocks[0].cells[1][0].text;
+  const copy=header.find(x=>x?.type==='button'&&x.button.copy_text);
+  assert.deepEqual(copy.button,{text:'YT0872-2 ⧉',style:'link',copy_text:{text:'YT0872'}});
+  assert.ok(actions.some(x=>x?.type==='superscript'&&x.text==='Invited emails · '+n+'/3'));
+  assert.equal(actions.filter(x=>x==='  ✓').length,n);
+  assert.deepEqual(actions.filter(x=>x?.type==='code').map(x=>x.text),items.slice(0,n).map(x=>x.email));
+  assert.equal(header.some(x=>x?.type==='button'&&x.button.text==='✓ COMPLETED'),n===3);
+ }
+});
