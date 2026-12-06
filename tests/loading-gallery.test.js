@@ -128,7 +128,7 @@ test('circular arrow choices are runnable and separate from native button animat
  }
 });
 test('each live font and color style reveals steps with separate completion frames and final result',async()=>{
- const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,24);
+ const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,27);
  for(const [key,style] of styles){
   const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
@@ -136,7 +136,7 @@ test('each live font and color style reveals steps with separate completion fram
   if(style.kind!=='reversePython')assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
   assert.doesNotMatch(start,/<table|<tr|<td/);
   assert.match(end,/Completed/);
-  if(['outerBorder','outerCode'].includes(style.kind))continue;
+  if(['outerBorder','outerCode','quoteCode','actionCell'].includes(style.kind))continue;
   const h=harness();await h.action('lg:typerun:y:'+key);
   assert.equal(h.replies.length,1);assert.equal(h.calls.length,frames.length-1);
   assert.ok(h.calls.every(c=>c.method==='editMessageText'&&c.payload.message_id===1));
@@ -303,4 +303,21 @@ test('running demo can be cancelled and selected style is saved and removed',asy
  if(!calls.at(-1).payload.text.includes('DEMO CANCELLED'))throw Error('cancel failed');
  await action('lg:selected');if(!replies.at(-1).text.includes('typerun:y:u'))throw Error('selected list missing');
  await action('lg:pick:typerun:y:u');if(data.loadingLabSelections['123'].length||writes!==2)throw Error('remove failed');
+});
+
+test('action-only variants leave header and progress outside and offer Unicode frame or rich alternatives',()=>{
+ const f=FLOWS.y,frame={done:2,running:2,arc:2};
+ const plain=renderLiveType(f,LIVE_TYPE_STYLES.y,frame);
+ assert.match(plain,/<b>YouTube Premium<\/b>[\s\S]*40%[\s\S]*<pre>┌/);
+ const box=plain.match(/<pre>([\s\S]*?)<\/pre>/)[1];
+ const lines=box.split('\n');
+ assert.ok(lines[0].endsWith('┐')&&lines.at(-1).endsWith('┘'));
+ assert.ok(lines.slice(1,-1).every(l=>l.startsWith('│')&&l.endsWith('│')));
+ assert.match(box,/📨/);assert.match(box,/✓ Checking/);
+ const quote=renderOuterBorder(f,LIVE_TYPE_STYLES.z,frame).html;
+ assert.match(quote,/<\/p><blockquote><pre>[\s\S]*<\/pre><\/blockquote>/);
+ const cell=renderOuterBorder(f,LIVE_TYPE_STYLES.aa,frame).html;
+ assert.match(cell,/<\/p><table bordered><tr><td><code>/);
+ assert.doesNotMatch(cell,/<pre>/);
+ assert.equal((cell.match(/<td>/g)||[]).length,1);
 });
