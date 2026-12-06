@@ -32,3 +32,19 @@ test('local recovery guard blocks repeat automatic profile selection until verif
   guard.verified();
   assert.equal(guard.pending, false);
 });
+
+test('recovery allows one automatic login across restarts, but keeps PIN hold', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cr-recovery-login-'));
+  try {
+    const marker = join(root, 'hold');
+    const first = recoveryGuard(marker); first.enter();
+    assert.equal(first.allowLogin(), true);
+    assert.equal(first.pending, true);
+    const again = recoveryGuard(marker); again.enter();
+    assert.equal(again.allowLogin(), false);
+    assert.equal(again.allowLogin(true), true);
+    assert.equal(again.pending, true);
+    again.verified();
+    assert.equal(recoveryGuard(marker).pending, false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
