@@ -275,8 +275,12 @@ test('blue link uses explicit rich URL only on active row, one border, square ba
  for(const f of Object.values(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
   const {blocks}=renderOuterBorder(f,LIVE_TYPE_STYLES.j,frame);
   assert.equal(blocks.length,2);assert.equal(blocks[0].type,'table');assert.equal(blocks[0].is_bordered,true);
-  assert.equal(blocks[0].cells.length,2);assert.ok(blocks[0].cells.every(row=>row.length===1));
+  const count=Math.max(frame.done,frame.running===null?0:frame.running+1);
+  assert.equal(blocks[0].cells.length,2+count);assert.equal(blocks[0].cells[0][0].colspan,2);
+  assert.ok(blocks[0].cells.slice(1).every(row=>row.length===2&&row[1].align==='right'));
   const parts=blocks[0].cells.flatMap(row=>row[0].text),links=parts.filter(x=>x.type==='url');
+  assert.equal(parts.filter(x=>x.type==='button').length,frame.done===5?1:0);
+  if(frame.done===5)assert.deepEqual(blocks[0].cells[1][0].text[0].button,{text:'✓ COMPLETED',style:'success',callback_data:'lg:completed'});
   assert.equal(links.length,frame.running===null?0:1);
   if(links.length){assert.equal(links[0].url,'https://example.com/');assert.ok(links[0].text);}
   assert.ok(parts.some(x=>x.type==='code'&&x.text==='■'.repeat(frame.done*2)+'□'.repeat(10-frame.done*2)));
@@ -489,7 +493,7 @@ test('second review migration resets only revised outer code tested status',asyn
  await handler(ctx);
  assert.deepEqual(data.loadingLabTested['123'],['typerun:y:e','typerun:y:r']);
  assert.deepEqual(data.loadingLabSelections['123'],['typerun:y:t']);
- assert.equal(data.loadingLabReviewVersions['123'],6);
+ assert.equal(data.loadingLabReviewVersions['123'],7);
 });
 
 test('outer border keeps native cell, active blue link only and completed green button without code swap',()=>{
@@ -538,7 +542,7 @@ test('fourth review migration resets blue link only and preserves rankings',asyn
  registerLoadingGallery({command(){},action(r,f){regex=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{},sleep:async()=>{}});
  const ctx={chat:{type:'private',id:123},from:{id:123},match:'lg:typelist:y'.match(regex),reply:async()=>({message_id:1}),answerCbQuery:async()=>{},telegram:{callApi:async()=>true}};
  await handler(ctx);
- assert.deepEqual(data.loadingLabTested['123'],['typerun:y:s']);assert.deepEqual(data.loadingLabPriority['123'],['typerun:y:j']);assert.equal(data.loadingLabReviewVersions['123'],6);
+ assert.deepEqual(data.loadingLabTested['123'],['typerun:y:s']);assert.deepEqual(data.loadingLabPriority['123'],['typerun:y:j']);assert.equal(data.loadingLabReviewVersions['123'],7);
 });
 
 test('italic action cell has one border and envelope final without monospace',()=>{
@@ -550,4 +554,24 @@ test('italic action cell has one border and envelope final without monospace',()
   assert.equal((cell.match(/📩/g)||[]).length,fr.done===5?1:0);
   if(fr.done===5)assert.ok(cell.endsWith('📩 <i>'+f.steps.at(-1)+'</i>'));
  }
+});
+
+test('timing uses actual elapsed clock and completed step durations freeze',()=>{
+ const {stepTimer}=require('../lib/loading-gallery');let now=1000;const stamp=stepTimer(()=>now);
+ assert.deepEqual(stamp({done:0,running:0}).timing,{total:0,steps:[0]});
+ now=1850;assert.deepEqual(stamp({done:0,running:0}).timing,{total:850,steps:[850]});
+ now=2700;assert.deepEqual(stamp({done:1,running:null}).timing,{total:1700,steps:[1700]});
+ now=3050;assert.deepEqual(stamp({done:1,running:1}).timing,{total:2050,steps:[1700,0]});
+ now=3900;const frame=stamp({done:1,running:1,arc:2});
+ assert.deepEqual(frame.timing,{total:2900,steps:[1700,850]});
+ const {blocks}=renderOuterBorder(FLOWS.y,LIVE_TYPE_STYLES.j,frame);
+ assert.equal(blocks[0].cells[1][1].text,'2.9s');
+ assert.equal(blocks[0].cells[2][1].text,'1.7s');assert.equal(blocks[0].cells[3][1].text,'0.8s');
+});
+test('timed completed style has a safe inline fallback without losing its border or timers',()=>{
+ const f=FLOWS.y,frame={...refinedFrames(f,{reveal:true}).at(-1),timing:{total:10000,steps:[1700,1700,1700,1700,1800]}};
+ const {blocks}=renderOuterBorder(f,LIVE_TYPE_STYLES.j,frame,{statusInCell:false});
+ assert.equal(blocks[0].is_bordered,true);assert.equal(blocks[0].cells[1][1].text,'10.0s');
+ assert.equal(blocks[0].cells[1][0].text[0].type,'bold');
+ assert.equal(blocks[0].cells.at(-1)[1].text,'1.8s');
 });
