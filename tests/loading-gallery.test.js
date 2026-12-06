@@ -1,0 +1,14 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {FLOWS,SPINNERS,BARS,renderProgress,renderLoading,registerLoadingGallery}=require('../lib/loading-gallery');
+function harness(admin=true){
+ const commands={},actions=[],replies=[],calls=[];let mid=0;
+ registerLoadingGallery({command(n,f){commands[n]=f},action(r,f){actions.push([r,f])}},{isAdmin:()=>admin,sleep:async()=>{},baseUrl:()=>'https://example.com/portal.html'});
+ const ctx={from:{id:12345},chat:{id:12345,type:'private'},message:{message_thread_id:8},reply:async(text,extra)=>{replies.push({text,extra});return {message_id:++mid}},answerCbQuery:async()=>{},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});return true;}}};
+ const action=async s=>{const [r,f]=actions.find(([r])=>r.test(s));ctx.match=s.match(r);await f(ctx)};
+ return {commands,ctx,action,replies,calls};
+}
+test('every spinner and bar is bounded, table-free and reaches completion',()=>{assert.equal(SPINNERS.length,10);assert.equal(BARS.length,11);for(const f of Object.values(FLOWS)){for(const b of BARS){assert.match(renderProgress(f,b,0),/0%/);assert.match(renderProgress(f,b,5),/100%/);assert.doesNotMatch(renderProgress(f,b,2),/<table|<tr|<td/);}for(const s of SPINNERS){assert.match(renderLoading(f,s,0),/Sample loading/);assert.match(renderLoading(f,s,10,true),/Completed/);}}});
+test('one menu offers flows and all styles, includes blue and green emoji and safe color tests',async()=>{const h=harness();await h.commands.loadinglab(h.ctx);assert.equal(h.replies[0].extra.reply_markup.inline_keyboard.flat().length,6);await h.action('lg:list:y:p');const buttons=h.replies.at(-1).extra.reply_markup.inline_keyboard.flat();assert.ok(buttons.some(b=>b.text.includes('Blue emoji')));assert.ok(buttons.some(b=>b.text.includes('Green emoji')));await h.action('lg:colors');assert.match(h.replies.at(-1).text,/language-diff/);});
+test('loading and progress update one message, with navigation on final frame',async()=>{for(const [type,n] of [['s',10],['p',5],['d',5]]){const h=harness();await h.action('lg:run:y:'+type+':0');assert.equal(h.replies.length,1);assert.equal(h.calls.length,n);assert.ok(h.calls.every(c=>c.method==='editMessageText'&&c.payload.message_id===1));assert.ok(h.calls.at(-1).payload.reply_markup);assert.match(h.calls.at(-1).payload.text,/Completed/);}});
+test('native draft uses one id and correct topic; non-admin has no access',async()=>{const h=harness();await h.action('lg:run:c:n:1');assert.equal(h.calls.length,6);assert.ok(h.calls.every(c=>c.method==='sendRichMessageDraft'&&c.payload.message_thread_id===8));assert.equal(new Set(h.calls.map(c=>c.payload.draft_id)).size,1);const denied=harness(false);await denied.commands.loadinglab(denied.ctx);await denied.action('lg:run:y:p:0');assert.equal(denied.calls.length,0);assert.equal(denied.replies.length,0);});
