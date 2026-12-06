@@ -142,3 +142,12 @@ test('YouTube request list and details offer compact refresh using existing auth
  assert.match(source,/data="rs:ytrequest:\$\{safe\(request\.id\)\}" style="link">↻ Refresh<\/tg-button>/);
  assert.match(source,/data="rs:ytrequests" style="link">← Back<\/tg-button>/);
 });
+
+test('long report, history, statement and stock use native anchors without replacing financial data',()=>{
+ const source=require('node:fs').readFileSync(require.resolve('../reseller-system'),'utf8');
+ const server=require('node:fs').readFileSync(require.resolve('../index'),'utf8');
+ for(const name of ['purchase-top','purchase-today','purchase-month','orders-top','statement-top','statement-entries']){assert.ok(source.includes('name="'+name+'"'));assert.ok(source.includes('href="#'+name+'"'));}
+ assert.match(source,/long=list.length>=8&&groups.size>1/);
+ assert.match(source,/data="rs:sales">↻ Refresh/);
+ assert.match(server,/name="stock-top"/);assert.match(server,/href="#stock-top"/);assert.match(server,/quick=long&&groups.length>1/);
+});
