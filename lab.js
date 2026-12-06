@@ -59,7 +59,7 @@ function createHandler(api,admins){
    if(!msg||msg.chat?.type!=='private'||msg.from?.is_bot||typeof msg.text!=='string')return;
    const id=msg.chat.id,uid=String(msg.from.id),cmd=msg.text.trim().split(/\s+/)[0].split('@')[0].toLowerCase();
    if(cmd==='/myid'){await say(id,'ACCOUNT INFORMATION\nUser ID: '+uid+'\nBackend: TEST\nCopy this ID into ADMIN_IDS in Railway.');return;}
-   if(cmd==='/start'||cmd==='/help'){await say(id,'EH Gameshop — UI Lab\nTelegram Test Backend · Sample data only\n/myid — Your Test Account UID\n'+(admins.has(uid)?COMMANDS.map(x=>'/'+x).join('\n'):'Demo commands require ADMIN_IDS setup.'));return;}
+   if(cmd==='/start'||cmd==='/help'){await say(id,'EH Gameshop — UI Lab\nTelegram Test Backend · Sample data only\n/myid — Your Test Account UID\n'+(admins.has(uid)?['familydemo',...COMMANDS].map(x=>'/'+x).join('\n'):'Demo commands require ADMIN_IDS setup.'));return;}
    if(!COMMANDS.includes(cmd.slice(1))||!cmd.startsWith('/'))return;
    if(!admins.has(uid)){await say(id,'Admin only. Use /myid, then set ADMIN_IDS in Railway.');return;}
    try{
@@ -82,7 +82,7 @@ async function main(){
  try{me=await api('getMe');if(String(me.username||'').toLowerCase()!==EXPECTED_BOT.toLowerCase())throw Error('Unexpected bot username; refusing to poll');}catch(e){console.log('UI Lab idle: '+safeError(e));setInterval(()=>{},60000);return;}
  console.log('Test bot authenticated: @'+me.username);
  const admins=adminSet(process.env.ADMIN_IDS),handle=createHandler(api,admins);let offset=0;
- try{await api('setMyCommands',{commands:[{command:'start',description:'UI Lab menu'},{command:'myid',description:'Your Test UID'},{command:'customerlab',description:'Connected test storefront'},{command:'adminlab',description:'Test order processing'},{command:'laballow',description:'Allow test customer'},...COMMANDS.map(command=>({command,description:'UI design test'}))]});}catch(e){console.log('Command menu: '+safeError(e));}
+ try{await api('setMyCommands',{commands:[{command:'start',description:'UI Lab menu'},{command:'myid',description:'Your Test UID'},{command:'customerlab',description:'Connected test storefront'},{command:'adminlab',description:'Test order processing'},{command:'laballow',description:'Allow test customer'},{command:'familydemo',description:'Family status and verification design'},...COMMANDS.map(command=>({command,description:'UI design test'}))]});}catch(e){console.log('Command menu: '+safeError(e));}
  while(true){try{const updates=await api('getUpdates',{offset,timeout:25,allowed_updates:['message','callback_query','widget_query']});for(const update of updates){offset=update.update_id+1;try{await handle(update);}catch(e){console.log('Update failed: '+safeError(e));}}}catch(e){console.log('Polling: '+safeError(e));await pause(5000);}}
 }
 module.exports={apiUrl,adminSet,createHandler,validateWidget,widgetHTML};
