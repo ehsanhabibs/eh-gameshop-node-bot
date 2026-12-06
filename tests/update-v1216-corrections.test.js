@@ -91,7 +91,7 @@ test('Reseller Management menu uses function-based colours: add = green, lists/a
 test('account table sits OUTSIDE <summary> (Telegram renders a table inside <summary> as an empty row)', () => {
   const block = extract('stockCompactPreviewHtml');
   assert.ok(block.includes('stockView.sortedAccounts(stocks,product,dhakaToday())'));
-  assert.match(block, /return `\$\{head\}<details><summary>\$\{freeLabel\}<\/summary>/);
+  assert.match(block, /return `(?:\$\{anchor\})?\$\{head\}<details><summary>\$\{freeLabel\}<\/summary>/);
   assert.ok(!/<summary>\$\{head\}/.test(block));
 });
 
