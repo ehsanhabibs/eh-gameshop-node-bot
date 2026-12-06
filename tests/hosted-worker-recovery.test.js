@@ -48,3 +48,20 @@ test('recovery allows one automatic login across restarts, but keeps PIN hold', 
     assert.equal(recoveryGuard(marker).pending, false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('one recovery profile attempt is persisted across restarts and login retries',()=>{
+ const root=mkdtempSync(join(tmpdir(),'cr-recovery-profile-'));
+ try{
+  const marker=join(root,'hold');const first=recoveryGuard(marker);first.enter();
+  assert.equal(first.allowProfile(),true);
+  assert.equal(first.allowProfile(),false);
+  assert.equal(first.allowLogin(),true);
+  const next=recoveryGuard(marker);next.enter();
+  assert.equal(next.allowProfile(),false);
+  assert.equal(next.allowLogin(true),true);
+  assert.equal(recoveryGuard(marker).allowProfile(),false);
+  next.verified();
+  const newCrash=recoveryGuard(marker);newCrash.enter();
+  assert.equal(newCrash.allowProfile(),true);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
