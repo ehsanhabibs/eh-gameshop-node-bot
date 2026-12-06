@@ -196,3 +196,27 @@ test('manual invite uses separate rich progress messages for admin and order own
  await new Promise(resolve=>setImmediate(resolve));assert.equal(fallback,0);
  assert.equal(JSON.stringify(data.ledger),before);assert.equal(order.deliveryMode,'Manual');assert.equal(order.status,'Completed');
 });
+
+test('group inspection is admin-only, read-only, manager-scoped and reports joined/pending separately',async()=>{
+ const token='test-family-worker-token-for-regression',old=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
+ process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const commands=new Map(),routes=new Map(),actions=new Map();
+ const data={youtubeRequests:[],ledger:[]};
+ try{mount({data,requireAdmin:async ctx=>ctx.from.id===1,save:async()=>{},updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),action:(n,h)=>actions.set(n,h),telegram:{sendMessage:async()=>{}}}});}
+ finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}
+ async function cmd(text,id=1){let result;await commands.get(text.split(' ')[0].slice(1))({from:{id},chat:{id,type:'private'},message:{text},reply:async(message,opts)=>{result={message,opts};}});return result;}
+ async function post(route,manager,body={}){let result;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){result=v},sendStatus(v){result=v}});return result;}
+ await cmd('/invitemanager primary@example.test 0');
+ await cmd('/invitemanager test@example.test 0 test');
+ assert.equal(await cmd('/invitecheck member@example.test',2),undefined);
+ assert.match((await cmd('/invitecheck member@example.test')).message,/checking/);
+ assert.deepEqual((await post('routing','primary@example.test')).inspectManagers,['primary@example.test','test@example.test']);
+ const {job}=await post('claim','primary@example.test',{supportsInspect:true});
+ assert.equal(job.action,'inspect');
+ assert.equal(await post('result','test@example.test',{...job,outcome:'inspected',snapshot:{members:[],free:5}}),409);
+ const snap={free:3,members:[{email:'member@example.test',state:'joined'},{email:'pending@example.test',state:'invited'}]};
+ assert.deepEqual(await post('result','primary@example.test',{...job,outcome:'inspected',snapshot:snap}),{state:'inspected'});
+ assert.match((await cmd('/invitecheck member@example.test')).message,/primary@example.test · <b>JOINED/);
+ assert.match((await cmd('/invitecheck pending@example.test')).message,/primary@example.test · <b>INVITED/);
+ assert.equal(data.youtubeFamilyInvites.length,0);assert.equal(data.youtubeFamilyManagers[0].initialUsed,0);assert.deepEqual(data.ledger,[]);
+});
