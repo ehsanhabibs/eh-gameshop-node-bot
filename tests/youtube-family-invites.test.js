@@ -249,18 +249,22 @@ test('Family group and bulk screens emit native rich tables with supported butto
  const tables=blocks.filter(b=>b.type==='table');
  assert.equal(tables[0].cells[0].length,3);
  assert.equal(tables[0].cells[0][0].text[2].button.style,'success');
- assert.equal(tables[1].is_bordered,undefined);
- assert.equal(tables[1].cells[0][1].align,'right');
- assert.equal(tables[2].cells[0][1].text.button.style,'primary');
- assert.equal(tables[1].cells[0][1].text.button.disabled.constructor,Object);
- assert.equal(blocks.filter(b=>b.type==='divider').length,2);
+ assert.equal(tables.length,2);
+ assert.equal(tables[1].is_bordered,true);
+ assert.equal(tables[1].cells.length,2);
+ assert.ok(tables[1].cells.every(row=>row.length===1));
+ assert.equal(tables[1].cells[1][0].text[2].button.style,'primary');
+ assert.deepEqual(tables[1].cells[0][0].text[2].button.disabled,{});
+ assert.equal(blocks.filter(b=>b.type==='divider').length,0);
+ assert.ok(blocks.some(b=>b.type==='paragraph'&&b.text?.type==='superscript'&&b.text.text.includes('🇧🇩')));
+ assert.doesNotMatch(JSON.stringify(blocks),/🟩|🟦|⬜/);
  for(const cell of tables[0].cells[0].slice(0,2)){
    assert.ok(cell.text[2].button.callback_data);
    assert.equal(cell.text[2].button.disabled,undefined);
  }
  assert.equal(tables[0].cells[0][2].text[2].button.callback_data,undefined);
  assert.deepEqual(tables[0].cells[0][2].text[2].button.disabled,{});
- assert.match(JSON.stringify(blocks),/GOOGLE VERIFIED/);
+ assert.match(JSON.stringify(blocks),/✓ VERIFIED/);
  await click(tables[0].cells[0][1].text[2].button);
  const filtered=calls.at(-1).payload.rich_message.blocks;
  assert.match(JSON.stringify(filtered),/pending@example.test/);
@@ -272,7 +276,8 @@ test('Family group and bulk screens emit native rich tables with supported butto
  assert.match(JSON.stringify(loading),/Waiting for Google Worker/);
  assert.match(JSON.stringify(loading),/Checking Google/);
  assert.match(JSON.stringify(loading),/STEP 0\/4/);
- assert.match(JSON.stringify(loading),/⬜⬜⬜⬜/);
+ assert.doesNotMatch(JSON.stringify(loading),/🟩|🟦|⬜/);
+ assert.ok(loading.some(b=>b.type==='paragraph'&&b.text?.type==='superscript'&&b.text.text.includes('STEP 0/4')));
  assert.doesNotMatch(JSON.stringify(loading),/View result/);
  const refresh=(await post('claim',{supportsInspect:true})).job;
  assert.equal(data.youtubeFamilyManagers[0].groupInspection.id,refresh.id);
