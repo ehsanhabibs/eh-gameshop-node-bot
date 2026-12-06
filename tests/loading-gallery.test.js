@@ -128,12 +128,12 @@ test('circular arrow choices are runnable and separate from native button animat
  }
 });
 test('each live font and color style reveals steps with separate completion frames and final result',async()=>{
- const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,12);
+ const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,14);
  for(const [key,style] of styles){
   const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
   assert.match(start,/0%/);assert.match(end,/100%/);
-  assert.doesNotMatch(start,/Connecting to family manager|Delivery completed/);
+  assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
   assert.doesNotMatch(start,/<table|<tr|<td/);
   assert.match(end,/Completed/);
   const h=harness();await h.action('lg:typerun:y:'+key);
@@ -175,5 +175,27 @@ test('action emoji identifies each step, keeps progress marks separate and revea
  }
  const h=harness();await h.action('lg:typerun:y:l');
  assert.equal(h.replies.length,1);
- assert.match(h.calls.at(-1).payload.text,/📦 <b>Delivery completed<\/b> ✅/);
+ assert.match(h.calls.at(-1).payload.text,/✉️ <b>Invitation successfully sent<\/b> ✅/);
+});
+
+test('action diff retains semantic emoji, highlights only finished rows and uses invitation-specific success',async()=>{
+ for(const [key,f] of Object.entries(FLOWS))for(const id of ['m','n']){
+  const style=LIVE_TYPE_STYLES[id],frames=refinedFrames(f,{reveal:true});
+  for(const frame of frames){
+   const html=renderLiveType(f,style,frame);
+   const lines=html.match(/<pre><code class="language-diff">([\s\S]+?)<\/code><\/pre>/)[1].split('\n');
+   assert.equal(lines.length,Math.max(frame.done,frame.running===null?0:frame.running+1));
+   assert.equal(lines.filter(l=>l.startsWith('+ ')).length,id==='m'?frame.done:frame.done===5?1:0);
+   for(let i=0;i<lines.length;i++){
+    assert.ok(lines[i].slice(2).startsWith(ACTION_EMOJI[key][i]+' '));
+    if(i<frame.done)assert.ok(lines[i].endsWith(' ✓'));
+    else assert.ok(!lines[i].startsWith('+ '));
+   }
+   if(key==='y')assert.doesNotMatch(html,/Delivery completed|Finalizing delivery/);
+  }
+  const h=harness();await h.action('lg:typerun:'+key+':'+id);
+  assert.equal(h.calls.length,frames.length-1);
+ }
+ assert.equal(FLOWS.y.steps.at(-1),'Invitation successfully sent');
+ assert.equal(ACTION_EMOJI.y.at(-1),'✉️');
 });
