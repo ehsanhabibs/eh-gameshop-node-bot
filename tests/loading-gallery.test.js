@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {FLOWS,SPINNERS,BARS,REFINED,ARC,STEP_SPINNERS,SPINNER_VARIANTS,LIVE_TYPE_STYLES,ACTION_EMOJI,renderLiveType,refinedFrames,renderRefined,boldUnicode,mixedText,renderProgress,renderLoading,registerLoadingGallery}=require('../lib/loading-gallery');
+const {FLOWS,SPINNERS,BARS,REFINED,ARC,STEP_SPINNERS,SPINNER_VARIANTS,LIVE_TYPE_STYLES,ACTION_EMOJI,renderOuterBorder,renderLiveType,refinedFrames,renderRefined,boldUnicode,mixedText,renderProgress,renderLoading,registerLoadingGallery}=require('../lib/loading-gallery');
 function harness(admin=true){
  const commands={},actions=[],replies=[],calls=[];let mid=0;
  registerLoadingGallery({command(n,f){commands[n]=f},action(r,f){actions.push([r,f])}},{isAdmin:()=>admin,sleep:async()=>{},baseUrl:()=>'https://example.com/portal.html'});
@@ -128,7 +128,7 @@ test('circular arrow choices are runnable and separate from native button animat
  }
 });
 test('each live font and color style reveals steps with separate completion frames and final result',async()=>{
- const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,16);
+ const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,19);
  for(const [key,style] of styles){
   const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
@@ -136,6 +136,7 @@ test('each live font and color style reveals steps with separate completion fram
   assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
   assert.doesNotMatch(start,/<table|<tr|<td/);
   assert.match(end,/Completed/);
+  if(style.kind==='outerBorder')continue;
   const h=harness();await h.action('lg:typerun:y:'+key);
   assert.equal(h.replies.length,1);assert.equal(h.calls.length,frames.length-1);
   assert.ok(h.calls.every(c=>c.method==='editMessageText'&&c.payload.message_id===1));
@@ -169,7 +170,7 @@ test('action emoji identifies each step, keeps progress marks separate and revea
    assert.equal(lines.length,count);
    for(let i=0;i<count;i++)assert.ok(lines[i].startsWith(ACTION_EMOJI[key][i]+' '));
    assert.ok(lines.slice(0,frame.done).every((line,i)=>line.endsWith(i===4?'✅':'✓')));
-   if(frame.running!==null)assert.ok(lines[frame.running].endsWith(STEP_SPINNERS.braille[frame.arc%STEP_SPINNERS.braille.length]));
+   if(frame.running!==null)assert.ok(lines[frame.running].endsWith(STEP_SPINNERS[style.spinner][frame.arc%STEP_SPINNERS[style.spinner].length]));
    assert.doesNotMatch(html,/\+ ✓|language-diff/);
   }
  }
@@ -226,10 +227,11 @@ test('python lifecycle changes running Unicode bold to comments and only final r
  const h=harness();await h.action('lg:typerun:y:p');assert.match(h.calls.at(-1).payload.text,/language-python/);
 });
 
-test('live text styles vary all eleven bars and distinct spinner/bar pairings without changing text lifecycle',()=>{
+test('live text styles use selected bars and two spinners without changing text lifecycle',()=>{
  const styles=Object.values(LIVE_TYPE_STYLES);
- assert.equal(new Set(styles.map(s=>s.barIndex)).size,BARS.length);
- assert.equal(new Set(styles.map(s=>s.barIndex+':'+s.spinner)).size,styles.length);
+ assert.deepEqual([...new Set(styles.map(s=>s.barIndex))].sort((a,b)=>a-b),[0,1,2,7]);
+ assert.deepEqual([...new Set(styles.map(s=>s.spinner))].sort(),['arc','clockwise']);
+ assert.deepEqual(BARS[7],['Green emoji','🟩','⬜']);
  assert.ok(styles.filter(s=>s.spinner==='arc').length>=3);
  for(const f of Object.values(FLOWS))for(const style of styles){
   const b=BARS[style.barIndex],symbols=STEP_SPINNERS[style.spinner];
@@ -245,4 +247,29 @@ test('live text styles vary all eleven bars and distinct spinner/bar pairings wi
    previous=html;
   }
  }
+});
+
+test('new left lifecycle replaces action emoji with check; right status column stays fixed',()=>{
+ for(const [k,f] of Object.entries(FLOWS))for(const frame of refinedFrames(f,{reveal:true})){
+  const left=renderLiveType(f,LIVE_TYPE_STYLES.q,frame).match(/<blockquote>([\s\S]*?)<\/blockquote>/)[1].split('\n');
+  for(let i=0;i<frame.done;i++)assert.ok(left[i].startsWith(i===4?'✅ ':'✓ '));
+  if(frame.running!==null)assert.ok(left[frame.running].startsWith(ACTION_EMOJI[k][frame.running]+' '));
+  const right=renderLiveType(f,LIVE_TYPE_STYLES.r,frame).match(/<pre>([\s\S]*?)<\/pre>/)[1].split('\n');
+  assert.equal(new Set(right.map(x=>x.length)).size,1);
+ }
+});
+test('outer border is a single rich table cell with no internal grid',()=>{
+ for(const f of Object.values(FLOWS))for(const fr of refinedFrames(f,{reveal:true})){
+  const {html}=renderOuterBorder(f,LIVE_TYPE_STYLES.s,fr);
+  assert.match(html,/<table bordered><tr><td>/);
+  assert.equal((html.match(/<td>/g)||[]).length,1);
+  assert.equal((html.match(/<tr>/g)||[]).length,1);
+  assert.doesNotMatch(html,/<pre|<code/);
+ }
+});
+test('blue link uses neutral target and disables preview on every frame',async()=>{
+ const h=harness();await h.action('lg:typerun:y:j');
+ assert.match(h.replies[0].text,/href="https:\/\/example.com\//);
+ assert.equal(h.replies[0].extra.link_preview_options.is_disabled,true);
+ assert.ok(h.calls.every(c=>c.payload.link_preview_options.is_disabled));
 });
