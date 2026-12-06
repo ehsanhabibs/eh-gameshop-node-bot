@@ -52,8 +52,11 @@ test('order copy button copies canonical ID, compact count follows confirmed rec
   const rich=renderOrderInviteProgress(order,entries,{},7000);
   const header=rich.blocks[0].cells[0][0].text,actions=rich.blocks[0].cells[1][0].text;
   const copy=header.find(x=>x?.type==='button'&&x.button.copy_text);
-  assert.deepEqual(copy.button,{text:'YT0872-2 ⧉',style:'primary',copy_text:{text:'YT0872'}});
+  assert.deepEqual(copy.button,{text:'YT0872-2',style:'primary',copy_text:{text:'YT0872'}});
+  assert.ok(header.some(x=>x?.type==='superscript'&&x.text==='1 Jan, 06:00 AM'));
+  assert.ok(header.indexOf(copy)>header.findIndex(x=>x?.type==='superscript'&&x.text==='1 Jan, 06:00 AM'));
   assert.ok(actions.some(x=>x?.type==='superscript'&&x.text==='Invited emails · '+n+'/3'));
+  if(n>1)assert.ok(actions.filter(x=>x==='\n\n').length>=n);
   assert.equal(actions.filter(x=>x?.type==='button'&&x.button.text==='✓'&&x.button.style==='success').length,n);
   assert.deepEqual(actions.filter(x=>x?.type==='code').map(x=>x.text),items.slice(0,n).map(x=>x.email));
   assert.equal(header.some(x=>x?.type==='button'&&x.button.text==='✓ COMPLETED'),n===3);
