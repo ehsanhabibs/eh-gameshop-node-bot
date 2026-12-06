@@ -565,13 +565,13 @@ test('timing uses actual elapsed clock and completed step durations freeze',()=>
  now=3900;const frame=stamp({done:1,running:1,arc:2});
  assert.deepEqual(frame.timing,{total:2900,steps:[1700,850]});
  const {blocks}=renderOuterBorder(FLOWS.y,LIVE_TYPE_STYLES.j,frame);
- assert.equal(blocks[0].cells[1][1].text.text,'2.9s');
+ assert.equal(blocks[0].cells[1][1].text.text,'⏱︎ 2.9s');
  assert.equal(blocks[0].cells[2][1].text.text,'1.7s');assert.equal(blocks[0].cells[3][1].text.text,'0.8s');
 });
 test('timed completed style has a safe inline fallback without losing its border or timers',()=>{
  const f=FLOWS.y,frame={...refinedFrames(f,{reveal:true}).at(-1),timing:{total:10000,steps:[1700,1700,1700,1700,1800]}};
  const {blocks}=renderOuterBorder(f,LIVE_TYPE_STYLES.j,frame,{statusInCell:false});
- assert.equal(blocks[0].is_bordered,undefined);assert.equal(blocks[0].cells[1][1].text.text,'10.0s');
+ assert.equal(blocks[0].is_bordered,undefined);assert.equal(blocks[0].cells[1][1].text.text,'⏱︎ 10.0s');
  assert.equal(blocks[0].cells[1][0].text[0].type,'bold');
  assert.equal(blocks[0].cells.at(-1)[1].text.text,'1.8s');
 });
@@ -586,6 +586,9 @@ test('priority link demo has no visible grid, small right aligned timers and sta
   }
   if(frame.running!==null){
    assert.equal(table.cells[1][0].text[0].text,'◉ Running step '+(frame.running+1)+'/5');
+   assert.equal(table.cells[1][0].text[0].type,'superscript');
+   assert.ok(table.cells[1][1].text.text.startsWith('⏱︎ '));
+   assert.ok(!table.cells.at(-1)[1].text.text.includes('⏱'));
    assert.equal(table.cells.at(-1)[0].text[0],STEP_SPINNERS.clockwise[frame.arc%STEP_SPINNERS.clockwise.length]+' ');
   }
  }
