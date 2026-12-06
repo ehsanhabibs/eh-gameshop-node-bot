@@ -887,7 +887,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if(!response.ok)return false;
       const route=await response.json();
       const availableManager=list=>Array.isArray(list)?list.find(m=>typeof m==='string'&&familyBinding(m)):null;
-      const next=route.primaryPending?primaryFamilyManager:(availableManager(route.workManagers)||availableManager(route.inspectManagers)||(route.inspectManager&&familyBinding(route.inspectManager)?route.inspectManager:null)||(route.testManager===familyPreferred?familyPreferred:primaryFamilyManager));
+      // Finish the selected read-only check before automatic queue routing can
+      // switch it back to the test account. Active work is guarded above.
+      const inspect=Array.isArray(route.inspectManagers)?route.inspectManagers:[];
+      const requested=inspect.includes(familyManager)&&familyBinding(familyManager)?familyManager:
+        inspect.includes(primaryFamilyManager)&&familyBinding(primaryFamilyManager)?primaryFamilyManager:availableManager(inspect);
+      const next=requested||(route.primaryPending?primaryFamilyManager:(availableManager(route.workManagers)||(route.inspectManager&&familyBinding(route.inspectManager)?route.inspectManager:null)||(route.testManager===familyPreferred?familyPreferred:primaryFamilyManager)));
       if(next===familyManager)return false;
       // Do not close an administrator's unresolved sign-in session automatically.
       if(familyWindowOpen()&&familyStatus!=='WORKER_READY')return false;
@@ -912,7 +917,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         console.log(next===primaryFamilyManager?'YOUTUBE_FAMILY_AUTO_SWITCH_PRIMARY':'YOUTUBE_FAMILY_AUTO_SWITCH_TEST');
       }finally{familySelecting=false;}
       if(binding.stock!==stockId)return switchAccount(binding.stock,binding.key);
-      startFamilyTab(false,true);return true;
+      startFamilyTab(Boolean(requested),true);return true;
     }catch(error){console.warn('YOUTUBE_FAMILY_AUTO_SWITCH_RETRY');return false;}
     finally{familyRouting=false;}
   }
