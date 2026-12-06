@@ -113,6 +113,8 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  assert.deepEqual(await post('progress','test@example.test',{...job,stage:'prepared'}),{ok:true});
  assert.ok(data.youtubeFamilyInvites[0].preparedAt);
  const options=await post('manager-options','primary@example.test');assert.equal(options.testManager,'test@example.test');
+ assert.deepEqual(await post('routing','primary@example.test'),{primaryPending:false,testManager:'test@example.test'});
+ assert.equal(await post('routing','test@example.test'),403);
  await post('result','test@example.test',{...job,outcome:'sent'});
  assert.equal(one.items[0].status,'Completed');assert.match(await cmd('/invitecancel one@example.test YT-NEW'),/cancellation queued/);
  const cancel=(await post('claim','test@example.test',{supportsCancel:true})).job;
@@ -152,5 +154,15 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  assert.ok(edits.some(v=>v[3].includes('Mode: AUTO')&&v[3].includes('DELIVERY COMPLETED · 1/1')));
  const live={id:'YTREAL',type:'family',items:[{id:'R',email:'real@example.test',status:'Pending Review'}]};data.youtubeRequests.push(live);
  await cmd('/invite real@example.test');assert.equal(data.youtubeFamilyInvites.at(-1).manager,'primary@example.test');
+ assert.equal((await post('routing','primary@example.test')).primaryPending,true);
+ const realJob=(await post('claim','primary@example.test')).job;await post('result','primary@example.test',{...realJob,outcome:'sent'});
+ assert.equal((await post('routing','primary@example.test')).primaryPending,false);
+ data.resellers['12345']={active:true,creditAuthorized:true};
+ const count=()=>progress.filter(x=>x.method==='sendRichMessage'&&x.payload.chat_id===12345).length;
+ assert.match(await cmd('/inviteauto 12345 on'),/notification sent/);assert.equal(count(),1);
+ assert.match(await cmd('/inviteauto 12345 on'),/already ON/);assert.equal(count(),1);
+ const realAuto={id:'YT-REAL-AUTO',type:'family',resellerId:'12345',customerId:'12345',source:'reseller_telegram',price:100,status:'Pending Review',createdAt:new Date(data.resellers['12345'].youtubeFamilyAuto.since+1).toISOString(),items:[{id:'RA',email:'auto@example.test',status:'Pending Review'}]};data.youtubeRequests.push(realAuto);data.ledger.push({orderId:realAuto.id,resellerId:'12345',type:'SALE_DUE',debit:100});
+ assert.equal((await post('routing','primary@example.test')).primaryPending,true);assert.equal(data.youtubeFamilyInvites.at(-1).manager,'primary@example.test');
+ assert.match(await cmd('/inviteauto 12345 off'),/OFF/);assert.equal(count(),1);
  assert.ok(notices.some(n=>n[2]?.reply_markup?.inline_keyboard[0][0].callback_data.startsWith('ytfc:')));
 });
