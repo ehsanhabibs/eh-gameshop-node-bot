@@ -1314,7 +1314,7 @@ function youtubeRequestStatusHtml(parent){
 }
 async function notifyYoutubeRequestOwner(parent){
  const html=youtubeRequestStatusHtml(parent),refs=(parent.telegramMessages||[]).filter(x=>x.kind==='youtube_reseller_status');
- if(refs.length){await syncTrackedMessages({targets:[parent],telegram:bot.telegram,save:saveData,render:async()=>({rich:true,rich_message:{html}}),sendFallback:async ref=>bot.telegram.callApi('sendRichMessage',{chat_id:Number(ref.chatId),rich_message:{html}})});return;}
+ if(refs.length){await syncTrackedMessages({targets:[parent],filterRef:ref=>ref.kind==='youtube_reseller_status',telegram:bot.telegram,save:saveData,render:async()=>({rich:true,rich_message:{html}}),sendFallback:async ref=>bot.telegram.callApi('sendRichMessage',{chat_id:Number(ref.chatId),rich_message:{html}})});return;}
  try{const sent=await bot.telegram.callApi('sendRichMessage',{chat_id:Number(parent.resellerId||parent.customerId),rich_message:{html}});domain.trackTelegramMessage(parent,{chatId:sent.chat.id,messageId:sent.message_id,kind:'youtube_reseller_status'});await saveData();}catch(e){console.error('YouTube request status notification failed:',parent.id,e.message);}
 }
 function updateYoutubeParentStatus(parent){const rows=parent.items||[],done=rows.length&&rows.every(x=>['Completed','Cancelled'].includes(x.status));parent.status=done?(rows.some(x=>x.status==='Completed')?'Completed':'Cancelled'):rows.some(x=>x.status==='Hold')?'Hold':'In Progress';parent.updatedAt=new Date().toISOString();}
