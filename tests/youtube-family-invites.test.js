@@ -328,3 +328,34 @@ test('two complete test scans release only absent uncertain capacity and keep du
  assert.equal(data.youtubeFamilyInvites.filter(j=>j.email===review.email).length,1);
  assert.equal(data.ledger.length,2);
 });
+
+test('bound production managers receive overflow in registration order, never test or unbound accounts',async()=>{
+ const token='test-family-worker-token-for-regression',previous=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
+ process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const routes=new Map(),primary='primary@example.test',second='second@example.test',third='third@example.test',unbound='unbound@example.test',sandbox='test@example.test';
+ const data={youtubeRequests:[],ledger:[],resellers:{'12345':{active:true,creditAuthorized:true,youtubeFamilyAuto:{enabled:true,since:Date.now()-60000,adminChatId:1}}},youtubeFamilyManagers:[{email:primary,initialUsed:5},{email:unbound,initialUsed:0},{email:second,initialUsed:4},{email:sandbox,initialUsed:0,testOnly:true},{email:third,initialUsed:0}],youtubeFamilyInvites:[]};
+ const make=(id)=>{const o={id,type:'family',resellerId:'12345',customerId:'12345',source:'reseller_telegram',price:100,status:'Pending Review',createdAt:new Date().toISOString(),items:[{id:id+'-1',email:id.toLowerCase()+'@example.test',status:'Pending Review'}]};data.youtubeRequests.push(o);data.ledger.push({orderId:id,resellerId:'12345',type:'SALE_DUE',debit:100});return o;};
+ try{mount({data,requireAdmin:async()=>true,save:async()=>{},updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:()=>{},telegram:{sendMessage:async()=>{}}}});}
+ finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
+ const post=async(route,manager,body={})=>{let out;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){out=v},sendStatus(v){out=v}});return out;};
+ const one=make('YTONE'),two=make('YTTWO');
+ const options=await post('manager-options',primary);assert.ok(options.managers.some(m=>m.email===second&&!m.testOnly));
+ const boundManagers=[primary,second,third,sandbox];
+ const routing=await post('routing',primary,{boundManagers});
+ assert.equal(routing.primaryPending,false);
+ assert.deepEqual(routing.productionManagers,[primary,second,third]);
+ assert.deepEqual(routing.workManagers,[second,third]);
+ assert.deepEqual(data.youtubeFamilyInvites.map(j=>j.manager),[second,third]);
+ // A real full group was discovered after reserving a slot. No Send has
+ // been dispatched: transfer only this queued auto job on the next poll.
+ const blocked=await post('claim',second,{capacity:{free:0,emails:[]}});
+ assert.equal(blocked.job,null);
+ assert.equal(data.youtubeFamilyManagers.find(m=>m.email===second).initialUsed,5);
+ await post('routing',primary,{boundManagers});
+ assert.equal(data.youtubeFamilyInvites.find(j=>j.orderId===one.id).manager,third);
+ assert.equal(data.youtubeFamilyInvites.find(j=>j.orderId===two.id).manager,third);
+ assert.equal(data.youtubeFamilyInvites.length,2);
+ const job=(await post('claim',third,{capacity:{free:5,emails:[]}})).job;
+ assert.ok(job);assert.equal(await post('result',second,{...job,outcome:'sent'}),409);
+ assert.equal(data.ledger.length,2);
+});
