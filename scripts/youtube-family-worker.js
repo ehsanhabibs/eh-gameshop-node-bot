@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const fs=require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const familyUrl = 'https://myaccount.google.com/family/details?hl=en';
@@ -378,6 +379,16 @@ async function main() {
   let page=await findVerifiedFamilyTab(context.pages(),manager) ||
     (hosted ? context.pages().find(isFamilyTab) : !debugPort && context.pages()[0]) || await context.newPage();
   if (hosted && process.env.YOUTUBE_FAMILY_FOCUS_ON_START === '1') await page.bringToFront();
+  const overviewFile=process.env.YOUTUBE_FAMILY_OVERVIEW_FILE;
+  let result;
+  let rememberedUrl='';
+  if(overviewFile)try{const saved=new URL(fs.readFileSync(overviewFile,'utf8'));if(saved.origin===google&&familyPath(saved).replace(/\/$/,'')==='/family/details')rememberedUrl=saved.href;}catch{}
+  if(rememberedUrl&&!await verifyManager(page,manager).catch(()=>false)){
+    // Preserve existing tabs and login; open the saved account in a separate tab.
+    const restored=await context.newPage();
+    try{await restored.goto(rememberedUrl,{waitUntil:'domcontentloaded',timeout:25000});if(await verifyManager(restored,manager))page=restored;}catch{}
+    if(page!==restored)await restored.close().catch(()=>{});
+  }
   let stopped = false;
   let draining = false;
   let busy = false;
@@ -392,7 +403,7 @@ async function main() {
     if (message === 'focus') void page.bringToFront().catch(() => {});
     if (message !== 'drain') return;
     draining = true;
-    if (!busy) process.exit(0);
+    if (!busy&&!result) process.exit(0);
   });
   async function post(action, payload = {}) {
     const response = await fetch(new URL('/api/youtube-family/' + action, base), {
@@ -403,15 +414,15 @@ async function main() {
     return response.json();
   }
 
-  let result;
   let waiting;
   let tabAnnounced = false;
-  while (!stopped && !draining) {
+  while (result||(!stopped && !draining)) {
     try {
       if (result) {
         await post('result', result);
         result = undefined;
       }
+      if(draining||stopped)break;
       // A Google account switch may open a new tab. Adopt only a Family tab
       // whose visible account identity exactly matches the registered manager.
       if(!isFamilyTab(page)||!await verifyManager(page,manager).catch(()=>false)){
@@ -437,6 +448,10 @@ async function main() {
         waiting = 'manager';
         await delay(5000);
         continue;
+      }
+      if(overviewFile&&isFamilyOverview(page)){
+        const nextUrl=familyOverviewUrl(page);
+        if(nextUrl!==rememberedUrl)try{fs.writeFileSync(overviewFile+'.tmp',nextUrl,{mode:0o600});fs.renameSync(overviewFile+'.tmp',overviewFile);rememberedUrl=nextUrl;}catch{}
       }
       if (waiting !== 'ready') console.log('YOUTUBE_FAMILY_WORKER_READY');
       waiting = 'ready';
@@ -477,7 +492,7 @@ async function main() {
       busy = false;
       if (hosted) process.send('family-job-idle');
     }
-    if (!stopped && !draining) await delay(5000);
+    if (result||(!stopped && !draining)) await delay(5000);
   }
 }
 
