@@ -220,3 +220,38 @@ test('group inspection is admin-only, read-only, manager-scoped and reports join
  assert.match((await cmd('/invitecheck pending@example.test')).message,/primary@example.test · <b>INVITED/);
  assert.equal(data.youtubeFamilyInvites.length,0);assert.equal(data.youtubeFamilyManagers[0].initialUsed,0);assert.deepEqual(data.ledger,[]);
 });
+
+test('Family group and bulk screens emit native rich tables with supported button types',async()=>{
+ const token='test-family-worker-token-for-regression',old=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
+ process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const commands=new Map(),routes=new Map(),actions=new Map(),calls=[];
+ const order={id:'YT1234',type:'family',status:'Pending Review',items:[{id:'i1',email:'pending@example.test',status:'Pending Review'}]};
+ const data={youtubeRequests:[order],ledger:[]};
+ try{mount({data,requireAdmin:async ctx=>ctx.from.id===1,save:async()=>{},updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),action:(n,h)=>actions.set(n,h),telegram:{sendMessage:async()=>{},callApi:async(method,payload)=>{calls.push({method,payload});return {message_id:9};}}}});}
+ finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}
+ let last;
+ const base={from:{id:1},chat:{id:1,type:'private'},reply:async(message,opts)=>{last=opts;}};
+ async function cmd(text){await commands.get(text.split(' ')[0].slice(1))({...base,message:{text}});}
+ async function click(button){const match=button.callback_data.match(/^yfp:([a-f0-9-]{36})$/);assert.ok(match);const action=[...actions.entries()].find(([key])=>key instanceof RegExp&&key.test(button.callback_data))[1];await action({...base,match,answerCbQuery:async()=>{}});}
+ async function post(route,body={}){let result;await routes.get('/api/youtube-family/'+route)({body:{manager:'primary@example.test',...body},get:()=> 'Bearer '+token},{set(){},json(v){result=v},sendStatus(v){result=v}});return result;}
+ await cmd('/invitemanager primary@example.test 0');
+ await cmd('/invitecheck member@example.test');
+ const {job}=await post('claim',{supportsInspect:true});
+ await post('result',{...job,outcome:'inspected',snapshot:{free:3,members:[{email:'member@example.test',state:'joined'},{email:'pending@example.test',state:'invited'}]}});
+ await cmd('/invite');await click(last.reply_markup.inline_keyboard[0][0]);await click(last.reply_markup.inline_keyboard[0][0]);
+ const blocks=calls.at(-1).payload.rich_message.blocks;
+ const tables=blocks.filter(b=>b.type==='table');
+ assert.equal(tables[0].cells[0].length,3);
+ assert.equal(tables[0].cells[0][0].text[2].button.style,'success');
+ assert.equal(tables[1].cells[2][1].text.button.style,'primary');
+ assert.equal(tables[1].cells[1][1].text.button.disabled.constructor,Object);
+ await cmd('/invite');await click(last.reply_markup.inline_keyboard[1][0]);
+ const bulk=calls.at(-1).payload.rich_message.blocks;
+ const cell=bulk.find(b=>b.type==='table').cells[0][1].text.button;
+ await click(cell);
+ const selected=calls.at(-1).payload.rich_message.blocks;
+ assert.equal(selected.find(b=>b.type==='table').cells[0][1].text.button.style,'success');
+ assert.ok(selected.find(b=>b.type==='buttons').buttons.every(b=>typeof b.callback_data==='string'));
+ assert.equal(data.youtubeFamilyInvites.length,0);
+ assert.deepEqual(data.ledger,[]);
+});
