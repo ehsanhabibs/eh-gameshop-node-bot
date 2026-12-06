@@ -118,6 +118,6 @@ test('YouTube type chooser keeps Individual on the left and Family on the right 
  const source=require('node:fs').readFileSync(require.resolve('../reseller-system'),'utf8');
  const rows=source.match(/<tg-button-row><tg-button[^>]+data="rs:youtube:individual"[^>]*>[^<]+<\/tg-button><tg-button[^>]+data="rs:youtube:family"[^>]*>[^<]+<\/tg-button><\/tg-button-row>/g);
  assert.equal(rows?.length,2);
- assert.equal((source.match(/data="rs:yt:emails">SUBMIT EMAILS/g)||[]).length,3);
+ assert.equal((source.match(/data="rs:yt:emails">↓ SUBMIT EMAILS/g)||[]).length,3);
  assert.doesNotMatch(source,/CONTINUE · ENTER EMAILS/);
 });
