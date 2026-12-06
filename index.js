@@ -143,6 +143,7 @@ function isProtectedPreview(chatId, messageId) {
 }
 const screenCleanup = screenCleanupLib.createScreenCleanup({ isProtected: isProtectedPreview, store: () => (data.screenPreviews ||= {}), saveData: () => saveData(), labels: screenMenuLabels, onDeleted: (chatId, messageId) => { screenCleanupLib.forgetMessage(data.screenPreviews || {}, chatId, messageId); forgetTrackedTelegramMessage(chatId, messageId); } });
 screenCleanup.patch(require("telegraf").Telegram);
+require("./lib/advanced-feature-lab").registerAdvancedLab(bot,{isAdmin});
 bot.use(screenCleanup.middleware);
 // Telegram accepts ONE answer per button tap. Many handlers answer blank first and then try to show an alert, which was silently lost.
 // A blank answer is now held back (max 1.5 s); a later answer with text replaces it, otherwise the blank one is sent when the handler ends.
