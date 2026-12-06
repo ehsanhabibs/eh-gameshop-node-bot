@@ -52,7 +52,7 @@ test('order copy button copies canonical ID, compact count follows confirmed rec
   const rich=renderOrderInviteProgress(order,entries,{},7000);
   const header=rich.blocks[0].cells[0][0].text,actions=rich.blocks[0].cells[1][0].text;
   const copy=header.find(x=>x?.type==='button'&&x.button.copy_text);
-  assert.deepEqual(copy.button,{text:'YT0872-2 ⧉',style:'link',copy_text:{text:'YT0872'}});
+  assert.deepEqual(copy.button,{text:'YT0872-2 ⧉',style:'primary',copy_text:{text:'YT0872'}});
   assert.ok(actions.some(x=>x?.type==='superscript'&&x.text==='Invited emails · '+n+'/3'));
   assert.equal(actions.filter(x=>x?.type==='button'&&x.button.text==='✓'&&x.button.style==='success').length,n);
   assert.deepEqual(actions.filter(x=>x?.type==='code').map(x=>x.text),items.slice(0,n).map(x=>x.email));
