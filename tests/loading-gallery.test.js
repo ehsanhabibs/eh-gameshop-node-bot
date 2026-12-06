@@ -288,3 +288,19 @@ test('outer code text remains inside one border and final diff is a sibling',()=
  assert.match(renderOuterBorder(f,style,frames[0]).html,/<td>[\s\S]*<code>[\s\S]*<\/code><\/td>/);
  assert.match(renderOuterBorder(f,style,frames.at(-1)).html,/<\/table><pre><code class="language-diff">/);
 });
+
+test('running demo can be cancelled and selected style is saved and removed',async()=>{
+ let handler,regexp;const data={},calls=[],replies=[],answers=[];let writes=0;let started;
+ const first=new Promise(r=>{started=r;});
+ registerLoadingGallery({command(){},action(r,f){regexp=r;handler=f}},{isAdmin:()=>true,data,saveData:async()=>{writes++},sleep:()=>new Promise(()=>{})});
+ const ctx={chat:{type:'private',id:123},from:{id:123},reply:async(text,extra)=>{replies.push({text,extra});started();return {message_id:1}},answerCbQuery:async t=>answers.push(t),telegram:{callApi:async(method,payload)=>{calls.push({method,payload});return true;}}};
+ const action=(value)=>handler({...ctx,match:value.match(regexp)});
+ const run=action('lg:typerun:y:u');await first;
+ const buttons=replies[0].extra.reply_markup.inline_keyboard.flat();
+ const cancel=buttons.find(b=>b.callback_data.startsWith('lg:cancel:')).callback_data;
+ await action('lg:pick:typerun:y:u');if(data.loadingLabSelections['123'][0]!=='typerun:y:u'||writes!==1)throw Error('save failed');
+ await action(cancel);await run;
+ if(!calls.at(-1).payload.text.includes('DEMO CANCELLED'))throw Error('cancel failed');
+ await action('lg:selected');if(!replies.at(-1).text.includes('typerun:y:u'))throw Error('selected list missing');
+ await action('lg:pick:typerun:y:u');if(data.loadingLabSelections['123'].length||writes!==2)throw Error('remove failed');
+});
