@@ -351,31 +351,63 @@ function inspectFamilyOverviewDom(main,manager){
 // Cards can contain a display name rather than an email. Do not use the
 // invitation/cancellation mutation workflow to discover members.
 function inspectMemberCardsDom(main,manager){
-  const selector='a,button,[role="link"],[role="button"],[tabindex="0"]';
+  // Google may use ordinary clickable DIVs rather than accessible buttons.
+  // The same selector must be used when reopening a candidate by its index.
+  const selector='a,button,[role="link"],[role="button"],[tabindex="0"],[jsaction*="click"],[onclick]';
   const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[aria-hidden="true"],[hidden]');};
   const emails=v=>[...new Set((String(v||'').toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[]))];
   const nodes=[...main.querySelectorAll(selector)];
-  const cards=[];
+  const marker=/(?:^|\n)\s*(?:family member|member|parent|child|invited|invitation sent|invitation pending|pending invitation|not yet accepted|member since\b[^\n]*|joined on\b[^\n]*)\s*(?:\n|$)/i;
+  const unsafe=/\b(?:family manager|send invitations?|invite (?:a new|family member|someone)|add family member|remove (?:member|family|this|the)|delete|cancel invitation|resend|settings|learn more|help|manage family|leave family|create family|sign out|switch account)\b/i;
+  const candidates=[];
   for(let index=0;index<nodes.length;index++){
     const el=nodes[index];if(!visible(el))continue;
-    const text=(el.innerText||'').trim(),label=(el.getAttribute('aria-label')||'').trim(),value=[text,label].filter(Boolean).join('\n');
-    if(!value||value.length>400||/family manager|send invitation|invite (?:a new|family member|someone)|add family member|remove|delete|cancel|resend|settings|learn more|help|manage family|leave family|create family/i.test(value))continue;
+    const text=(el.innerText||'').trim(),label=(el.getAttribute('aria-label')||'').trim(),title=(el.getAttribute('title')||'').trim(),value=[text,label,title].filter(Boolean).join('\n');
+    if(!value||value.length>400||unsafe.test(value))continue;
     const addresses=emails(value);if(addresses.includes(manager)||addresses.length>1)continue;
     const href=el.getAttribute('href');let detailHref='';
-    if(href){
-      try{const u=new URL(href,location.href),p=u.pathname.replace(/^\/u\/\d+(?=\/)/,'');
-        if(u.origin!=='https://myaccount.google.com'&&u.origin!=='https://families.google.com')continue;
-        if(!/^\/famil(?:y|ies)(?:\/|$)/i.test(p)||/invite|remove|delete|cancel|leave|settings|create/i.test(p))continue;
-        if(p.replace(/\/$/,'')==='/family/details'&&!u.searchParams.has('memberId')&&!u.searchParams.has('member'))continue;
+    if(href&&href!=='#'){
+      try{
+        const u=new URL(href,location.href),p=u.pathname.replace(/^\/u\/\d+(?=\/)/,'');
+        if(!['https://myaccount.google.com','https://families.google.com'].includes(u.origin))continue;
+        if(!/^\/famil(?:y|ies)(?:\/|$)/i.test(p)||/(?:^|\/)(?:invite|remove|delete|cancel|leave|settings|create|send|accept|resend)(?:\/|$)/i.test(p))continue;
+        if(p.replace(/\/$/,'')==='/family/details'&&![...u.searchParams.keys()].some(k=>/^(?:member(?:id)?|familymemberid|invitationid|personid|userid)$/i.test(k)))continue;
+        // Only member/detail navigation paths, never unrelated Family actions.
+        if(!/member|detail|person|profile|invitation/i.test(p))continue;
+        if([...u.searchParams.keys()].some(k=>/action|remove|cancel|delete|send|accept/i.test(k)))continue;
         detailHref=u.href;
       }catch{continue;}
     }
-    const memberMarker=/(?:^|\n)\s*(?:family member|member|parent|child|invited|invitation sent|invitation pending|pending invitation|not yet accepted|member since\b[^\n]*)\s*(?:\n|$)/i.test(value);
-    if(!detailHref&&!memberMarker&&!addresses.length)continue;
-    cards.push({index,key:detailHref||value,email:addresses[0]||'',state:'unknown'});
+    // A name and its status can be separate children of the same list row.
+    const row=el.closest('[role="listitem"],li,tr,[role="row"]');
+    const rowText=row&&row!==main&&row.innerText?.length<=400?row.innerText.trim():'';
+    const rowAddresses=emails(rowText);
+    const rowEvidence=rowText&&!unsafe.test(rowText)&&!rowAddresses.includes(manager)&&rowAddresses.length<=1&&marker.test(rowText);
+    const strong=Boolean(detailHref||marker.test(value)||addresses.length||rowEvidence);
+    // A bare focusable wrapper is not a safe member action; require actual
+    // link/button/click semantics before considering name-only sibling cards.
+    const actionable=el.matches('a,button,[role="link"],[role="button"],[jsaction*="click"],[onclick]');
+    if(!actionable&&!strong)continue;
+    candidates.push({index,key:detailHref||value,email:addresses[0]||rowAddresses[0]||'',strong,el,row,detailHref});
   }
-  // Nested controls for the same card must not cause duplicate clicks.
-  return cards.filter((c,i)=>!cards.some((d,j)=>j!==i&&nodes[c.index].contains(nodes[d.index])&&(c.key===d.key||c.email&&c.email===d.email)));
+  // Name-only cards may share a repeated structure with a verified member
+  // card, or with the manager row (whose own address is never selected).
+  const shape=e=>[e.tagName,e.getAttribute('role')||'',e.getAttribute('class')||''].join('|');
+  const anchored=candidates.filter(c=>c.strong);
+  const matching=candidates.filter(c=>{
+    if(c.strong)return true;
+    if(!c.el.matches('a,button,[role="link"],[role="button"],[jsaction*="click"],[onclick]'))return false;
+    return anchored.some(a=>a.el!==c.el&&a.el.parentElement===c.el.parentElement&&shape(a.el)===shape(c.el))||
+      Boolean(c.row&&anchored.some(a=>a.row&&a.row!==c.row&&a.row.parentElement===c.row.parentElement&&shape(a.row)===shape(c.row)&&shape(a.el)===shape(c.el)));
+  });
+  // Select one navigation control per member row; prefer direct detail links
+  // and explicit member evidence over nested focusable wrappers.
+  return matching.filter(c=>!matching.some(d=>d!==c&&(
+    (c.row&&c.row===d.row||c.el.contains(d.el)||d.el.contains(c.el))&&
+    (Number(Boolean(d.detailHref))>Number(Boolean(c.detailHref))||
+     Boolean(d.detailHref)===Boolean(c.detailHref)&&(Number(d.strong)>Number(c.strong)||
+     d.strong===c.strong&&c.el.contains(d.el)))
+  ))).map(({index,key,email})=>({index,key,email,state:'unknown'}));
 }
 function classifyMemberDetail(text,hasCancel,hasRemove){
   // An explicit action on the verified detail is stronger than a generic page label.
@@ -404,7 +436,7 @@ async function inspectGroup(page,manager,report=async()=>{}){
   if(initial.length>5||cards.length>5||!await verifyManager(page,manager))return failure('GROUP_OVERVIEW_AMBIGUOUS');
   const signature=rows=>JSON.stringify(rows.map(c=>c.key).sort());
   const members=new Map(initial.map(m=>[m.email,m]));
-  const selector='a,button,[role="link"],[role="button"],[tabindex="0"]';
+  const selector='a,button,[role="link"],[role="button"],[tabindex="0"],[jsaction*="click"],[onclick]';
   await notify('overview');
   for(let i=0;i<cards.length;i++){
     const card=cards[i];
@@ -421,14 +453,16 @@ async function inspectGroup(page,manager,report=async()=>{}){
       const recheck=await main.evaluate(inspectMemberCardsDom,manager,{timeout:4000});
       if(!await verifyManager(page,manager)||!recheck.some(c=>c.index===match[0].index&&c.key===card.key))continue;
       await target.click({timeout:5000});
-      // Wait for a real detail scope, not the still-visible overview.
-      const dialogs=page.getByRole('dialog').filter({visible:true});
+      // Some Google layouts replace the content without changing the URL.
+      const dialogs=page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true});
+      const overviewMarker=()=>main.getByText(/^family manager$/i,{exact:true}).filter({visible:true});
+      const inlineDetail=async()=>isFamilyOverview(page)&&await main.count()===1&&await overviewMarker().count()===0;
       for(let attempt=0;attempt<12;attempt++){
-        if(await dialogs.count()===1||!isFamilyOverview(page))break;
+        if(await dialogs.count()===1||!isFamilyOverview(page)||await inlineDetail())break;
         await delay(250);
       }
       if(!trustedFamilyPage(page)||!await verifyManager(page,manager))continue;
-      const scope=await dialogs.count()===1?dialogs:!isFamilyOverview(page)&&isFamilyTab(page)&&await main.count()===1?main:null;
+      const scope=await dialogs.count()===1?dialogs:((!isFamilyOverview(page)&&isFamilyTab(page)||await inlineDetail())&&await main.count()===1?main:null);
       if(!scope)continue;
       const addressPattern=/[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g;
       let txt='',addresses=[];
@@ -440,12 +474,12 @@ async function inspectGroup(page,manager,report=async()=>{}){
       }
       if(addresses.length!==1||card.email&&addresses[0]!==card.email||!await verifyManager(page,manager))continue;
       const control=pattern=>scope.getByRole('button',{name:pattern}).or(scope.getByRole('link',{name:pattern})).filter({visible:true});
-      const cancel=await control(/^cancel (?:the )?(?:invitation|invite)$/i).count()===1;
-      const remove=await control(/^remove (?:this |the )?(?:family )?member$/i).count()===1;
+      const cancel=await control(/^cancel (?:the |this )?(?:invitation|invite)(?:\s+to\s+.+)?$/i).count()===1;
+      const remove=await control(/^remove (?:this |the )?(?:family )?member(?:\s+.+)?$/i).count()===1;
       const email=addresses[0],state=classifyMemberDetail(txt,cancel,remove);
       const prior=members.get(email);
-      // Conflicting evidence is not a verified state.
-      members.set(email,{email,state:state==='unknown'?prior?.state||'unknown':prior?.state&&prior.state!=='unknown'&&prior.state!==state?'unknown':state});
+      // The freshly opened member detail is stronger than a generic overview label.
+      members.set(email,{email,state:state==='unknown'?prior?.state||'unknown':state});
     }catch{}finally{
       if(await verifyManager(page,manager).catch(()=>false))await openOverview().catch(()=>false);
     }
@@ -459,7 +493,7 @@ async function inspectGroup(page,manager,report=async()=>{}){
   const result=[...members.values()];
   const free=finalCapacity?.free??(result.length===5&&result.every(m=>m.state!=='unknown')?0:null);
   if(result.length>5||free!==null&&result.length>5-free)return failure('GROUP_OVERVIEW_AMBIGUOUS');
-  console.log('YOUTUBE_FAMILY_GROUP_INSPECTED '+JSON.stringify({members:result.length,free,unknown:result.filter(m=>m.state==='unknown').length}));
+  console.log('YOUTUBE_FAMILY_GROUP_INSPECTED '+JSON.stringify({cards:cards.length,members:result.length,free,unknown:result.filter(m=>m.state==='unknown').length,unread:free===null?null:Math.max(0,5-free-result.length)}));
   return {outcome:'inspected',snapshot:{members:result,free}};
 }
 async function verifyCancellationOnOverview(page, manager, recipient, before) {
