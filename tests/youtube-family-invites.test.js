@@ -147,6 +147,9 @@ test('repeat mode isolates test manager, excludes backlog and lets verified canc
  await cmd('/invitecancel cap4@example.test '+more[4].id);
  const againCancel=(await post('claim','test@example.test',{supportsCancel:true})).job;
  await post('result','test@example.test',{...againCancel,outcome:'cancelled'});
+ const failed=make('YT-FAILED-OLD','cap4@example.test',new Date(policy.since+1).toISOString());
+ failed.deliveryMode=api.classifyOrder(failed);
+ data.youtubeFamilyInvites.push({id:'failed-old',source:'sandbox_live',manager:testManager.email,orderId:failed.id,itemId:failed.items[0].id,email:failed.items[0].email,state:'failed',reason:'GOOGLE_SEND_NOT_READY',testRun:policy.run});
  const repeat=make('YT-REPEAT','cap4@example.test',new Date(policy.since+2).toISOString());
  repeat.deliveryMode=api.classifyOrder(repeat);
  const again=(await post('claim','test@example.test')).job;
