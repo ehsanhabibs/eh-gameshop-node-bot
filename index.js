@@ -1692,6 +1692,7 @@ async function runTicketHoldChecks(){const now=Date.now();for(const t of data.ti
 
 async function startApplication() {
   await connectMongoAndLoad();
+  await require('./lib/sandbox-restock-repair').run(data,{today:dhakaToday,save:saveData,removeMessage:r=>bot.telegram.deleteMessage(Number(r.chatId),Number(r.messageId)),syncOrder:syncOrderTelegramMessages,log:outcomes=>console.info('SANDBOX_RESTOCK_REPAIR',JSON.stringify(outcomes))}).catch(e=>console.error('Sandbox restock repair failed:',e.message));
   await youtubeFamilyInvites.initialize().catch(() => console.error('YOUTUBE_FAMILY_MANAGER_NOT_SAVED'));
   if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));

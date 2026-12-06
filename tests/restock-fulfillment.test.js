@@ -61,3 +61,12 @@ test('reactivation and startup both invoke the pending delivery queue after pers
  assert.match(source,/domain\.reactivateExpiredProfile\(st,p\.id,[^\n]*?await saveData\(\{strict:true\}\);await stockBecameAvailable\(\)/);
  assert.match(source,/await stockBecameAvailable\(\);\s*setInterval\(\(\)=>stockBecameAvailable/);
 });
+
+test('background restock scan excludes old sandbox orders without disabling explicit tests',()=>{
+ const x=setup(),o=x.order('live','1'),sb=require('../lib/sandbox-reseller');
+ x.data.resellers[sb.UID]={active:true};
+ const sandboxOrder=x.order('test','0',1,{resellerId:sb.UID,customerId:sb.UID,isTest:true,sandbox:true});
+ sandboxOrder.items[0].customerId=sb.UID;
+ assert.equal(q.eligible(x.data,sandboxOrder,sandboxOrder.items[0]),true);
+ assert.deepEqual(q.ordered(x.data).map(o=>o.id),['live']);
+});
