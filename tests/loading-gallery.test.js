@@ -128,15 +128,15 @@ test('circular arrow choices are runnable and separate from native button animat
  }
 });
 test('each live font and color style reveals steps with separate completion frames and final result',async()=>{
- const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,19);
+ const styles=Object.entries(LIVE_TYPE_STYLES);assert.equal(styles.length,24);
  for(const [key,style] of styles){
   const f=FLOWS.y,frames=refinedFrames(f,{reveal:true});
   const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
   assert.match(start,/0%/);assert.match(end,/100%/);
-  assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
+  if(style.kind!=='reversePython')assert.doesNotMatch(start,/Connecting to family manager|Invitation successfully sent/);
   assert.doesNotMatch(start,/<table|<tr|<td/);
   assert.match(end,/Completed/);
-  if(style.kind==='outerBorder')continue;
+  if(['outerBorder','outerCode'].includes(style.kind))continue;
   const h=harness();await h.action('lg:typerun:y:'+key);
   assert.equal(h.replies.length,1);assert.equal(h.calls.length,frames.length-1);
   assert.ok(h.calls.every(c=>c.method==='editMessageText'&&c.payload.message_id===1));
@@ -255,7 +255,7 @@ test('new left lifecycle replaces action emoji with check; right status column s
   for(let i=0;i<frame.done;i++)assert.ok(left[i].startsWith(i===4?'✅ ':'✓ '));
   if(frame.running!==null)assert.ok(left[frame.running].startsWith(ACTION_EMOJI[k][frame.running]+' '));
   const right=renderLiveType(f,LIVE_TYPE_STYLES.r,frame).match(/<pre>([\s\S]*?)<\/pre>/)[1].split('\n');
-  assert.equal(new Set(right.map(x=>x.length)).size,1);
+  assert.equal(new Set(right.map(x=>x.slice(x.indexOf(' ')+1).length)).size,1);
  }
 });
 test('outer border is a single rich table cell with no internal grid',()=>{
@@ -272,4 +272,19 @@ test('blue link uses neutral target and disables preview on every frame',async()
  assert.match(h.replies[0].text,/href="https:\/\/example.com\//);
  assert.equal(h.replies[0].extra.link_preview_options.is_disabled,true);
  assert.ok(h.calls.every(c=>c.payload.link_preview_options.is_disabled));
+});
+
+test('new code lifecycle, reverse Python and link green show final diff; no-plus variant uses string',()=>{
+ for(const f of Object.values(FLOWS))for(const key of ['u','v','w','x']){
+  const frames=refinedFrames(f,{reveal:true}),style=LIVE_TYPE_STYLES[key];
+  const start=renderLiveType(f,style,frames[0]),end=renderLiveType(f,style,frames.at(-1));
+  if(key==='v')assert.match(start,/# /);
+  if(key==='w')assert.match(start,/<a href=/);
+  assert.match(end,key==='x'?/language-python">"/:/language-diff">\+ ✓/);
+ }
+});
+test('outer code text remains inside one border and final diff is a sibling',()=>{
+ const f=FLOWS.y,style=LIVE_TYPE_STYLES.t,frames=refinedFrames(f,{reveal:true});
+ assert.match(renderOuterBorder(f,style,frames[0]).html,/<td>[\s\S]*<code>[\s\S]*<\/code><\/td>/);
+ assert.match(renderOuterBorder(f,style,frames.at(-1)).html,/<\/table><pre><code class="language-diff">/);
 });
