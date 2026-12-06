@@ -189,6 +189,24 @@ async function familyOverviewSnapshot(page, manager, recipient) {
     return { verified: true, slots, recipientCount, overviewUrl: familyOverviewUrl(page) };
   } catch { return null; }
 }
+// Read explicit Google slot count and visible email identities only from
+// the verified Family overview. No inference from missing buttons or cards.
+async function readFamilyCapacity(page,manager){
+  try{
+    if(!isFamilyOverview(page)||!await verifyManager(page,manager))return null;
+    const main=page.locator('main, [role="main"]').filter({visible:true});
+    if(await main.count()!==1)return null;
+    if(await main.getByText(/^family manager$/i,{exact:true}).filter({visible:true}).count()!==1)return null;
+    if(await page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true}).count())return null;
+    const pattern=/^(?:[+＋]\s*)?send invitations?\s*\(([0-5])\s+left\)$/i;
+    const labels=await main.getByText(pattern).filter({visible:true}).allInnerTexts();
+    const slots=[...new Set(labels.map(label=>String(label).trim().match(pattern)?.[1]).filter(v=>v!==undefined))];
+    if(slots.length!==1)return null;
+    const emails=[...new Set((await main.innerText()).toLowerCase().match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)||[])];
+    if(emails.length>12||!await verifyManager(page,manager))return null;
+    return {free:Number(slots[0]),emails};
+  }catch{return null;}
+}
 async function verifyCancellationOnOverview(page, manager, recipient, before) {
   if (!before?.verified || before.recipientCount !== 1 || !Number.isInteger(before.slots) || before.slots >= 5) return false;
   try {
@@ -424,7 +442,8 @@ async function main() {
       waiting = 'ready';
       if (draining || stopped) break;
       busy = true;
-      const { job } = await post('claim', { supportsCancel: true });
+      const capacity=await readFamilyCapacity(page,manager);
+      const { job } = await post('claim', { supportsCancel: true, ...(capacity?{capacity}:{}) });
       if (job) {
         if (hosted) process.send('family-job-started');
         let outcome;
@@ -470,4 +489,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
