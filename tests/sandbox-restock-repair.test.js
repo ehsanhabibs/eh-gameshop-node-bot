@@ -26,3 +26,16 @@ test('Prime, real orders, and changed profile ownership cannot be restored',()=>
  x.i.product='Crunchyroll';x.o.isTest=false;assert.equal(r.plan(x.data,x.o.id,x.i.id,'2026-12-06').o,undefined);
  x.o.isTest=true;x.p.customerId='11111';assert.equal(r.plan(x.data,x.o.id,x.i.id,'2026-12-06').o,undefined);
 });
+
+test('legacy incident recovery never touches nonmatching account or non-sandbox owner',()=>{
+ const x=fixture();x.o.isTest=false;x.o.sandbox=false;x.l.isTest=false;x.l.sandbox=false;delete x.p.testOrderId;x.p.customerLinked=true;
+ assert.equal(r.legacyPlan(x.data,x.o.id,x.i.id,'2026-12-07').reason,'reported profile ownership changed');
+ x.o.resellerId='11111';assert.equal(r.legacyPlan(x.data,x.o.id,x.i.id,'2026-12-07').reason,'legacy sandbox ownership mismatch');
+ assert.equal(r.legacyPlan(x.data,'unrelated','unrelated','2026-12-07').reason,'outside incident');
+});
+test('legacy partial rollback preserves other line and reinstates original debit',()=>{
+ const x=fixture(true);x.o.isTest=false;x.o.sandbox=false;x.l.isTest=false;x.l.sandbox=false;x.p.customerLinked=true;
+ const out=r.applyLegacy(x.data,{o:x.o,i:x.i,st:x.data.stocks[0],p:x.p,l:x.l,amount:50,total:120,whole:false},'2026-12-07');
+ assert.equal(x.p.status,'Available');assert.equal(x.p.customerLinked,false);assert.equal(x.o.items.length,1);assert.equal(x.o.items[0].product,'Prime');assert.equal(x.l.debit,70);
+ out.rollback();assert.equal(x.o.items.length,2);assert.equal(x.l.debit,120);assert.equal(x.data.stocks[0].profiles[0].customerLinked,true);
+});
