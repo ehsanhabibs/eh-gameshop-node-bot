@@ -378,3 +378,31 @@ test('mixed manual and auto delivery updates previously tracked admin and owner 
  await commands.get('inviteprogress')({from:{id:1},chat:{id:1,type:'private'},message:{text:'/inviteprogress YT9999'},reply:async x=>{response=x}});
  assert.match(response,/Verified progress card refreshed/);assert.equal(calls.filter(x=>x.method==='sendRichMessage').length,0);assert.equal(calls.length,2);
 });
+
+test('dashboard registration defaults to five free slots and Google corrects manual estimates before claim',async()=>{
+ const token='test-family-worker-token-for-regression',previous=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const routes=new Map(),primary='primary@example.test',target='new@example.test',other='other@example.test';
+ const data={youtubeRequests:[],youtubeFamilyInvites:[],youtubeFamilyManagers:[{email:primary,initialUsed:5},{email:'test@example.test',initialUsed:0,testOnly:true}]};
+ try{mount({data,requireAdmin:async()=>true,save:async()=>{},updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:()=>{},telegram:{sendMessage:async()=>{}}}});}
+ finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
+ const post=async(route,manager,body={})=>{let out;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){out=v},sendStatus(v){out=v}});return out;};
+ assert.equal(await post('manager-register','test@example.test',{target}),403);
+ assert.equal(await post('manager-register',primary,{target,usedSlots:6}),400);
+ assert.deepEqual(await post('manager-register',primary,{target}),{registered:true,testOnly:false});
+ const account=data.youtubeFamilyManagers.find(m=>m.email===target);
+ assert.equal(account.initialUsed,0);
+ assert.equal(account.autoCapacity,true);
+ assert.deepEqual(await post('manager-register',primary,{target,usedSlots:5}),{registered:false,testOnly:false});
+ assert.equal(account.initialUsed,0);
+ assert.deepEqual(await post('manager-register',primary,{target:other,usedSlots:2}),{registered:true,testOnly:false});
+ assert.equal(data.youtubeFamilyManagers.find(m=>m.email===other).initialUsed,2);
+ const scan=(await post('claim',target,{supportsInspect:true})).job;
+ assert.equal(scan.action,'inspect');
+ assert.equal((await post('result',target,{...scan,outcome:'inspected',snapshot:{free:0,members:Array.from({length:5},(_,i)=>({email:'member'+i+'@example.test',state:'joined'}))}})).state,'inspected');
+ assert.equal(account.initialUsed,5);
+ assert.equal((await post('claim',target,{supportsInspect:true})).job,null);
+ await post('claim',target,{supportsInspect:true,capacity:{free:3,emails:[]}});
+ assert.equal(account.initialUsed,2);
+ await post('claim',other,{supportsInspect:true,capacity:{free:5,emails:[]}});
+ assert.equal(data.youtubeFamilyManagers.find(m=>m.email===other).initialUsed,0);
+});
