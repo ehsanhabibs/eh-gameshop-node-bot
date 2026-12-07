@@ -753,6 +753,23 @@ function controller(page) {
         return await renameProfiles(job, emit, renameProgress);
       }
       await showManage();
+      if (job.mode === 'adopt') {
+        // Read-only import: never create, rename or delete a live profile.
+        stage = 'VERIFY_EXISTING_PRIMARY';
+        stopUnless(job.targets.length === 1 && job.names.length === 1, 'IMPORT_TARGET_INVALID');
+        const [target] = job.targets;
+        const [name] = job.names;
+        stopUnless(target.oldName === name && !job.roster.includes(name), 'IMPORT_TARGET_INVALID');
+        for (const current of job.roster) stopUnless(await count(text(current)) === 1, 'OTHER_STOCK_PROFILE_MISMATCH');
+        const existing = await readTile(name);
+        stopUnless(existing.primary, 'IMPORT_TARGET_NOT_PRIMARY');
+        stopUnless(await edit(existing.route) === name && await count(deleteProfile) === 0, 'IMPORT_TARGET_CHANGED');
+        await showManage();
+        stopUnless(await count(text(name)) === 1, 'IMPORT_TARGET_CHANGED');
+        await emit('adopted', target, name);
+        await emit('verified');
+        return { outcome: 'success', changes: [{ profileId: target.profileId, name, primary: true }] };
+      }
       const remove = isRemove(job.mode);
       const removeLive = job.mode === 'remove-live';
       const primaryFirst = job.all && !remove;
