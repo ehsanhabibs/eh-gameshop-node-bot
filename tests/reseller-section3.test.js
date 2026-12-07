@@ -155,8 +155,8 @@ test('financial reports keep native anchors and stock uses authorized clickable 
  assert.ok(block.includes("jump('expired','Expired ↓')"));
  assert.ok(block.includes("jump('bottom','↓ Bottom')"));
  assert.ok(block.includes("jump('top','↑ Top')"));
- assert.ok(block.includes('all.slice(-8)'));
+ assert.ok(block.includes('all.slice(-8)'));assert.ok(block.includes('all.slice(0,8)'));assert.ok(block.includes("jump('all','All accounts')"));
  assert.doesNotMatch(block,/Full accounts|href="#stock-/);
- assert.ok(server.includes('stock_jump:(top|bottom|available|expired)'));
+ assert.ok(server.includes('stock_jump:(all|top|bottom|available|expired)'));
  assert.ok(server.includes('stockCompactPreviewHtml(product,null,section)'));
 });
