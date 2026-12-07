@@ -894,6 +894,8 @@ async function main() {
       const capacity=await readFamilyCapacity(page,manager);
       const { job } = await post('claim', { supportsCancel: true, supportsInspect:true, ...(capacity?{capacity}:{}), ...(process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY?{routingPrimary:process.env.YOUTUBE_FAMILY_ROUTING_PRIMARY}:{}) });
       if (job) {
+        // Keep the existing safety lock distinct from actual claimed work.
+        if(hosted)process.send({type:'family-display-job',action:['inspect','cancel'].includes(job.action)?job.action:'invite'});
         let outcome;
         try {
           if(job.action==='inspect'){
