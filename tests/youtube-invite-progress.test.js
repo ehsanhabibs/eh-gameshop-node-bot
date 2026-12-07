@@ -62,3 +62,17 @@ test('order copy button copies canonical ID, compact count follows confirmed rec
   assert.equal(header.some(x=>x?.type==='button'&&x.button.text==='✓ COMPLETED'),n===3);
  }
 });
+
+test('elapsed times use minutes and hours and long copy labels keep canonical ID',()=>{
+ const {renderOrderInviteProgress}=require('../lib/youtube-invite-progress');
+ const id='YT-LONG-1234567890',start=Date.parse('2026-12-07T06:10:00Z');
+ const order={id,createdAt:new Date(start).toISOString()};
+ const rich=renderOrderInviteProgress(order,[{email:'a@example.test',state:'sent',job:{createdAt:start,claimedAt:start+2455800,preparedAt:start+2457800,resultAt:start+2466200}}],{},start+2466200);
+ const header=rich.blocks[0].cells[0][0].text,actions=rich.blocks[0].cells[1][0].text;
+ assert.ok(header.some(x=>x?.type==='superscript'&&x.text==='◷ 41m 6s'));
+ assert.deepEqual(actions.filter(x=>x?.type==='superscript').slice(0,3).map(x=>x.text),['40m 55s','2.0s','8.4s']);
+ const copy=header.find(x=>x?.type==='button'&&x.button.copy_text);
+ assert.equal(copy.button.copy_text.text,id);assert.ok(Array.from(copy.button.text).length<=10);
+ const long=renderInviteProgress({createdAt:1000,claimedAt:3601000,preparedAt:3661000,resultAt:3662000},'sent',3662000);
+ assert.ok(long.blocks[0].cells[0][0].text.some(x=>x?.text==='◷ 1h 1m'));
+});
