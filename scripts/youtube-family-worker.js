@@ -353,6 +353,35 @@ async function familyOverviewSnapshot(page, manager, recipient) {
 }
 // Read explicit Google slot count and visible email identities only from
 // the verified Family overview. No inference from missing buttons or cards.
+// Observe only boolean UI safety and last interaction time, never typed values.
+function manualHoldActive(file,read=fs.readFileSync,now=Date.now()){
+ if(!file)return false;
+ try{const value=String(read(file,'utf8')).trim();return value.startsWith('smart:')||Number(value)>now}catch{return false}
+}
+async function manualFamilySafe(context,manager){
+ try{
+  const visible=[];
+  for(const p of context.pages()){
+   if(p.isClosed())continue;
+   const active=await p.evaluate(()=>document.visibilityState==='visible').catch(()=>null);
+   if(active===null)return false;
+   if(active)visible.push(p);
+  }
+  if(visible.length!==1)return false;
+  const p=visible[0];
+  if(!isFamilyOverview(p)||!await verifyManager(p,manager))return false;
+  return await p.evaluate(()=>{
+   const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&!e.closest('[hidden],[aria-hidden="true"]')};
+   if(!window.__ehFamilyGuard){
+    const state={last:Date.now()};window.__ehFamilyGuard=state;
+    for(const type of ['pointerdown','keydown','input','change','submit'])document.addEventListener(type,e=>{if(e.isTrusted)state.last=Date.now()},{capture:true,passive:true});
+   }
+   if(document.readyState!=='complete'||Date.now()-window.__ehFamilyGuard.last<2500)return false;
+   if([...document.querySelectorAll('dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],input:not([type="hidden"]),textarea,[contenteditable="true"],iframe')].some(visible))return false;
+   return true;
+  });
+ }catch{return false}
+}
 async function readFamilyCapacity(page,manager){
   try{
     if(!isFamilyOverview(page)||!await verifyManager(page,manager))return null;
@@ -843,6 +872,7 @@ async function main() {
     result=undefined;resultAction=undefined;
   }
   let waiting;
+  const manualFile=process.env.YOUTUBE_FAMILY_MANUAL_FILE;
   let tabAnnounced = false;
   let lastPrune=0;
   while (result||(!stopped && !draining)) {
@@ -851,6 +881,13 @@ async function main() {
         await flushResult();
       }
       if(draining||stopped)break;
+      // A manual viewer owns the browser until the gateway safely hands it back.
+      // Once the tab is open, do not navigate, prune, inspect or claim.
+      if(hosted&&tabAnnounced&&manualHoldActive(manualFile)){
+        const safe=await manualFamilySafe(context,manager);
+        process.send({type:'family-manual-safety',safe});
+        await delay(1000);continue;
+      }
       // A Google account switch may open a new tab. Adopt only a Family tab
       // whose visible account identity exactly matches the registered manager.
       if(!isFamilyTab(page)||!await verifyManager(page,manager).catch(()=>false)){
@@ -883,12 +920,17 @@ async function main() {
       }
       if (waiting !== 'ready') console.log('YOUTUBE_FAMILY_WORKER_READY');
       waiting = 'ready';
+      if(hosted&&manualHoldActive(manualFile)){
+        process.send({type:'family-manual-safety',safe:await manualFamilySafe(context,manager)});
+        await delay(1000);continue;
+      }
       if(hosted&&Date.now()-lastPrune>30000){
         lastPrune=Date.now();
         const closed=await pruneDuplicateFamilyTabs(context,page,manager).catch(()=>0);
         if(closed)console.log('YOUTUBE_FAMILY_DUPLICATE_TABS_CLOSED '+closed);
       }
       if (draining || stopped) break;
+      if(hosted&&manualHoldActive(manualFile))continue;
       busy = true;
       if(hosted)process.send('family-job-started');
       const capacity=await readFamilyCapacity(page,manager);
