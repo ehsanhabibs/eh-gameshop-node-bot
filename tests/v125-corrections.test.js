@@ -15,7 +15,7 @@ test('Account Update Notice passes the intended Telegram recipient into assignme
 });
 
 test('Compact View Stock preview has independent Email and expand actions with an inline profile table', () => {
-  assert.match(source, /function stockCompactPreviewHtml\(product,expandedStockId=null\)/);
+  assert.match(source, /function stockCompactPreviewHtml\(product,expandedStockId=null,section='top'\)/);
   assert.match(source, /stock_account:\$\{esc\(st\.id\)\}/);
   assert.match(source, /\$\{head\}<details><summary>\$\{freeLabel\}<\/summary>/);
   assert.match(source, /PROFILE/);
