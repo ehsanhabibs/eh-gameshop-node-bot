@@ -5,8 +5,25 @@ if [ "${RAILWAY_VOLUME_MOUNT_PATH:-}" != "/data" ]; then
   exit 1
 fi
 export CRUNCHYROLL_RUNNER_STATE_DIR=/data/runner
-gosu desktop node /app/hosted-worker/chrome-storage.js /data
+# Only the explicitly requested profile deletion needs root: /data itself is
+# root-owned, so desktop cannot unlink the base profile directory.
+if [ -L "$CRUNCHYROLL_RUNNER_STATE_DIR" ]; then
+  echo 'Invalid runner state path'; exit 1
+fi
 install -d -m 0700 -o desktop -g desktop "$CRUNCHYROLL_RUNNER_STATE_DIR"
+node -e '
+const {browserStorage,applyResetNonce,resetRequestedProfiles}=require("/app/hosted-worker/chrome-storage");
+const before=browserStorage("/data");
+const reset=applyResetNonce("/data",process.env.EH_BROWSER_RESET_NONCE)||resetRequestedProfiles("/data");
+const after=browserStorage("/data");
+if(reset&&before&&after)console.log("BROWSER_RESET_STORAGE",before.freeMiB,after.freeMiB,after.totalMiB);
+'
+for name in browser-reset-completed-nonce exclusive-service-mode; do
+  file="$CRUNCHYROLL_RUNNER_STATE_DIR/$name"
+  if [ -f "$file" ] && [ ! -L "$file" ]; then chown desktop:desktop "$file"; fi
+done
+# Cache maintenance continues under the unprivileged Chrome user.
+env -u EH_BROWSER_RESET_NONCE gosu desktop node /app/hosted-worker/chrome-storage.js /data
 selection_key=
 if [ -s "$CRUNCHYROLL_RUNNER_STATE_DIR/selection" ]; then
   {
