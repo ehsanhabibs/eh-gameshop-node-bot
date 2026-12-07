@@ -718,15 +718,16 @@ function stockCategoryAccountsRichHtml(product){
   // and each row's arrow expands only that account's profiles in-place.
   return stockCompactPreviewHtml(product);
 }
-function stockCompactPreviewHtml(product,expandedStockId=null){
- const rows=stockView.sortedAccounts(stocks,product,dhakaToday());
+function stockCompactPreviewHtml(product,expandedStockId=null,section='top'){
+ const all=stockView.sortedAccounts(stocks,product,dhakaToday());
  const groupOf=st=>{const c=stockView.capacity(st,dhakaToday());return !c.usable?'expired':c.ready+c.empty>0?'available':'full';};
- const groups=[...new Set(rows.map(groupOf))],long=rows.length>=4,quick=long&&groups.length>1;
- const labels={available:'Available',full:'Full accounts',expired:'Expired'};
- const jumps=quick?groups.map(g=>'<td align="center"><a href="#stock-'+g+'">'+labels[g]+' ↓</a></td>').join(''):'';
- const nav=long?'<table compact><tr>'+jumps+'<td align="right"><a href="#stock-bottom">↓ Bottom</a></td></tr></table>':'';
- const blocks=rows.map((st,n)=>{
-  const group=groupOf(st),anchor=quick&&(n===0||groupOf(rows[n-1])!==group)?'<a name="stock-'+group+'"></a>':'';
+ const ref=esc(stockCategoryRef(product));
+ const jump=(target,label)=>'<tg-button type="callback_data" style="link" data="stock_jump:'+target+':'+ref+'">'+label+'</tg-button>';
+ const rows=section==='available'||section==='expired'?all.filter(st=>groupOf(st)===section):section==='bottom'?all.slice(-8):all;
+ const jumps=[all.some(st=>groupOf(st)==='available')&&section!=='available'?jump('available','Available ↓'):'',all.some(st=>groupOf(st)==='expired')&&section!=='expired'?jump('expired','Expired ↓'):'',all.length>=4&&section!=='bottom'?jump('bottom','↓ Bottom'):'',section!=='top'?jump('top','↑ Top'):''].filter(Boolean);
+ const nav=jumps.length?'<tg-button-row>'+jumps.join('')+'</tg-button-row>':'';
+ const sectionNote=section==='top'?'':section==='bottom'?'<p><small>Last '+rows.length+' of '+all.length+' accounts</small></p>':'<p><small>'+ (section==='available'?'AVAILABLE':'EXPIRED')+' · '+rows.length+' accounts</small></p>';
+ const blocks=rows.map(st=>{
   const profiles=(st.profiles||[]).filter(p=>p.active!==false&&p.status!=="Deleted");
   const limit=domain.slotLimit(st.product);
   const expired=Boolean(st.originalExpiry&&String(st.originalExpiry).slice(0,10)<dhakaToday());
@@ -736,9 +737,9 @@ function stockCompactPreviewHtml(product,expandedStockId=null){
   const status=expired?`<tg-button type="disabled" style="danger">${stockBadgeText('EXPIRED')}</tg-button>`:assignedCount>=limit?`<tg-button type="disabled" style="success">${stockBadgeText('✓ SOLD')}</tg-button>`:`<tg-button type="callback_data" style="success" data="stock_account_status_noop">${stockBadgeText('ACTIVE')}</tg-button>`;
   const cap=stockView.capacity(st,dhakaToday()),free=cap.ready+cap.empty,freeLabel=cap.usable&&free>0?`${free}/${limit}`:'\u200b';
   const head=`<table compact><tr><td><code>${esc(st.email||'—')}</code></td><td align="right">${status}</td></tr><tr><td><code>${esc(st.password||'—')}</code></td><td align="right"><b>${esc(expiry)}</b></td></tr></table>`;
-  return `${anchor}${head}<details><summary>${freeLabel}</summary><table bordered compact><tr><th>PROFILE</th><th>PIN</th><th>EXPIRY</th><th>STATUS</th></tr>${profileRows}</table><tg-button-row><tg-button type="callback_data" style="primary" data="stock_account:${esc(st.id)}">OPEN ACCOUNT</tg-button></tg-button-row></details>`;
+  return `${head}<details><summary>${freeLabel}</summary><table bordered compact><tr><th>PROFILE</th><th>PIN</th><th>EXPIRY</th><th>STATUS</th></tr>${profileRows}</table><tg-button-row><tg-button type="callback_data" style="primary" data="stock_account:${esc(st.id)}">OPEN ACCOUNT</tg-button></tg-button-row></details>`;
  }).join('');
- return `<a name="stock-top"></a><h2>📦 STOCK CENTER · ACCOUNTS</h2>${nav}${blocks||'<p>No stock accounts in this category.</p>'}<a name="stock-bottom"></a><table compact><tr><td><tg-button type="callback_data" style="link" data="stock_view">← Categories</tg-button></td><td align="center"><tg-button type="callback_data" style="link" data="stock_cat:${esc(stockCategoryRef(product))}">↻ Refresh</tg-button></td>${long?'<td align="right"><a href="#stock-top">↑ Top</a></td>':''}</tr></table>`;
+ return `<h2>📦 STOCK CENTER · ACCOUNTS</h2>${nav}${sectionNote}${blocks||'<p>No stock accounts in this section.</p>'}<tg-button-row><tg-button type="callback_data" style="link" data="stock_view">← Categories</tg-button>${jump(section,'↻ Refresh')}${all.length>=4||section!=='top'?jump('top','↑ Top'):''}</tg-button-row>`;
 }
 
 async function editStockRichScreen(ctx,html,fallbackText=null,fallbackMarkup=null){return editRichMessageOrSend({telegram:ctx.telegram,chatId:ctx.callbackQuery?.message?.chat?.id||ctx.chat?.id,messageId:ctx.callbackQuery?.message?.message_id,html,fallbackText,fallbackMarkup,reply:(text,markup)=>ctx.reply(text,markup)});}
@@ -749,6 +750,7 @@ bot.action(/^stock_profile_status_noop$/,async ctx=>ctx.answerCbQuery('Profile s
 bot.action('stock_button_style_preview',async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const html=`<h2>🎨 TELEGRAM BUTTON STYLE PREVIEW</h2><p>Native Telegram Rich Message styles only. These are sample buttons, not actions.</p><tg-button-row><tg-button type="disabled">DEFAULT · CLIENT DEFAULT</tg-button><tg-button type="disabled" style="primary">PRIMARY · BLUE</tg-button></tg-button-row><tg-button-row><tg-button type="disabled" style="success">SUCCESS · GREEN</tg-button></tg-button-row><tg-button-row><tg-button type="disabled" style="danger">DANGER · RED</tg-button><tg-button type="disabled" style="link">LINK · BORDERLESS</tg-button></tg-button-row><p>Custom HEX, gradients, hover colors and arbitrary pill shapes are not supported by Telegram Rich Message buttons.</p><tg-button-row><tg-button type="callback_data" style="primary" data="stock_menu">← STOCK MENU</tg-button></tg-button-row>`;return showStockRichScreen(ctx,html);});
 
 bot.action(/^stock_cat:(.+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const ref=ctx.match[1],product=ref.startsWith("~")?[...new Set(stocks.map(s=>s.product))].find(p=>stockCategoryRef(p)===ref):ref;if(!product)return ctx.reply("Category unavailable.");const rows=stockView.sortedAccounts(stocks,product,dhakaToday());if(!rows.length)return ctx.reply('No active accounts in this category.');return editStockRichScreen(ctx,stockCategoryAccountsRichHtml(product),`📋 <b>${esc(product)} · ACCOUNTS</b>\nRich Message is unavailable; use the standard stock list.`,Markup.inlineKeyboard([...rows.map(st=>[Markup.button.callback(`${st.id} · ${st.email}`,`stock_account:${st.id}`)]),[Markup.button.callback('⬅️ Categories','stock_view')]]));});
+bot.action(/^stock_jump:(top|bottom|available|expired):(.+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const section=ctx.match[1],ref=ctx.match[2],product=[...new Set(stocks.map(s=>s.product))].find(p=>stockCategoryRef(p)===ref);if(!product)return ctx.reply('Category unavailable.');return editStockRichScreen(ctx,stockCompactPreviewHtml(product,null,section),`📦 ${esc(product)} · ACCOUNTS`,stockCompactFallbackMarkup(product));});
 function stockCompactFallbackMarkup(product){const rows=stockView.sortedAccounts(stocks,product,dhakaToday());return Markup.inlineKeyboard([...rows.map(st=>[Markup.button.callback(`${st.id} · ${st.email||'No email'}`,`stock_account:${st.id}`)]),[Markup.button.callback('⬅️ Categories','stock_view')],[Markup.button.callback('⬅️ Stock Menu','stock_menu')]]);}
 bot.action(/^stock_compact_preview:(.+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const product=ctx.match[1];return editStockRichScreen(ctx,stockCompactPreviewHtml(product),`📦 ${esc(product)} · COMPACT STOCK PREVIEW\nRich Message is unavailable here; use the basic stock list below.`,stockCompactFallbackMarkup(product));});
 bot.action(/^stock_compact_expand:(STK-[A-Za-z0-9-]+):(0|1)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const st=stocks.find(x=>x.id===ctx.match[1]);if(!st)return ctx.answerCbQuery('Stock account not found.',{show_alert:true});return editStockRichScreen(ctx,stockCompactPreviewHtml(st.product,ctx.match[2]==='1'?st.id:null),`📦 ${esc(st.product)} · COMPACT STOCK PREVIEW\nRich Message is unavailable here; use the basic stock list below.`,stockCompactFallbackMarkup(st.product));});
