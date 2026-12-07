@@ -1702,6 +1702,16 @@ async function startApplication() {
   await connectMongoAndLoad();
   await require('./lib/sandbox-restock-repair').run(data,{today:dhakaToday,save:saveData,removeMessage:r=>bot.telegram.deleteMessage(Number(r.chatId),Number(r.messageId)),syncOrder:syncOrderTelegramMessages,log:outcomes=>console.info('SANDBOX_RESTOCK_REPAIR',JSON.stringify(outcomes))}).catch(e=>console.error('Sandbox restock repair failed:',e.message));
   await require('./lib/sandbox-restock-repair').runLegacy(data,{today:dhakaToday,save:saveData,removeMessage:r=>bot.telegram.deleteMessage(Number(r.chatId),Number(r.messageId)),syncOrder:syncOrderTelegramMessages,syncStock:syncStockTelegramMessages,log:outcomes=>console.info('LEGACY_SANDBOX_RESTOCK_20261207',JSON.stringify(outcomes))}).catch(e=>console.error('Legacy incident restock failed:',e.message));
+  // Verify saved recovery records against current persisted profile and ledger state (no credentials).
+  try {
+    const recovered=require('./lib/sandbox-restock-repair').targets.slice(0,4).map(([oid,iid])=>{
+      const a=(data.sandboxRestores||[]).find(x=>x.orderId===oid&&x.itemId===iid&&x.reason==='sandbox-crunchyroll-legacy-restock-20261207');
+      const st=(data.stocks||[]).find(x=>x.id===a?.stockId),p=st?.profiles?.find(x=>x.id===a?.profileId);
+      const o=(data.orders||[]).find(x=>x.id===oid),l=(data.ledger||[]).filter(x=>x.orderId===oid);
+      return {order:oid,item:iid,repairRecorded:!!a,profileAvailable:!!p&&domain.isAvailableProfile(p),profileUnassigned:!!p&&!p.customerId&&!p.customerLinked&&!p.resellerId&&!p.assignedOrderItemId&&!p.reservedForItemId,orderItemRemoved:!o?.items?.some(x=>x.id===iid),ledgerConsistent:o?l.length===1&&Number(l[0].debit)===Number(o.price):l.length===0,remainingItems:o?.items?.length||0,accountStatus:st?.status,availableSlots:st?stockView.capacity(st,dhakaToday()).ready+stockView.capacity(st,dhakaToday()).empty:null};
+    });
+    console.info('LEGACY_RESTOCK_VERIFIED_20261207',JSON.stringify(recovered));
+  } catch(e) { console.error('Legacy restock verification failed:',e.message); }
   await youtubeFamilyInvites.initialize().catch(() => console.error('YOUTUBE_FAMILY_MANAGER_NOT_SAVED'));
   if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));
