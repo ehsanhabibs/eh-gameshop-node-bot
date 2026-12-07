@@ -1,6 +1,6 @@
 'use strict';
 
-const { lstatSync, mkdirSync, readlinkSync, readdirSync, rmSync, statfsSync, symlinkSync } = require('node:fs');
+const { lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, rmSync, statfsSync, symlinkSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { execFile } = require('node:child_process');
@@ -114,16 +114,51 @@ function browserStorage(volume, stat = statfsSync) {
   } catch { return null; }
 }
 
+// A confirmed browser-only reset is processed before any Chrome process starts.
+function resetRequestedProfiles(volume) {
+  const state = join(volume, 'runner');
+  if (!directoryExists(state)) return false;
+  const request = join(state, 'browser-reset-requested');
+  try {
+    if (!lstatSync(request).isFile() || readFileSync(request, 'utf8') !== 'RESET_BROWSER_PROFILES_V1\n') return false;
+  } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  const roots = [volume];
+  const accounts = join(volume, 'accounts');
+  if (directoryExists(accounts)) {
+    for (const entry of readdirSync(accounts, { withFileTypes:true })) {
+      if (entry.isDirectory() && /^STK-\d{4}$/.test(entry.name)) roots.push(join(accounts,entry.name));
+    }
+  }
+  for (const root of roots) {
+    const profile=join(root,'chrome');
+    // Never follow a symlink or delete a whole account/home directory.
+    if(directoryExists(profile)) rmSync(profile,{recursive:true,force:true});
+    const home=join(root,'home');
+    if(directoryExists(home)) rmSync(join(home,'crunchyroll-last-verified'),{force:true});
+  }
+  for (const entry of readdirSync(state,{withFileTypes:true})) {
+    if (entry.isFile() && /^youtube-family-(?:chrome(?:-[a-f0-9]{24})?|last-verified(?:-[a-f0-9]{24})?|selected-manager|active-manager|manual-until)$/.test(entry.name)) {
+      rmSync(join(state,entry.name),{force:true});
+    }
+  }
+  rmSync(request,{force:true});
+  console.log('BROWSER_PROFILES_RESET_COMPLETE', 'roots='+roots.length);
+  return true;
+}
+
 if (require.main === module) {
   const volume = process.argv[2];
   try {
     const before = browserStorage(volume);
+    resetRequestedProfiles(volume);
     clearBrowserCaches(volume);
     const after = browserStorage(volume);
     if (before && after) console.log('CHROME_CACHE_CLEANUP', before.freeMiB, after.freeMiB, after.totalMiB);
   } catch (error) {
     console.error('CHROME_CACHE_CLEANUP_FAILED', error.code || error.name);
+    // Fail closed if a confirmed reset is incomplete; do not start Chrome mid-reset.
+    try { if (lstatSync(join(volume,'runner','browser-reset-requested')).isFile()) process.exitCode=1; } catch {}
   }
 }
 
-module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches, profileStorageUsage };
+module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches, profileStorageUsage, resetRequestedProfiles };
