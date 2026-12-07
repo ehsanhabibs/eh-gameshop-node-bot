@@ -14,7 +14,6 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'
 const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
 const cookieName = '__Host-crdesktop';
 const cookieLifetime = 12 * 60 * 60;
-const familyWindowMs = 20 * 60 * 1000;
 const desktopPath = '/vnc.html?autoconnect=1&resize=scale&path=websockify';
 const viewerLinks = [
   ['noVNC HTML5 · Connect চাপো', '/vnc.html?autoconnect=0&resize=scale&path=websockify'],
@@ -299,6 +298,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }catch{}
     return [...emails];
   }
+  if(exclusiveMode)fs.rmSync(priorityFile,{force:true});
+  try{const old=fs.readFileSync(familyWindowFile,'utf8').trim();if(Number(old)>Date.now())writePrivateFile(familyWindowFile,'smart:'+Date.now())}catch{}
   function familyWindowOpen() {
     if (!familyEnabled) return false;
     try { const value=fs.readFileSync(familyWindowFile,'utf8').trim();return value.startsWith('smart:')||Number(value)>Date.now(); }
@@ -393,6 +394,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     if (!restartDesktop) return 'Restart unavailable';
     if (switching || shuttingDown || familySelecting || familyRouting || modeChanging) return 'অ্যাকাউন্ট পরিবর্তন বা Restart চলছে।';
     if(exclusiveMode)return 'আগে Resume automatic queue চাপো।';
+    if (priorityActive()||handoffAt) return 'Reseller order priority · চলতি কাজ শেষ হলে চেষ্টা করুন।';
     if (familyWindowOpen()) return 'আগে Exit manual mode চাপো।';
     if (familyBusy || (worker && queueHadJob) || stoppingWorker) return 'চলমান কাজ শেষ হলে আবার চেষ্টা করো।';
     return '';
@@ -746,7 +748,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
         const key=(await body(req)).get('service');
         if(!Object.hasOwn(services,key))return res.writeHead(400).end();
-        if(modeChanging||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser busy</h1><p>চলমান কাজ শেষ হলে আবার Login চাপুন।</p><a class="button" href="/">Back</a>');
+        if(priorityActive()||handoffAt||modeChanging||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser busy</h1><p>চলমান কাজ শেষ হলে আবার Login চাপুন।</p><a class="button" href="/">Back</a>');
         modeChanging=true;let timer;
         try{
           writePrivateFile(exclusiveFile,key+'\n');exclusiveMode=key;exclusiveRun=false;stopGeneration++;
@@ -822,7 +824,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if((exclusiveMode||modeChanging)&&req.method==='POST'&&['/switch','/youtube-family/select','/youtube-family/open','/youtube-family/done'].includes(route)&&!(route==='/youtube-family/select'&&exclusiveMode==='youtube'&&!exclusiveRun&&!modeChanging&&!worker&&!familyWorker))return html(res,409,'<h1>Selected service active</h1><p>Resume automatic queue করে আগের account controls ব্যবহার করুন।</p><a class="button" href="/">Back</a>');
       if(route==='/youtube-family/select'&&req.method==='POST'&&familyEnabled){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
-        if(familySelecting||familyBusy||switching||shuttingDown)return html(res,409,'<h1>Family worker busy</h1><p>Finish the current invite or cancellation before changing accounts.</p><a href="/">Back</a>');
+        if(priorityActive()||handoffAt||familySelecting||familyBusy||switching||shuttingDown)return html(res,409,'<h1>Family worker busy</h1><p>Finish the current invite or cancellation before changing accounts.</p><a href="/">Back</a>');
         familySelecting=true;
         try{
           const form=await body(req),chosen=(form.get('manager')||'').trim().toLowerCase();
@@ -889,7 +891,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (route === '/youtube-family/done' && req.method === 'POST' && familyEnabled) {
         if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
-        fs.rmSync(familyWindowFile, { force: true });handoffAt=0;priorityNotice='';
+        disconnectAdmin();fs.rmSync(familyWindowFile, { force: true });handoffAt=0;priorityNotice='';
         void wakeForCommand();
         return redirect(res);
       }
@@ -1061,6 +1063,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         res.writeHead(404);
         return res.end();
       }
+      // Only the authenticated same-origin desktop can be framed by our viewer.
+      if(route==='/vnc.html'&&session.admin){res.setHeader('X-Frame-Options','SAMEORIGIN');res.setHeader('Content-Security-Policy',"frame-ancestors 'self'");}
       delete req.headers.cookie;
       proxy.web(req, res);
     })().catch(() => {
@@ -1140,9 +1144,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       for(const m of inspect)if(!familyBinding(m))await report(m,'BINDING_REQUIRED');
       const requested=inspect.includes(familyManager)&&familyBinding(familyManager)?familyManager:
         inspect.includes(primaryFamilyManager)&&familyBinding(primaryFamilyManager)?primaryFamilyManager:availableManager(inspect);
-      const work=availableManager(route.workManagers);
+      const work=availableManager((route.workManagers||[]).filter(m=>boundManagers.includes(m)&&m!==route.testManager&&familyKind(m)!=='TEST ONLY'));
       const pendingTest=route.testPending===true&&route.testManager&&familyBinding(route.testManager)?route.testManager:null;
-      const real=route.primaryPending&&familyBinding(primaryFamilyManager)?primaryFamilyManager:work;
+      const real=route.primaryPending&&boundManagers.includes(primaryFamilyManager)&&familyBinding(primaryFamilyManager)?primaryFamilyManager:work;
       const manual=familyWindowOpen();
       if(manual){
         if(!real){handoffAt=0;priorityNotice='';return false;}
@@ -1160,7 +1164,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         console.log('YOUTUBE_FAMILY_PRIORITY_HANDOFF');
       }
       if(priorityActive()&&!real&&!familyBusy){fs.rmSync(priorityFile,{force:true});priorityNotice='Order queue clear · Automatic mode resumed';}
-      if(priorityActive()&&familyStatus==='WAITING_FOR_GOOGLE_SIGN_IN'&&!familyBusy){fs.rmSync(priorityFile,{force:true});priorityNotice='Google login required · Dashboard থেকে যাচাই করুন।';}
       const standby=!manual&&!real&&!requested&&!pendingTest&&Array.isArray(route.fullManagers)&&route.fullManagers.includes(familyManager)?availableManager(route.standbyManagers):null;
       const actionable=real||requested||pendingTest||standby;
       // Standby is selected only for a full current production manager; actual orders come first.
@@ -1173,6 +1176,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if(next===familyManager){
         if(!actionable)return false;
+        if(priorityActive()&&/^WAITING_FOR_(GOOGLE_SIGN_IN|MANAGER_VERIFICATION)$/.test(familyStatus)&&!familyBusy){holdForFamily();fs.rmSync(priorityFile,{force:true});priorityNotice='Google login / manager verification required · কাজ শেষ হলে order resume হবে।';return true;}
         const currentBinding=familyBinding(next);
         if(!currentBinding)return false;
         if(familyWindowOpen()&&familyStatus!=='WORKER_READY'){await report(next,'LOGIN_PENDING');return false;}
