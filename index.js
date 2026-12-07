@@ -144,6 +144,8 @@ function isProtectedPreview(chatId, messageId) {
 }
 const screenCleanup = screenCleanupLib.createScreenCleanup({ isProtected: isProtectedPreview, store: () => (data.screenPreviews ||= {}), saveData: () => saveData(), labels: screenMenuLabels, onDeleted: (chatId, messageId) => { screenCleanupLib.forgetMessage(data.screenPreviews || {}, chatId, messageId); forgetTrackedTelegramMessage(chatId, messageId); } });
 screenCleanup.patch(require("telegraf").Telegram);
+require("./lib/play-purchase-history").registerPlayPurchaseHistory(bot,{isAdmin});
+const playHistoryAuto=require("./lib/play-purchase-history-auto").createPlayHistoryAuto({bot,isAdmin});
 require("./lib/advanced-feature-lab").registerAdvancedLab(bot,{isAdmin});
 require("./lib/loading-gallery").registerLoadingGallery(bot,{isAdmin,data,saveData,detached:true});
 bot.use(screenCleanup.middleware);
@@ -1108,7 +1110,7 @@ function verifyWebAppInitData(initData) {
   const a=Buffer.from(calculated,"hex"), b=Buffer.from(hash,"hex"); if(a.length!==b.length||!crypto.timingSafeEqual(a,b)) return null;
   try { const user=JSON.parse(params.get("user")||"{}"); return user && user.id ? user : null; } catch { return null; }
 }
-const app=express(); app.use(express.json({limit:"5mb"})); app.use(express.static(path.join(__dirname,"Public"))); app.use("/assets",express.static(path.join(__dirname,"assets")));
+const app=express(); app.use(express.json({limit:"5mb"})); playHistoryAuto.mount(app); app.use(express.static(path.join(__dirname,"Public"))); app.use("/assets",express.static(path.join(__dirname,"assets")));
 const handleCrunchyrollText = crunchyrollStock.mount({
   bot, app, data, stocks, flow: stockFlows, requireAdmin,
   save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages
