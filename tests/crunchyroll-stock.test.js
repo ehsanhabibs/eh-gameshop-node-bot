@@ -44,6 +44,23 @@ test('slots use the displayed stock order and preserve names containing spaces',
   assert.throws(() => buildPlan(account, '2 New'), /reserved for an order/);
 });
 
+
+test('primary profile import requires an active stock, exact new record and explicit PIN choice', () => {
+  const account = { ...stock(), originalExpiry: '2099-12-31', profiles: stock().profiles.slice(0, 4) };
+  const plan = buildPlan(account, 'Mother Profile | NONE', [], 'adopt');
+  assert.equal(plan.mode, 'adopt');
+  assert.deepEqual(plan.names, ['Mother Profile']);
+  assert.equal(plan.targets[0].oldName, 'Mother Profile');
+  assert.equal(plan.adoptPin, '');
+  assert.equal(plan.targets[0].slot, 5);
+  assert.equal(buildPlan(account, 'Mother Profile | 1234', [], 'adopt').adoptPin, '1234');
+  assert.throws(() => buildPlan(account, 'Mother Profile', [], 'adopt'), /PIN/);
+  assert.throws(() => buildPlan(account, 'alicia | NONE', [], 'adopt'), /already listed/);
+  assert.throws(() => buildPlan({...account, originalExpiry:'2000-01-01'}, 'Mother | NONE', [], 'adopt'), /unexpired/);
+  assert.throws(() => buildPlan({...account, profiles:stock().profiles}, 'Mother | NONE', [], 'adopt'), /five profiles/);
+  assert.throws(() => buildPlan({...account, profiles:[{...account.profiles[0],primary:true}]}, 'Mother | NONE', [], 'adopt'), /already recorded/);
+});
+
 test('stock button and /rep share the current email and wait for verified worker results', async t => {
   const previousToken = process.env.CRUNCHYROLL_WORKER_TOKEN;
   const previousPinBridge = process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
