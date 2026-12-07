@@ -885,6 +885,15 @@ async function main() {
       // Once the tab is open, do not navigate, prune, inspect or claim.
       if(hosted&&tabAnnounced&&manualHoldActive(manualFile)){
         const safe=await manualFamilySafe(context,manager);
+        if(safe){
+          const matching=await findVerifiedFamilyTab(context.pages(),manager);
+          if(matching&&isFamilyOverview(matching)){
+            if(matching!==page){page=matching;watchPage(page)}
+            if(waiting!=='ready')console.log('YOUTUBE_FAMILY_WORKER_READY');
+            waiting='ready';
+            if(overviewFile){const nextUrl=familyOverviewUrl(page);if(nextUrl!==rememberedUrl)try{fs.writeFileSync(overviewFile+'.tmp',nextUrl,{mode:0o600});fs.renameSync(overviewFile+'.tmp',overviewFile);rememberedUrl=nextUrl}catch{}}
+          }
+        }
         process.send({type:'family-manual-safety',safe});
         await delay(1000);continue;
       }
