@@ -144,6 +144,7 @@ function isProtectedPreview(chatId, messageId) {
 }
 const screenCleanup = screenCleanupLib.createScreenCleanup({ isProtected: isProtectedPreview, store: () => (data.screenPreviews ||= {}), saveData: () => saveData(), labels: screenMenuLabels, onDeleted: (chatId, messageId) => { screenCleanupLib.forgetMessage(data.screenPreviews || {}, chatId, messageId); forgetTrackedTelegramMessage(chatId, messageId); } });
 screenCleanup.patch(require("telegraf").Telegram);
+require("./lib/play-purchase-history").registerPlayPurchaseHistory(bot,{isAdmin});
 require("./lib/advanced-feature-lab").registerAdvancedLab(bot,{isAdmin});
 require("./lib/loading-gallery").registerLoadingGallery(bot,{isAdmin,data,saveData,detached:true});
 bot.use(screenCleanup.middleware);
