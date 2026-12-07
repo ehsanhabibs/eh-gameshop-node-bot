@@ -983,6 +983,7 @@ async function run() {
   const expectedEmail = scopedEmail(token);
   const hostedQueue = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT &&
     process.connected && pinBridge.length >= 32 && !process.argv.includes('--once'));
+  const priorityTurn=hostedQueue&&process.env.EH_RUNNER_SINGLE_TURN==='1';
   let draining = false;
   let claimOrJobInProgress = false;
   let signInRefreshRequested = '';
@@ -1334,6 +1335,7 @@ async function run() {
       }
       if (!pending) {
         console.log('QUEUE_CHECK_OK');
+        if(priorityTurn)break;
         if (!draining) await delay(5000);
         continue;
       }
@@ -1360,6 +1362,7 @@ async function run() {
         console.log('DELETION_REVIEW_CHECKED', result.outcome, result.reason || '');
         ready = false;
         claimOrJobInProgress = false;
+        if(priorityTurn)break;
         if (!once && !draining) await delay(5000);
         continue;
       }
@@ -1407,6 +1410,9 @@ async function run() {
       }
     }
     claimOrJobInProgress = false;
+    // Report the outcome before yielding to the central scheduler. It checks
+    // production YouTube work before dispatching the next admin command.
+    if(priorityTurn){console.log('QUEUE_PRIORITY_TURN_FINISHED');break;}
     if (!once && !draining) await delay(5000);
   } while (!once && !draining);
 }
