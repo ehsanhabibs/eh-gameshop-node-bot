@@ -359,3 +359,22 @@ test('bound production managers receive overflow in registration order, never te
  assert.ok(job);assert.equal(await post('result',second,{...job,outcome:'sent'}),409);
  assert.equal(data.ledger.length,2);
 });
+
+test('mixed manual and auto delivery updates previously tracked admin and owner cards',async()=>{
+ const token='test-family-worker-token-for-regression',previous=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const commands=new Map(),routes=new Map(),calls=[];
+ const order={id:'YT9999',type:'family',status:'In Progress',resellerId:'12345',customerId:'12345',source:'reseller_telegram',price:80,createdAt:new Date().toISOString(),items:[{id:'A',email:'one@example.test',status:'Completed'},{id:'B',email:'two@example.test',status:'Pending Review'}],telegramMessages:[{kind:'youtube_invite_progress',chatId:'1',messageId:11,scope:'order'},{kind:'youtube_invite_progress',chatId:'12345',messageId:12,scope:'order'}]};
+ const at=Date.now()-1000;
+ const data={youtubeRequests:[order],resellers:{'12345':{active:true,creditAuthorized:true,youtubeFamilyAuto:{enabled:true,since:0,adminChatId:1}}},ledger:[{orderId:order.id,resellerId:'12345',type:'SALE_DUE',debit:80}],youtubeFamilyManagers:[{email:'main@example.test',initialUsed:0}],youtubeFamilyInvites:[{id:'J1',orderId:order.id,itemId:'A',email:'one@example.test',manager:'main@example.test',state:'sent',source:'manual',adminChatId:1,createdAt:at,resultAt:at},{id:'J2',orderId:order.id,itemId:'B',email:'two@example.test',manager:'main@example.test',state:'sending',source:'auto',adminChatId:1,createdAt:at,claimedAt:at,claim:'proof'}]};
+ try{mount({data,requireAdmin:async ctx=>ctx.from.id===1,save:async()=>{},updateParent:o=>o.status=o.items.every(i=>i.status==='Completed')?'Completed':'In Progress',notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async()=>{},callApi:async(method,payload)=>{calls.push({method,payload});return {message_id:99};}}}});}finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
+ let result;
+ await routes.get('/api/youtube-family/result')({body:{manager:'main@example.test',id:'J2',claim:'proof',outcome:'sent'},get:()=> 'Bearer '+token},{set(){},json(x){result=x},sendStatus(x){result=x}});
+ assert.deepEqual(result,{state:'sent'});
+ for(let n=0;n<100&&calls.length<2;n++)await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(calls.filter(x=>x.method==='editMessageText').map(x=>x.payload.message_id).sort(),[11,12]);
+ assert.ok(calls.every(x=>JSON.stringify(x.payload.rich_message).includes('Invited emails · 2/2')));
+ assert.equal(order.status,'Completed');assert.equal(data.ledger.length,1);
+ calls.length=0;let response;
+ await commands.get('inviteprogress')({from:{id:1},chat:{id:1,type:'private'},message:{text:'/inviteprogress YT9999'},reply:async x=>{response=x}});
+ assert.match(response,/Verified progress card refreshed/);assert.equal(calls.filter(x=>x.method==='sendRichMessage').length,0);assert.equal(calls.length,2);
+});
