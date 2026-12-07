@@ -23,27 +23,51 @@ const viewerLinks = [
 ];
 const viewerMenu = viewerLinks.map(([label, url]) =>
   '<p><a href="' + url.replaceAll('&', '&amp;') + '" target="_blank" rel="noopener">' + label + '</a></p>').join('');
-const styles = "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark\"><style>:root{color-scheme:dark;--bg:#0b1220;--panel:#152236;--line:#2c4058;--muted:#a7b8cf;--text:#eff5ff}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,-apple-system,sans-serif;overflow-wrap:anywhere}.shell{max-width:860px;margin:auto;padding:20px 16px 40px}.brand{display:flex;align-items:center;gap:12px;margin:0 0 20px}.mark{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;background:#285db8;color:white;font-weight:800;flex:none}.brand strong{display:block}.muted,small{font-size:12px;color:var(--muted)}h1{font-size:26px;line-height:1.25;margin:0 0 10px}h2{font-size:17px;margin:0 0 12px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.grid>.panel{margin-bottom:14px}.eyebrow{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:700}.status{display:inline-block;border-radius:8px;padding:6px 10px;background:#293c55;color:#d1e3f9;font-size:12px;font-weight:700;max-width:100%}.status[data-tone=good]{background:#194537;color:#8af2c1}.status[data-tone=warn]{background:#49361d;color:#ffd099}.status[data-tone=bad]{background:#4a252e;color:#ffbac4}.big{font-size:25px;font-weight:750;line-height:1.3;margin:8px 0}.fact{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}.fact span{color:var(--muted);font-size:12px}.fact strong{font-size:13px;text-align:right}.meter{height:10px;background:#2a3b50;border-radius:99px;overflow:hidden;margin:12px 0}.meter i{height:100%;display:block;background:#4d94f1;border-radius:99px}.meter i[data-tone=warn]{background:#eeb057}.meter i[data-tone=bad]{background:#e96c77}button,.button{font:inherit;font-weight:650;min-height:46px;padding:11px 13px;border:1px solid #405675;border-radius:10px;background:#283e59;color:#edf6ff;text-decoration:none;display:flex;align-items:center;justify-content:center;width:100%;text-align:center;cursor:pointer;margin:8px 0;line-height:1.35}.primary{background:#2865cc;border-color:#4a83e4;color:white}.success{background:#17634c;border-color:#369279;color:#e4fff0}.danger{background:#482831;border-color:#8c5161;color:#ffc6ce}.warning{background:#48351e;border-color:#896432;color:#ffd39d}.google{background:#49325e;border-color:#8060a1;color:#f2e4ff}.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.actions form{margin:0}.actions button{height:100%;margin:0}form{margin:0}input{font:inherit;color:var(--text);background:#0d1828;border:1px solid #415775;border-radius:10px;width:100%;padding:12px;margin:8px 0;min-height:46px}a{color:#9bc5ff}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #a5caff;outline-offset:2px}code{color:#b4c9e3;word-break:break-word}ul{padding:0;list-style:none}li{padding:12px;border:1px solid var(--line);border-radius:10px;margin:8px 0}footer{text-align:center;color:var(--muted);font-size:12px;padding:10px}@media(max-width:540px){.grid{grid-template-columns:1fr;gap:0}.shell{padding:14px 12px 32px}.panel{padding:14px}h1{font-size:24px}.fact strong{max-width:65%}}button:disabled{opacity:.46;cursor:not-allowed}.control-hint{display:block;font-size:12px;color:var(--muted);margin:6px 0 12px}.nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px}.nav .button{margin:0}.account-card form{margin-top:8px}.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.section-head h2{margin:0} .shell{max-width:620px;padding:18px 14px 36px}.brand{margin:2px 0 18px;gap:12px}.brand .mark{width:48px;height:48px;background:#164039;border:1px solid #38675e;overflow:hidden;position:relative}.brand .mark img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#10241f}.brand strong{font-size:17px;line-height:1.3}.brand small{font-size:11px}.panel{padding:16px;border-radius:18px;background:#131f2e;border-color:#293a4b;margin-bottom:12px}.hero{background:linear-gradient(135deg,#172b35,#152236)}h1{font-size:19px!important;margin:5px 0 10px}h2{font-size:15px;margin:0}.ui-icon{width:19px;height:19px;flex:none;vertical-align:middle}.tile-icon{width:36px;height:36px;border-radius:10px;background:#213a45;color:#8ddbc8;display:grid;place-items:center;flex:none}.nav{gap:9px;margin-top:14px}.nav-tile{min-height:91px;background:#172637;border:1px solid #34475a;border-radius:13px;padding:12px 10px;display:flex;flex-direction:column;gap:7px;align-items:flex-start;color:#eaf3ff;text-decoration:none}.nav-tile .tile-icon{width:31px;height:31px}.nav-tile strong{display:block;font-size:13px;line-height:1.25}.nav-tile small{display:block;font-size:10px;line-height:1.4;margin-top:3px}.card-heading{display:flex;gap:10px;align-items:center;margin-bottom:13px}.card-heading h2{line-height:1.3;font-size:15px}.card-heading small{display:block;line-height:1.4;margin-top:3px}.actions{gap:9px}.actions button{gap:7px;min-height:45px;font-size:13px}.button,button{font-size:13px;gap:8px}.fact{font-size:12px}.big{font-size:21px}.account-card{padding:13px;border-radius:13px;background:#101c2a}.account-card strong{font-size:14px}.status{font-size:11px}.danger-zone{border-top:1px solid #49313c;padding-top:12px;margin-top:14px}.danger-zone small{display:block;margin-top:5px}.grid{grid-template-columns:1fr;gap:0}.grid>.panel{margin-bottom:12px}label{font-size:12px;color:var(--muted)}.reset-confirm{border:1px solid #854552;border-radius:14px;background:#291e28;padding:14px}.nav-tile:focus-visible{outline:2px solid #8ddbc8}.section-head h1{margin:0}@media(min-width:520px){.nav{grid-template-columns:repeat(4,minmax(0,1fr))}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}</style>";
+const styles = "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark\"><style>:root{color-scheme:dark;--bg:#0b1220;--panel:#152236;--line:#2c4058;--muted:#a7b8cf;--text:#eff5ff}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,-apple-system,sans-serif;overflow-wrap:anywhere}.shell{max-width:860px;margin:auto;padding:20px 16px 40px}.brand{display:flex;align-items:center;gap:12px;margin:0 0 20px}.mark{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;background:#285db8;color:white;font-weight:800;flex:none}.brand strong{display:block}.muted,small{font-size:12px;color:var(--muted)}h1{font-size:26px;line-height:1.25;margin:0 0 10px}h2{font-size:17px;margin:0 0 12px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.grid>.panel{margin-bottom:14px}.eyebrow{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:700}.status{display:inline-block;border-radius:8px;padding:6px 10px;background:#293c55;color:#d1e3f9;font-size:12px;font-weight:700;max-width:100%}.status[data-tone=good]{background:#194537;color:#8af2c1}.status[data-tone=warn]{background:#49361d;color:#ffd099}.status[data-tone=bad]{background:#4a252e;color:#ffbac4}.big{font-size:25px;font-weight:750;line-height:1.3;margin:8px 0}.fact{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}.fact span{color:var(--muted);font-size:12px}.fact strong{font-size:13px;text-align:right}.meter{height:10px;background:#2a3b50;border-radius:99px;overflow:hidden;margin:12px 0}.meter i{height:100%;display:block;background:#4d94f1;border-radius:99px}.meter i[data-tone=warn]{background:#eeb057}.meter i[data-tone=bad]{background:#e96c77}button,.button{font:inherit;font-weight:650;min-height:46px;padding:11px 13px;border:1px solid #405675;border-radius:10px;background:#283e59;color:#edf6ff;text-decoration:none;display:flex;align-items:center;justify-content:center;width:100%;text-align:center;cursor:pointer;margin:8px 0;line-height:1.35}.primary{background:#2865cc;border-color:#4a83e4;color:white}.success{background:#17634c;border-color:#369279;color:#e4fff0}.danger{background:#482831;border-color:#8c5161;color:#ffc6ce}.warning{background:#48351e;border-color:#896432;color:#ffd39d}.google{background:#49325e;border-color:#8060a1;color:#f2e4ff}.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.actions form{margin:0}.actions button{height:100%;margin:0}form{margin:0}input{font:inherit;color:var(--text);background:#0d1828;border:1px solid #415775;border-radius:10px;width:100%;padding:12px;margin:8px 0;min-height:46px}a{color:#9bc5ff}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #a5caff;outline-offset:2px}code{color:#b4c9e3;word-break:break-word}ul{padding:0;list-style:none}li{padding:12px;border:1px solid var(--line);border-radius:10px;margin:8px 0}footer{text-align:center;color:var(--muted);font-size:12px;padding:10px}@media(max-width:540px){.grid{grid-template-columns:1fr;gap:0}.shell{padding:14px 12px 32px}.panel{padding:14px}h1{font-size:24px}.fact strong{max-width:65%}}button:disabled{opacity:.46;cursor:not-allowed}.control-hint{display:block;font-size:12px;color:var(--muted);margin:6px 0 12px}.nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px}.nav .button{margin:0}.account-card form{margin-top:8px}.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.section-head h2{margin:0} .shell{max-width:620px;padding:18px 14px 36px}.brand{margin:2px 0 18px;gap:12px}.brand .mark{width:48px;height:48px;background:#164039;border:1px solid #38675e;overflow:hidden;position:relative}.brand .mark img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#10241f}.brand strong{font-size:17px;line-height:1.3}.brand small{font-size:11px}.panel{padding:16px;border-radius:18px;background:#131f2e;border-color:#293a4b;margin-bottom:12px}.hero{background:linear-gradient(135deg,#172b35,#152236)}h1{font-size:19px!important;margin:5px 0 10px}h2{font-size:15px;margin:0}.ui-icon{width:19px;height:19px;flex:none;vertical-align:middle}.tile-icon{width:36px;height:36px;border-radius:10px;background:#213a45;color:#8ddbc8;display:grid;place-items:center;flex:none}.nav{gap:9px;margin-top:14px}.nav-tile{min-height:91px;background:#172637;border:1px solid #34475a;border-radius:13px;padding:12px 10px;display:flex;flex-direction:column;gap:7px;align-items:flex-start;color:#eaf3ff;text-decoration:none}.nav-tile .tile-icon{width:31px;height:31px}.nav-tile strong{display:block;font-size:13px;line-height:1.25}.nav-tile small{display:block;font-size:10px;line-height:1.4;margin-top:3px}.card-heading{display:flex;gap:10px;align-items:center;margin-bottom:13px}.card-heading h2{line-height:1.3;font-size:15px}.card-heading small{display:block;line-height:1.4;margin-top:3px}.actions{gap:9px}.actions button{gap:7px;min-height:45px;font-size:13px}.button,button{font-size:13px;gap:8px}.fact{font-size:12px}.big{font-size:21px}.account-card{padding:13px;border-radius:13px;background:#101c2a}.account-card strong{font-size:14px}.status{font-size:11px}.danger-zone{border-top:1px solid #49313c;padding-top:12px;margin-top:14px}.danger-zone small{display:block;margin-top:5px}.grid{grid-template-columns:1fr;gap:0}.grid>.panel{margin-bottom:12px}label{font-size:12px;color:var(--muted)}.reset-confirm{border:1px solid #854552;border-radius:14px;background:#291e28;padding:14px}.nav-tile:focus-visible{outline:2px solid #8ddbc8}.section-head h1{margin:0}@media(min-width:520px){.nav{grid-template-columns:repeat(4,minmax(0,1fr))}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}} :root{--bg:#212121;--panel:#2b2b2b;--line:#424242;--muted:#b5b5b5;--text:#f2f2f2}body{background:var(--bg)}.panel,.hero{background:var(--panel);border-color:var(--line);box-shadow:none}.nav-tile,.account-card{background:#303030;border-color:#484848}.tile-icon{background:#363636;color:#a7d7ff}.brand .mark{background:#303030;border-color:#4d4d4d}.brand .mark img{background:#303030}.icon-monitor{color:#7cb9ff}.icon-users,.icon-shield,.icon-play{color:#77d4a1}.icon-mail,.icon-stop,.icon-trash{color:#f58b91}.icon-drive,.icon-eraser{color:#efbd64}.icon-refresh,.icon-swap{color:#b4a1f5}.icon-exit{color:#80d6ca}.icon-chevron{color:#a6a6a6}.button,button{background:#373737;border-color:#535353;color:#f0f0f0}.primary{background:#284768;border-color:#466b91}.success{background:#224b39;border-color:#3d7857}.danger{background:#482c30;border-color:#85515b}.warning{background:#4b3c25;border-color:#8f713f}.google{background:#493a57;border-color:#75618a}.status{padding:6px 10px;border-radius:99px;background:#404040;color:#ededed;border:1px solid #5b5b5b;letter-spacing:.015em}.status[data-tone=good]{background:#214332;color:#9cf3bb;border-color:#477b59}.status[data-tone=warn]{background:#4c3a21;color:#ffda94;border-color:#8a6c39}.status[data-tone=bad]{background:#4d292e;color:#ffb9bf;border-color:#87505a}.status:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:7px}.meter{background:#474747}input{background:#252525;border-color:#555}.service-form{margin:6px 0}.service-row{display:flex;justify-content:flex-start;align-items:center;gap:10px;margin:0;padding:9px 11px;min-height:52px;border-radius:11px;background:#303030;border:1px solid #484848;text-align:left}.service-row.selected{border-color:#6daf94;background:#273a32}.service-logo{width:30px;height:30px;flex:none;display:grid;place-items:center;position:relative;overflow:hidden;border-radius:7px;background:#252525}.service-logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#252525;z-index:1}.service-logo.prime{color:#56bbf2}.service-logo.crunchyroll{color:#ff914e}.service-logo.youtube{color:#ff6269}.service-label{flex:1;min-width:0}.service-label strong{font-size:13px;display:block;line-height:1.2}.service-label small{font-size:11px;display:block;margin-top:3px;color:var(--muted)}.mode-info{border:1px solid #4c4c4c;border-radius:10px;padding:9px 11px;font-size:12px;margin:10px 0;background:#252525}.mode-info strong{color:#9cf3bb}.mode-info small{display:block;margin-top:3px}.reset-confirm{background:#35272a}.nav-tile .tile-icon{background:#3a3a3a}.panel .card-heading .tile-icon{background:#363636}.danger-zone{border-color:#554043}.hero h1{font-size:20px!important}.nav-tile{min-height:78px;padding:9px 10px}.service-row:disabled{opacity:.55}.status[data-tone=good]{font-weight:750}</style>";
 const glyphs = {
  monitor:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
  users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
  mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
  drive:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M7 17h.01M11 17h.01"/>',
  play:'<path d="m8 5 12 7-12 7z"/>', stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
- refresh:'<path d="M20 7v5h-5M4 17v-5h5M5.5 8a7 7 0 0 1 11.6-3L20 8M4 16l2.9 3A7 7 0 0 0 18.5 16"/>',
- eraser:'<path d="m7 21-5-5a2 2 0 0 1 0-3L13 2a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3L12 21H7zM7 9l8 8M12 21h10"/>',
+ refresh:'<path d="M20 11a8 8 0 0 0-14-5L3 9m0-6v6h6M4 13a8 8 0 0 0 14 5l3-3m0 6v-6h-6"/>',
+ eraser:'<path d="M7 21h14M5 18l-3-3a2 2 0 0 1 0-3L12 2a2 2 0 0 1 3 0l7 7a2 2 0 0 1 0 3l-9 9H8zM6 8l10 10"/>',
  exit:'<path d="M10 17l5-5-5-5M15 12H3M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>',
  swap:'<path d="M3 7h18m-4-4 4 4-4 4M21 17H3m4-4-4 4 4 4"/>',
  trash:'<path d="M3 6h18M8 6V4h8v2M5 6l1 14h12l1-14M10 10v6m4-6v6"/>',
  chevron:'<path d="m9 18 6-6-6-6"/>', plus:'<path d="M12 5v14M5 12h14"/>',
  shield:'<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11"/><path d="m9 12 2 2 4-4"/>'
 };
-const glyph=name=>'<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(glyphs[name]||'')+'</svg>';
+const glyph=name=>'<svg class="ui-icon icon-'+name+'" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(glyphs[name]||'')+'</svg>';
 const tile=(href,name,title,description)=>'<a class="nav-tile" href="'+href+'"><span class="tile-icon">'+glyph(name)+'</span><span><strong>'+title+'</strong><small>'+description+'</small></span></a>';
 const heading=(name,title,sub)=>'<div class="card-heading"><span class="tile-icon">'+glyph(name)+'</span><div><h2>'+title+'</h2><small>'+sub+'</small></div></div>';
 const logoUrl=botUrl+'/eh-logo.png';
+const services=Object.freeze({
+ prime:{name:'Amazon Prime',logo:'/assets/prime-video.png',url:'https://www.primevideo.com/'},
+ crunchyroll:{name:'Crunchyroll',logo:'/assets/crunchyroll.png',url:'https://www.crunchyroll.com/discover'},
+ youtube:{name:'YouTube Premium',logo:'/assets/youtube-premium.png',url:'https://families.google.com/families'}
+});
+const serviceRow=(key,active)=>{const item=services[key];return '<form class="service-form" method="post" action="/service/login"><input type="hidden" name="service" value="'+key+'"><button class="service-row'+(active===key?' selected':'')+'"><span class="service-logo '+key+'"><span aria-hidden="true">'+({prime:'P',crunchyroll:'C',youtube:'▶'}[key])+'</span><img src="'+botUrl+item.logo+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()"></span><span class="service-label"><strong>'+item.name+'</strong><small>Login · Open dedicated tab</small></span>'+glyph('chevron')+'</button></form>';};
+async function openServiceTab(port,key,request=fetch){
+  if(!Object.hasOwn(services,key)||!Number.isInteger(port)||port<1||port>65535)throw Error('INVALID_SERVICE');
+  const endpoint='http://127.0.0.1:'+port;
+  const opts=()=>({signal:AbortSignal.timeout(5000)});
+  const response=await request(endpoint+'/json/list',opts());
+  if(!response.ok)throw Error('CDP_TARGET_LIST_FAILED');
+  const old=await response.json();if(!Array.isArray(old))throw Error('CDP_TARGET_LIST_INVALID');
+  const valid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(id);
+  if(old.some(t=>t.type==='page'&&!valid(t.id)))throw Error('CDP_TARGET_ID_INVALID');
+  const fresh=await request(endpoint+'/json/new?'+encodeURIComponent(services[key].url),{...opts(),method:'PUT'});
+  if(!fresh.ok)throw Error('CDP_TAB_OPEN_FAILED');
+  const tab=await fresh.json();if(!valid(tab.id))throw Error('CDP_TARGET_ID_INVALID');
+  for(const t of old)if(t.type==='page'&&t.id!==tab.id){
+    const closed=await request(endpoint+'/json/close/'+encodeURIComponent(t.id),opts());
+    if(!closed.ok)throw Error('CDP_TAB_CLOSE_FAILED');
+  }
+  return tab.id;
+}
 const { profileStorageUsage } = require('./chrome-storage');
-const statusTone = v => /FAILED|WORKER_STOPPED|UNAVAILABLE/.test(v) ? 'bad' : /WAITING_FOR_CRUNCHYROLL|SIGNING_IN|MANUAL_MODE|RESETTING|SWITCHING|STOPPING/.test(v) ? 'warn' : /READY|DESKTOP_RUNNING/.test(v) ? 'good' : 'neutral';
+const statusTone = v => /FAILED|WORKER_STOPPED|UNAVAILABLE/.test(v) ? 'bad' : /WAITING_FOR_CRUNCHYROLL|SIGNING_IN|MANUAL_MODE|RESETTING|SWITCHING|STOPPING/.test(v) ? 'warn' : /READY|DESKTOP_RUNNING|SELECTED_SERVICE_RUNNING/.test(v) ? 'good' : 'neutral';
 
 function html(res, status, content) {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -110,6 +134,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const sessionDir = stock => join(dashboardSessions, stock);
   const adminSessions = join(dashboardSessions, 'admins');
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const exclusiveFile=join(stateDir,'exclusive-service-mode');
+  let exclusiveMode='',exclusiveRun=false,modeChanging=false;
+  try{const value=fs.readFileSync(exclusiveFile,'utf8').trim();if(Object.hasOwn(services,value))exclusiveMode=value;}catch{}
   try{const selected=fs.readFileSync(familySelectionFile,'utf8').trim().toLowerCase();if(familyEnabled&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(selected)&&selected.length<=254)familyManager=familyPreferred=selected;}catch{}
   try{const active=fs.readFileSync(familyActiveFile,'utf8').trim();if(active===primaryFamilyManager||active===familyPreferred||familyBinding(active))familyManager=active;}catch{}
   fs.mkdirSync(sessionDir(stockId), { recursive: true, mode: 0o700 });
@@ -263,7 +290,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function startFamilyTab(focus = false, immediate = focus) {
-    if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown || familySelecting) return;
+    if ((exclusiveMode&&!(exclusiveMode==='youtube'&&exclusiveRun))||modeChanging||desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown || familySelecting) return;
     if (familyWorker) {
       if (focus) familyMessage('focus');
       return;
@@ -305,6 +332,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     familyWorker.once('error', () => { familyStatus = 'WORKER_START_FAILED'; });
     familyWorker.once('close', () => {
       familyWorker = null;
+      if(exclusiveMode==='youtube')exclusiveRun=false;
       familyBusy = false;
       familyTabOpen = false;
       if (familyStatus !== 'WORKER_START_FAILED') familyStatus = 'DISCONNECTED';
@@ -332,7 +360,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
 
   function resetBlockReason() {
     if (!restartDesktop) return 'Restart unavailable';
-    if (switching || shuttingDown || familySelecting || familyRouting) return 'অ্যাকাউন্ট পরিবর্তন বা Restart চলছে।';
+    if (switching || shuttingDown || familySelecting || familyRouting || modeChanging) return 'অ্যাকাউন্ট পরিবর্তন বা Restart চলছে।';
+    if(exclusiveMode)return 'আগে Resume automatic queue চাপো।';
     if (familyWindowOpen()) return 'আগে Exit manual mode চাপো।';
     if (familyBusy || (worker && queueHadJob) || stoppingWorker) return 'চলমান কাজ শেষ হলে আবার চেষ্টা করো।';
     return '';
@@ -364,7 +393,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function switchAccount(nextStock, key) {
-    if (!restartDesktop || familyBusy || switching || shuttingDown || !storageReady()) return false;
+    if (exclusiveMode||modeChanging||!restartDesktop || familyBusy || switching || shuttingDown || !storageReady()) return false;
     switching = true;
     const finishSwitch = () => {
       try {
@@ -392,7 +421,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function launch(key) {
-    if (worker || stoppingWorker || paused || switching || shuttingDown || familyWindowOpen()) return;
+    if ((exclusiveMode&&!(exclusiveMode==='crunchyroll'&&exclusiveRun))||modeChanging||worker || stoppingWorker || paused || switching || shuttingDown || familyWindowOpen()) return;
     clearTimeout(restart);
     restart = undefined;
     if (desktop() === 'STARTING') {
@@ -447,6 +476,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     worker.once('error', () => { if (!stoppingWorker) status = 'WORKER_START_FAILED'; });
     worker.once('close', () => {
       worker = null;
+      if(exclusiveMode==='crunchyroll')exclusiveRun=false;
       if (stoppingWorker) { stoppingWorker = false; status = 'STOPPED'; return; }
       if (!paused && !switching && !familyWindowOpen() && queueHadJob && restartDesktop && /^WORKER_STOPPED CHROME_(?:TAB_CRASHED|TAB_RECOVERY_FAILED|DEBUG_CONNECTION_FAILED)$/.test(status)) {
         try {
@@ -524,12 +554,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const space = storage();
     const storageText = space ? space.freeMiB + ' / ' + space.totalMiB + ' MiB খালি' : 'যাচাই হয়নি';
     const familyManual = familyWindowOpen();
-    return { status: familyManual ? 'GOOGLE_FAMILY_MANUAL_MODE' : status,
-      detail: familyManual ? 'Google Family ব্যবহার চলাকালীন Crunchyroll-এর নতুন কাজ কিউতে থাকবে।' : detail,
+    return { status: exclusiveMode ? (modeChanging?'SWITCHING_SERVICE':exclusiveRun?'SELECTED_SERVICE_RUNNING':'SERVICE_MANUAL_MODE') : familyManual ? 'GOOGLE_FAMILY_MANUAL_MODE' : status,
+      exclusiveMode,exclusiveRun,serviceBusy:modeChanging||switching||familyBusy||Boolean(worker&&queueHadJob)||stoppingWorker,
+      detail: exclusiveMode ? services[exclusiveMode].name+' selected · অন্য Service-এর কাজ অপেক্ষায় থাকবে।'+(exclusiveRun&&exclusiveMode==='crunchyroll'?' '+detail:'') : familyManual ? 'Google Family ব্যবহার চলাকালীন Crunchyroll-এর নতুন কাজ কিউতে থাকবে।' : detail,
       stockId, chromeEmail, storageText, freeMiB: space?.freeMiB ?? null, totalMiB: space?.totalMiB ?? null, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       familyStatus, familyManager, familyManagerKind:familyKind(familyManager), familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
       familyWaitingForCrunchyroll: Boolean(worker && queueHadJob), resetBlock: resetBlockReason(),
-      canStart: !familyManual && !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
+      canStart: !exclusiveMode && !modeChanging && !familyManual && !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
       canStop: !paused && !switching && Boolean(worker) && !stoppingWorker, canRefreshSignIn: canRefreshSignIn(),
       signInButton: status === 'WAITING_FOR_CRUNCHYROLL_APPROVAL' ?
         'অনুমোদন দিয়েছি · লগইন আবার যাচাই করো' : 'লগইন আবার চেষ্টা করো' };
@@ -652,6 +683,62 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify(statusInfo(session.key)));
       }
+      if(route==='/service/login'&&req.method==='POST'){
+        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        const key=(await body(req)).get('service');
+        if(!Object.hasOwn(services,key))return res.writeHead(400).end();
+        if(modeChanging||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser busy</h1><p>চলমান কাজ শেষ হলে আবার Login চাপুন।</p><a class="button" href="/">Back</a>');
+        modeChanging=true;let timer;
+        try{
+          writePrivateFile(exclusiveFile,key+'\n');exclusiveMode=key;exclusiveRun=false;stopGeneration++;
+          fs.rmSync(familyWindowFile,{force:true});
+          for(const socket of scopedViewerSockets)socket.destroy();
+          const drains=[];
+          if(worker){drains.push(new Promise(resolve=>worker.once('close',resolve)));drainChild();}
+          if(familyWorker){drains.push(new Promise(resolve=>familyWorker.once('close',resolve)));familyMessage('drain');}
+          const done=await Promise.race([Promise.all(drains).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),25000);})]);
+          if(!done||worker||familyWorker)throw Error('DRAIN_TIMEOUT');
+          await openServiceTab(chromeDebugPort,key);
+          console.log('SERVICE_LOGIN_OPEN '+key.toUpperCase());
+          return redirect(res,desktopPath);
+        }catch(error){console.warn('SERVICE_LOGIN_FAILED '+(error.message==='DRAIN_TIMEOUT'?'DRAIN_TIMEOUT':'BROWSER_UNAVAILABLE'));return html(res,503,'<h1>Login tab unavailable</h1><p>Dashboard থেকে আবার Login চেষ্টা করুন অথবা Resume automatic queue চাপুন।</p><a class="button" href="/">Back</a>');}
+        finally{clearTimeout(timer);modeChanging=false;}
+      }
+      if(route==='/service/resume'&&req.method==='POST'){
+        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(!exclusiveMode)return redirect(res);
+        if(modeChanging||switching||shuttingDown||familyBusy||(worker&&queueHadJob)||stoppingWorker)return html(res,409,'<h1>Finish current work first</h1><a class="button" href="/">Back</a>');
+        modeChanging=true;let timer;
+        try{
+          exclusiveRun=false;stopGeneration++;
+          const drains=[];
+          if(worker){drains.push(new Promise(resolve=>worker.once('close',resolve)));drainChild();}
+          if(familyWorker){drains.push(new Promise(resolve=>familyWorker.once('close',resolve)));familyMessage('drain');}
+          const done=await Promise.race([Promise.all(drains).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),25000);})]);
+          if(!done||worker||familyWorker)throw Error('DRAIN_TIMEOUT');
+          fs.rmSync(exclusiveFile,{force:true});exclusiveMode='';console.log('SERVICE_AUTO_QUEUE_RESUMED');
+          return redirect(res);
+        }catch{return html(res,503,'<h1>Queue still paused</h1><p>Worker is finishing. Try Resume again.</p><a class="button" href="/">Back</a>');}
+        finally{clearTimeout(timer);modeChanging=false;}
+      }
+      if(route==='/service/run'&&req.method==='POST'){
+        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(!['crunchyroll','youtube'].includes(exclusiveMode)||modeChanging||worker||familyWorker||switching||shuttingDown||desktop()!=='DESKTOP_RUNNING'||!storageReady())return redirect(res);
+        const chosen=exclusiveMode;modeChanging=true;
+        try{
+          if(!await keyWorks(session.key,stockId))return html(res,401,'<h1>Open a fresh /crlink</h1><a class="button" href="/">Back</a>');
+          if(chosen==='youtube'){
+            if(!familyEnabled)return html(res,409,'<h1>Google Family not configured</h1><a class="button" href="/">Back</a>');
+            const bound=familyBinding();
+            if(bound&&bound.stock!==stockId)return html(res,409,'<h1>Manager bound to another profile</h1><p>Resume automatic queue, select and bind the correct manager before running.</p><a class="button" href="/">Back</a>');
+            if(!bound)writePrivateFile(familyBindingFile(),JSON.stringify({manager:familyManager,stock:stockId,key:session.key}));
+          }else{fs.rmSync(pausedFile,{force:true});paused=false;}
+          exclusiveRun=true;
+        }finally{modeChanging=false;}
+        if(chosen==='youtube')startFamilyTab(true,true);else rememberKey(session.key);
+        console.log('SERVICE_SELECTED_RUN '+chosen.toUpperCase());
+        return redirect(res);
+      }
       if (route === '/start' && req.method === 'POST') {
         if (!statusInfo().canStart) return redirect(res);
         if (!await keyWorks(session.key, stockId)) return login(res, 401, 'এই Stock-এর নতুন key দিয়ে আবার ঢোকো।');
@@ -673,6 +760,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         resumeLogin('retry');
         return redirect(res);
       }
+      if((exclusiveMode||modeChanging)&&req.method==='POST'&&['/switch','/youtube-family/select','/youtube-family/open','/youtube-family/done'].includes(route))return html(res,409,'<h1>Selected service active</h1><p>Resume automatic queue করে আগের account controls ব্যবহার করুন।</p><a class="button" href="/">Back</a>');
       if(route==='/youtube-family/select'&&req.method==='POST'&&familyEnabled){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
         if(familySelecting||familyBusy||switching||shuttingDown)return html(res,409,'<h1>Family worker busy</h1><p>Finish the current invite or cancellation before changing accounts.</p><a href="/">Back</a>');
@@ -854,7 +942,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         const fact = (label,id,value) => '<div class="fact"><span>'+escapeHtml(label)+'</span><strong id="'+id+'">'+escapeHtml(value)+'</strong></div>';
         return html(res, 200, '<section class="panel hero"><div class="eyebrow">Runner overview</div><h1>Automation Center</h1>' + badge('worker-status',info.status) +
           '<p id="worker-detail" role="status" class="muted">' + escapeHtml(info.detail) + '</p><small>Live status · 3s refresh</small>'+(session.admin?'<nav class="nav">'+tile('#browser-controls','monitor','Browser Controls','Start · Stop')+tile('/saved-accounts','users','Saved Accounts','Full email · Switch')+(familyEnabled?tile('#family-controls','mail','Google Family','Manager · Login'):'')+tile('#storage-controls','drive','Storage &amp; Cleanup','Cache · Reset')+'</nav>':'')+'</section>' +
-          '<div class="grid"><section class="panel"><div class="eyebrow">Active account</div><div id="active-stock" class="big">' + escapeHtml(stockId) + '</div>' +
+          (session.admin?'<section class="panel" id="service-logins">'+heading('users','Service logins','One active browser profile · one selected service')+Object.keys(services).map(k=>serviceRow(k,info.exclusiveMode)).join('')+'<div class="mode-info"><strong id="service-mode-label">'+escapeHtml(info.exclusiveMode?services[info.exclusiveMode].name+' selected':'Automatic queue')+'</strong><small id="service-mode-note">'+(info.exclusiveMode?'Other services paused. Login first, then run selected service or resume auto.':'Select a service to pause unrelated automation.')+'</small></div><form id="service-run" method="post" action="/service/run"'+(!['crunchyroll','youtube'].includes(info.exclusiveMode)||info.exclusiveRun?' hidden':'')+'><button class="success">'+glyph('play')+' Run selected service</button></form><form id="service-resume" method="post" action="/service/resume"'+(!info.exclusiveMode?' hidden':'')+'><button>'+glyph('exit')+' Resume automatic queue</button></form><small>Amazon Prime: manual login only · automation not connected.</small></section>':'')+'<div class="grid"><section class="panel"><div class="eyebrow">Active account</div><div id="active-stock" class="big">' + escapeHtml(stockId) + '</div>' +
           fact('Stock email','stock-email',info.stockEmail) + fact('Verified email','chrome-account',info.chromeEmail || 'যাচাই বাকি') +
           '<p>' + badge('desktop-status',info.desktop) + '</p><a class="button primary" href="/viewer">'+glyph('monitor')+' Open Chrome Desktop</a></section>' +
           '<section class="panel"><div class="eyebrow">Persistent storage</div><div id="chrome-storage" class="big">' + escapeHtml(info.storageText) + '</div>' +
@@ -880,11 +968,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             (restartDesktop ? '<form id="reset-tabs" method="post" action="/tabs/reset"><button class="warning"'+(info.resetBlock?' disabled':'')+'>'+glyph('refresh')+' Clean cache &amp; restart</button></form>' : '') +
             '</div><p id="reset-hint" class="control-hint">'+escapeHtml(info.resetBlock||'Chrome Restart করে সব profile-এর disposable cache পরিষ্কার করা হবে।')+'</p><p class="muted">Clean inactive cache: Chrome বন্ধ না করে। Clean cache &amp; restart: পুরোনো tabs বন্ধ করে Startup cleanup। Saved login data মুছে ফেলা হবে না।</p><div class="danger-zone"><a class="button danger" href="/browser/reset-all">'+glyph('trash')+' Reset all browser profiles</a><small>সব saved browser login মুছে নতুন করে শুরু করুন। Confirmation লাগবে।</small></div></section>' : '') +
           '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
-          'document.getElementById("worker-status").textContent=s.status;document.getElementById("worker-detail").textContent=s.detail;' +
+          'document.getElementById("worker-status").textContent=s.status;document.getElementById("worker-detail").textContent=s.detail;const mode=document.getElementById("service-mode-label");if(mode){const names={prime:"Amazon Prime",crunchyroll:"Crunchyroll",youtube:"YouTube Premium"};mode.textContent=s.exclusiveMode?names[s.exclusiveMode]+(s.exclusiveRun?" · Running":" · Selected"):"Automatic queue";document.getElementById("service-mode-note").textContent=s.exclusiveMode?"Other services paused. Login first, then run selected service or resume auto.":"Select a service to pause unrelated automation.";const run=document.getElementById("service-run"),resume=document.getElementById("service-resume");run.hidden=!(["crunchyroll","youtube"].includes(s.exclusiveMode))||s.exclusiveRun;resume.hidden=!s.exclusiveMode;resume.querySelector("button").disabled=!!s.serviceBusy;run.querySelector("button").disabled=!!s.serviceBusy;for(const form of document.querySelectorAll(".service-form")){const b=form.querySelector("button"),k=form.querySelector("input").value;b.disabled=!!s.serviceBusy;b.classList.toggle("selected",k===s.exclusiveMode);}}' +
           'document.getElementById("active-stock").textContent=s.stockId;document.getElementById("stock-email").textContent=s.stockEmail;' +
           'document.getElementById("chrome-account").textContent=s.chromeEmail||"যাচাই বাকি";' +
           'document.getElementById("chrome-storage").textContent=s.storageText;const bar=document.getElementById("storage-meter");if(s.totalMiB>0&&Number.isFinite(s.freeMiB)){const v=Math.max(0,Math.min(100,100*(s.totalMiB-s.freeMiB)/s.totalMiB));bar.style.width=v+"%";bar.dataset.tone=s.freeMiB<=5?"bad":v>80?"warn":"neutral";document.getElementById("storage-percent").textContent=Math.round(v)+"% used";}else{bar.style.width="0%";bar.dataset.tone="neutral";document.getElementById("storage-percent").textContent="Unknown";}' +
-          'for(const [id,value] of [["worker-status",s.status],["desktop-status",s.desktop],["family-status",s.familyStatus]]){const n=document.getElementById(id);if(n)n.dataset.tone=/FAILED|WORKER_STOPPED|UNAVAILABLE/.test(value)?"bad":/WAITING_FOR_CRUNCHYROLL|SIGNING_IN|MANUAL_MODE|RESETTING|SWITCHING|STOPPING/.test(value)?"warn":/READY|DESKTOP_RUNNING/.test(value)?"good":"neutral";}' +
+          'for(const [id,value] of [["worker-status",s.status],["desktop-status",s.desktop],["family-status",s.familyStatus]]){const n=document.getElementById(id);if(n)n.dataset.tone=/FAILED|WORKER_STOPPED|UNAVAILABLE/.test(value)?"bad":/WAITING_FOR_CRUNCHYROLL|SIGNING_IN|MANUAL_MODE|RESETTING|SWITCHING|STOPPING/.test(value)?"warn":/READY|DESKTOP_RUNNING|SELECTED_SERVICE_RUNNING/.test(value)?"good":"neutral";}' +
           'if(document.getElementById("family-status"))document.getElementById("family-status").textContent=s.familyStatus; if(document.getElementById("family-active-manager")&&s.familyManager)document.getElementById("family-active-manager").textContent=s.familyManager; if(document.getElementById("family-active-kind")&&s.familyManagerKind)document.getElementById("family-active-kind").textContent=s.familyManagerKind;' +
           'if(document.getElementById("family-done")){document.querySelector("#family-done button").disabled=!s.familyManual;document.getElementById("manual-hint").textContent=s.familyManual?"Manual mode চালু আছে।":"Manual mode বন্ধ আছে।";}if(document.getElementById("reset-tabs")){document.querySelector("#reset-tabs button").disabled=!!s.resetBlock;document.getElementById("reset-hint").textContent=s.resetBlock||"Chrome Restart করে সব profile-এর disposable cache পরিষ্কার করা হবে।";}' +
           'document.getElementById("desktop-status").textContent=s.desktop;document.querySelector("#start-worker button").disabled=!s.canStart;' +
@@ -910,7 +998,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const path = req.url?.split('?')[0];
     const session = readSession(req);
     if (path !== '/websockify' || !session ||
-      (!session.admin && familyBinding()?.stock === stockId) ||
+      (!session.admin && (exclusiveMode||modeChanging||familyBinding()?.stock === stockId)) ||
       req.headers.origin !== 'https://' + req.headers.host) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
@@ -951,7 +1039,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
 
   // Switch only at a safe boundary; never kill an active invite or cancellation.
   async function routeFamilyManager(){
-    if(!familyEnabled||familyRouting||familySelecting||familyBusy||switching||shuttingDown||
+    if(exclusiveMode||modeChanging||!familyEnabled||familyRouting||familySelecting||familyBusy||switching||shuttingDown||
       (worker&&queueHadJob)||stoppingWorker||Date.now()-familyRouteCheckAt<4500||desktop()!=='DESKTOP_RUNNING'||!storageReady())return false;
     familyRouting=true;familyRouteCheckAt=Date.now();
     try{
@@ -1029,9 +1117,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
 
   // The gateway watches for approved work even while its Chrome worker is stopped.
   async function wakeForCommand() {
-    if(familySelecting||familyRouting)return;
+    if(exclusiveMode||modeChanging||familySelecting||familyRouting)return;
     if(await routeFamilyManager())return;
-    if(familySelecting||familyRouting)return;
+    if(exclusiveMode||modeChanging||familySelecting||familyRouting)return;
     if (familyWindowOpen()) {
       if (!worker && !familyWorker && familyBinding()?.stock === stockId) startFamilyTab(true, false);
       return;
@@ -1046,7 +1134,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const pauseTime = paused ? Math.floor(fs.statSync(pausedFile).mtimeMs) : 0;
       const generation = stopGeneration;
       const next = await nextQueuedStock(pauseTime);
-      if (generation !== stopGeneration || familyWindowOpen() || familySelecting || familyBusy || familyRouting) return;
+      if (exclusiveMode||modeChanging||generation !== stopGeneration || familyWindowOpen() || familySelecting || familyBusy || familyRouting) return;
       if (!next?.key && binding && binding.stock !== stockId && Date.now() - familyCheckAt >= 10000) {
         familyCheckAt = Date.now();
         const response = await fetch(botUrl + '/api/youtube-family/status', {
