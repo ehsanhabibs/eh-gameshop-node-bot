@@ -1062,7 +1062,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   // Switch only at a safe boundary; never kill an active invite or cancellation.
   async function routeFamilyManager(){
     if(exclusiveMode||modeChanging||!familyEnabled||familyRouting||familySelecting||familyBusy||switching||shuttingDown||
-      (worker&&queueHadJob)||stoppingWorker||Date.now()-familyRouteCheckAt<4500||desktop()!=='DESKTOP_RUNNING'||!storageReady())return false;
+      (worker&&queueHadJob)||stoppingWorker||desktop()!=='DESKTOP_RUNNING'||!storageReady())return false;
     familyRouting=true;familyRouteCheckAt=Date.now();
     try{
       if(familyWindowOpen())return false;
