@@ -1,6 +1,6 @@
 'use strict';
 
-const { lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, rmSync, statfsSync, symlinkSync } = require('node:fs');
+const { lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, rmSync, statfsSync, symlinkSync, writeFileSync, renameSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { execFile } = require('node:child_process');
@@ -137,12 +137,28 @@ function resetRequestedProfiles(volume) {
     if(directoryExists(home)) rmSync(join(home,'crunchyroll-last-verified'),{force:true});
   }
   for (const entry of readdirSync(state,{withFileTypes:true})) {
-    if (entry.isFile() && /^youtube-family-(?:chrome(?:-[a-f0-9]{24})?|last-verified(?:-[a-f0-9]{24})?|selected-manager|active-manager|manual-until)$/.test(entry.name)) {
+    if (entry.isFile() && /^youtube-family-(?:chrome(?:-[a-f0-9]{24})?|last-verified(?:-[a-f0-9]{24})?|selected-manager|active-manager|manual-until|overview-url(?:-[a-f0-9]{24})?)$/.test(entry.name)) {
       rmSync(join(state,entry.name),{force:true});
     }
   }
+  // After a reset, wait for the administrator to choose and verify a service.
+  writeFileSync(join(state,'exclusive-service-mode'),'youtube\n',{mode:0o600});
   rmSync(request,{force:true});
   console.log('BROWSER_PROFILES_RESET_COMPLETE', 'roots='+roots.length);
+  return true;
+}
+
+function applyResetNonce(volume,nonce){
+  if(!/^reset-[a-z0-9-]{12,80}$/.test(nonce||''))return false;
+  const state=join(volume,'runner');
+  if(!directoryExists(state))throw Error('RESET_STATE_DIR_MISSING');
+  const done=join(state,'browser-reset-completed-nonce');
+  try{if(readFileSync(done,'utf8')===nonce+'\n')return false;}catch(e){if(e.code!=='ENOENT')throw e;}
+  const request=join(state,'browser-reset-requested');
+  writeFileSync(request,'RESET_BROWSER_PROFILES_V1\n',{mode:0o600});
+  if(!resetRequestedProfiles(volume))throw Error('RESET_NOT_APPLIED');
+  writeFileSync(done+'.tmp',nonce+'\n',{mode:0o600});
+  renameSync(done+'.tmp',done);
   return true;
 }
 
@@ -150,15 +166,16 @@ if (require.main === module) {
   const volume = process.argv[2];
   try {
     const before = browserStorage(volume);
-    resetRequestedProfiles(volume);
+    if(!applyResetNonce(volume,process.env.EH_BROWSER_RESET_NONCE))resetRequestedProfiles(volume);
     clearBrowserCaches(volume);
     const after = browserStorage(volume);
     if (before && after) console.log('CHROME_CACHE_CLEANUP', before.freeMiB, after.freeMiB, after.totalMiB);
   } catch (error) {
     console.error('CHROME_CACHE_CLEANUP_FAILED', error.code || error.name);
+    if(process.env.EH_BROWSER_RESET_NONCE)process.exitCode=1;
     // Fail closed if a confirmed reset is incomplete; do not start Chrome mid-reset.
     try { if (lstatSync(join(volume,'runner','browser-reset-requested')).isFile()) process.exitCode=1; } catch {}
   }
 }
 
-module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches, profileStorageUsage, resetRequestedProfiles };
+module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches, profileStorageUsage, resetRequestedProfiles, applyResetNonce };
