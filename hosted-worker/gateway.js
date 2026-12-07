@@ -319,6 +319,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const output = line => {
       if (/^YOUTUBE_FAMILY_INVITE_CONTROL role=\d+ text=\d+ disabled=(?:true|false)$/.test(line)) return console.log(line);
       // Forward only bounded, non-sensitive inspection diagnostics.
+      if(/^YOUTUBE_FAMILY_SCOPED_SEND_(?:READY|BLOCKED) \{[A-Za-z0-9_":,{} -]{1,500}\}$/.test(line))return console.log(line);
       if(/^YOUTUBE_FAMILY_INSPECT_(?:RESULT (?:inspected|failed|review) [A-Z_]*|ERROR (?:TIMEOUT|BROWSER_ERROR))$/.test(line)||
          /^YOUTUBE_FAMILY_DUPLICATE_TABS_CLOSED [0-9]{1,3}$/.test(line)||
          /^YOUTUBE_FAMILY_GROUP_INSPECTED \{"cards":\d+,"members":\d+,"free":(?:null|\d+),"unknown":\d+,"unread":(?:null|\d+)\}$/.test(line))return console.log(line);
@@ -727,7 +728,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           if(familyWorker){drains.push(new Promise(resolve=>familyWorker.once('close',resolve)));familyMessage('drain');}
           const done=await Promise.race([Promise.all(drains).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),25000);})]);
           if(!done||worker||familyWorker)throw Error('DRAIN_TIMEOUT');
-          fs.rmSync(exclusiveFile,{force:true});exclusiveMode='';console.log('SERVICE_AUTO_QUEUE_RESUMED');
+          fs.rmSync(familyWindowFile,{force:true});fs.rmSync(exclusiveFile,{force:true});exclusiveMode='';console.log('SERVICE_AUTO_QUEUE_RESUMED');
           return redirect(res);
         }catch{return html(res,503,'<h1>Queue still paused</h1><p>Worker is finishing. Try Resume again.</p><a class="button" href="/">Back</a>');}
         finally{clearTimeout(timer);modeChanging=false;}
@@ -771,7 +772,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         resumeLogin('retry');
         return redirect(res);
       }
-      if((exclusiveMode||modeChanging)&&req.method==='POST'&&['/switch','/youtube-family/select','/youtube-family/open','/youtube-family/done'].includes(route))return html(res,409,'<h1>Selected service active</h1><p>Resume automatic queue করে আগের account controls ব্যবহার করুন।</p><a class="button" href="/">Back</a>');
+      if((exclusiveMode||modeChanging)&&req.method==='POST'&&['/switch','/youtube-family/select','/youtube-family/open','/youtube-family/done'].includes(route)&&!(route==='/youtube-family/select'&&exclusiveMode==='youtube'&&!exclusiveRun&&!modeChanging&&!worker&&!familyWorker))return html(res,409,'<h1>Selected service active</h1><p>Resume automatic queue করে আগের account controls ব্যবহার করুন।</p><a class="button" href="/">Back</a>');
       if(route==='/youtube-family/select'&&req.method==='POST'&&familyEnabled){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
         if(familySelecting||familyBusy||switching||shuttingDown)return html(res,409,'<h1>Family worker busy</h1><p>Finish the current invite or cancellation before changing accounts.</p><a href="/">Back</a>');
@@ -802,7 +803,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           writePrivateFile(familyActiveFile,next);familyPreferred=next;
           familyManager=next;familyStatus='DISCONNECTED';familyStartedAt=0;familyCheckAt=0;familyTabOpen=false;
           // Keep the selected manager in place while the administrator binds or signs in.
-          writePrivateFile(familyWindowFile,String(Date.now()+familyWindowMs));
+          if(!exclusiveMode)writePrivateFile(familyWindowFile,String(Date.now()+familyWindowMs));
           stopGeneration++;
           return redirect(res);
         }catch{return html(res,503,'<h1>Manager selection unavailable</h1><p>The existing account selection was not changed unless it was saved successfully.</p><a href="/">Back</a>');}
@@ -1076,11 +1077,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const requested=inspect.includes(familyManager)&&familyBinding(familyManager)?familyManager:
         inspect.includes(primaryFamilyManager)&&familyBinding(primaryFamilyManager)?primaryFamilyManager:availableManager(inspect);
       const work=availableManager(route.workManagers);
-      const idleTest=route.testManager&&familyBinding(route.testManager)?route.testManager:null;
-      const idleProduction=(route.productionManagers||[]).includes(familyManager)&&familyBinding(familyManager)?familyManager:availableManager(route.productionManagers);
-      const next=requested||(route.primaryPending&&familyBinding(primaryFamilyManager)?primaryFamilyManager:work||idleTest||idleProduction||primaryFamilyManager);
+      const pendingTest=route.testPending===true&&route.testManager&&familyBinding(route.testManager)?route.testManager:null;
+      const production=route.productionManagers||[];
+      const idleProduction=production.includes(familyPreferred)&&familyBinding(familyPreferred)?familyPreferred:production.includes(familyManager)&&familyBinding(familyManager)?familyManager:availableManager(production);
+      const next=requested||(route.primaryPending&&familyBinding(primaryFamilyManager)?primaryFamilyManager:work||pendingTest||idleProduction||primaryFamilyManager);
       if(next===familyManager){
-        if(!requested&&!route.primaryPending&&work!==next)return false;
+        if(!requested&&!route.primaryPending&&work!==next&&pendingTest!==next)return false;
         const currentBinding=familyBinding(next);
         if(!currentBinding)return false;
         if(familyWindowOpen()&&familyStatus!=='WORKER_READY'){await report(next,'LOGIN_PENDING');return false;}
