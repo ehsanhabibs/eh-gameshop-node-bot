@@ -181,10 +181,13 @@ function inspectInviteFormDom(send, recipient){
   const wrong=[...all].filter(email=>email!==recipient).length;
   return {scope:true,inputCount:inputs.length,inputSafe,typed,checked,independent,target:all.has(recipient),otherAddresses:wrong,optionCount:options.length};
 }
-function safeInviteForm(state){
-  return Boolean(state?.scope&&state.inputSafe&&state.target&&state.otherAddresses===0&&(state.typed||state.checked||state.independent));
+function safeInviteForm(state,exactSelection=false){
+  // Google can clear the typed input after an exact option click without exposing
+  // aria-selected. Accept that transition only with one exact remaining option,
+  // no other address, and a witnessed successful click in this same invite.
+  return Boolean(state?.scope&&state.inputSafe&&state.target&&state.otherAddresses===0&&(state.typed||state.checked||state.independent||(exactSelection&&state.inputCount===1&&state.optionCount===1)));
 }
-async function waitForScopedInviteSend(page,recipient,suggestion,{timeout=12000,sleep=delay,clock=Date.now,allowSelect=true}={}){
+async function waitForScopedInviteSend(page,recipient,suggestion,{timeout=12000,sleep=delay,clock=Date.now,allowSelect=true,selectionProof={clicked:false}}={}){
   const deadline=clock()+timeout;
   const controls=page.getByRole('button',{name:/^send(?: (?:invite|invitation|invitations))?$/i}).filter({visible:true});
   let selectionAttempted=false,diagnostic={reason:'UNAVAILABLE'};
@@ -199,10 +202,11 @@ async function waitForScopedInviteSend(page,recipient,suggestion,{timeout=12000,
         diagnostic={reason:'RECIPIENT_OR_ACTION_NOT_READY',...state,enabled};
         // An enabled Send with a verified single distinct address takes precedence
         // over option counts. Never toggle a recipient merely because a dropdown is open.
-        if(safeInviteForm(state)&&enabled){
+        const exactSelected=selectionProof.clicked===true&&await suggestion.count()===1;
+        if(safeInviteForm(state,exactSelected)&&enabled){
           await controls.click({trial:true,timeout:Math.max(100,Math.min(1000,deadline-clock()))});
           const after=await controls.evaluate(inspectInviteFormDom,recipient,{timeout:1000});
-          if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled({timeout:1000})&&safeInviteForm(after)){
+          if(trustedFamilyPage(page)&&await controls.count()===1&&await controls.isEnabled({timeout:1000})&&safeInviteForm(after,selectionProof.clicked===true&&await suggestion.count()===1)){
             console.log('YOUTUBE_FAMILY_SCOPED_SEND_READY '+JSON.stringify(after));return controls;
           }
         }else if(allowSelect&&!selectionAttempted&&safeInviteForm(state)&&state.typed&&!state.checked&&!state.independent&&!enabled&&await suggestion.count()===1){
@@ -210,6 +214,7 @@ async function waitForScopedInviteSend(page,recipient,suggestion,{timeout=12000,
           // An exception must not cause another potentially toggling click.
           selectionAttempted=true;
           await suggestion.click({timeout:2000});
+          selectionProof.clicked=true;
           console.log('YOUTUBE_FAMILY_EXACT_OPTION_SELECTED');
         }
       }catch(error){diagnostic.reason='FORM_READ_OR_ACTIONABILITY_FAILED';}
@@ -255,11 +260,12 @@ async function invite(page, manager, recipient, onReady=async()=>{}) {
     const suggestion = page.getByRole('option').filter({
       has: page.getByText(recipient, { exact: true })
     }).filter({ visible: true }).locator('xpath=self::*[not(descendant::*[@role="option"])]');
-    const send=await waitForScopedInviteSend(page,recipient,suggestion);
+    const selectionProof={clicked:false};
+    const send=await waitForScopedInviteSend(page,recipient,suggestion,{selectionProof});
     if(!send)return failure('GOOGLE_SEND_NOT_READY');
     // The verified button is ready, now report the real send stage.
     await onReady();
-    if(!trustedFamilyPage(page)||await send.count()!==1||!await send.isEnabled()||!safeInviteForm(await send.evaluate(inspectInviteFormDom,recipient,{timeout:1000})))return failure('GOOGLE_SEND_NOT_READY');
+    if(!trustedFamilyPage(page)||await send.count()!==1||!await send.isEnabled()||!safeInviteForm(await send.evaluate(inspectInviteFormDom,recipient,{timeout:1000}),selectionProof.clicked===true&&await suggestion.count()===1))return failure('GOOGLE_SEND_NOT_READY');
     sentAttempt = true;
     console.log('YOUTUBE_FAMILY_SEND_CLICK_START');
     await send.click({timeout:5000});
