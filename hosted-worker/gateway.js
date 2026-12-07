@@ -299,7 +299,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function startFamilyTab(focus = false, immediate = focus) {
-    if ((exclusiveMode&&!(exclusiveMode==='youtube'&&exclusiveRun))||modeChanging||desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown || familySelecting) return;
+    if ((exclusiveMode&&!(exclusiveMode==='youtube'&&exclusiveRun))||modeChanging||worker||stoppingWorker||desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown || familySelecting) return;
     if (familyWorker) {
       if (focus) familyMessage('focus');
       return;
@@ -403,7 +403,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function switchAccount(nextStock, key) {
-    if (exclusiveMode||modeChanging||!restartDesktop || familyBusy || switching || shuttingDown || !storageReady()) return false;
+    if (exclusiveMode||modeChanging||!restartDesktop || familyBusy || (worker&&queueHadJob) || switching || shuttingDown || !storageReady()) return false;
     switching = true;
     const finishSwitch = () => {
       try {
@@ -431,7 +431,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function launch(key) {
-    if ((exclusiveMode&&!(exclusiveMode==='crunchyroll'&&exclusiveRun))||modeChanging||worker || stoppingWorker || paused || switching || shuttingDown || familyWindowOpen()) return;
+    if ((exclusiveMode&&!(exclusiveMode==='crunchyroll'&&exclusiveRun))||modeChanging||familyWorker||familyBusy||familyRouting||worker || stoppingWorker || paused || switching || shuttingDown || familyWindowOpen()) return;
     clearTimeout(restart);
     restart = undefined;
     if (desktop() === 'STARTING') {
@@ -446,11 +446,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     queueHadJob = false;
     chromeEmail = '';
     worker = spawn(process.execPath, ['/app/scripts/crunchyroll-worker.js'], {
-      env: { ...process.env, YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
+      env: { ...process.env, EH_RUNNER_SINGLE_TURN:exclusiveMode?'':'1', YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
         CRUNCHYROLL_CHROME_DEBUG_PORT: String(chromeDebugPort), CRUNCHYROLL_BOT_URL: botUrl },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });
     const output = line => {
+      if(line==='QUEUE_PRIORITY_TURN_FINISHED'){queueHadJob=false;console.log('RUNNER_CRUNCHYROLL_TURN_FINISHED');return;}
       if (line === 'QUEUE_CHECK_OK' || line === 'QUEUE_JOB_CLAIMED') {
         const finished = queueHadJob && line === 'QUEUE_CHECK_OK';
         lastQueueCheck = Date.now();
@@ -572,7 +573,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       stockId, chromeEmail, memory:runtimeMemory(), storageText, freeMiB: space?.freeMiB ?? null, totalMiB: space?.totalMiB ?? null, stockEmail: key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       familyStatus, familyManager, familyManagerKind:familyKind(familyManager), familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
       familyWaitingForCrunchyroll: Boolean(worker && queueHadJob), resetBlock: resetBlockReason(),
-      canStart: !exclusiveMode && !modeChanging && !familyManual && !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
+      canStart: !exclusiveMode && !modeChanging && !familyManual && !familyWorker && !worker && !stoppingWorker && !switching && status !== 'CONNECTING_TO_CHROME' && desktop() === 'DESKTOP_RUNNING',
       canStop: !paused && !switching && Boolean(worker) && !stoppingWorker, canRefreshSignIn: canRefreshSignIn(),
       signInButton: status === 'WAITING_FOR_CRUNCHYROLL_APPROVAL' ?
         'অনুমোদন দিয়েছি · লগইন আবার যাচাই করো' : 'লগইন আবার চেষ্টা করো' };
@@ -963,7 +964,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         const fact = (label,id,value) => '<div class="fact"><span>'+escapeHtml(label)+'</span><strong id="'+id+'">'+escapeHtml(value)+'</strong></div>';
         return html(res, 200, '<section class="panel hero"><div class="eyebrow">Runner overview</div><h1>Automation Center</h1>' + badge('worker-status',info.status) +
           '<p id="worker-detail" role="status" class="muted">' + escapeHtml(info.detail) + '</p><small>Live status · 3s refresh</small>'+(session.admin?'<nav class="nav">'+tile('#browser-controls','monitor','Browser Controls','Start · Stop')+tile('/saved-accounts','users','Saved Accounts','Full email · Switch')+(familyEnabled?tile('#family-controls','mail','Google Family','Manager · Login'):'')+tile('#storage-controls','drive','Storage &amp; Cleanup','Cache · Reset')+'</nav>':'')+'</section>' +
-          (session.admin?'<section class="panel" id="service-logins">'+heading('users','Service logins','One active browser profile · one selected service')+(familyEnabled?'<details class="step-guide" open><summary>নতুন Gmail সেটআপ · ধাপে ধাপে</summary><ol><li>নতুন Gmail হলে নিচের Add &amp; select manager ব্যবহার করুন। Telegram command প্রয়োজন নেই। Used slots ফাঁকা রাখলে প্রাথমিকভাবে ৫টি খালি ধরা হবে।</li><li>↓ YouTube Premium চাপুন, সঠিক Gmail-এ Login করুন এবং Dashboard-এ ফিরুন।</li><li>↓ <a href="#family-controls">Google Family</a>-তে একই Gmail লিখুন। নতুন হলে Add &amp; select manager, আগেই নিবন্ধিত হলে Select family manager চাপুন।</li><li>↑ এখানকার Run selected service চাপুন। Worker Ready হলে নির্বাচিত Gmail যাচাই হয়েছে।</li><li>Manager verification আটকে গেলে আবার YouTube Login চাপুন, Gmail মিলিয়ে ৩ ও ৪ করুন।</li></ol><small>Resume automatic queue = সব স্বাভাবিক queue চালু; শুধু YouTube চালাতে হলে এটি চাপবেন না।</small></details>':'')+Object.keys(services).map(k=>serviceRow(k,info.exclusiveMode)).join('')+'<div class="mode-info"><strong id="service-mode-label">'+escapeHtml(info.exclusiveMode?services[info.exclusiveMode].name+(info.selectedReady?' · Worker ready':info.exclusiveRun?' · Starting / verifying':' selected'):'Automatic queue')+'</strong><small id="service-mode-note">'+(info.exclusiveMode?'Other services paused. Login first, then run selected service or resume auto.':'Select a service to pause unrelated automation.')+'</small></div><form id="service-run" method="post" action="/service/run"'+(!['crunchyroll','youtube'].includes(info.exclusiveMode)||info.exclusiveRun?' hidden':'')+'><button class="success">'+glyph('play')+' Run selected service <span class="step-tag">STEP 4 · YouTube</span></button></form><form id="service-resume" method="post" action="/service/resume"'+(!info.exclusiveMode?' hidden':'')+'><button>'+glyph('exit')+' Resume automatic queue</button></form><small>Amazon Prime: manual login only · automation not connected.</small></section>':'')+'<div class="grid"><section class="panel"><div class="eyebrow">Active account</div><div id="active-stock" class="big">' + escapeHtml(stockId) + '</div>' +
+          (session.admin?'<section class="panel" id="service-logins">'+heading('users','Service logins','One active browser profile · one selected service')+(familyEnabled?'<details class="step-guide" open><summary>নতুন Gmail সেটআপ · ধাপে ধাপে</summary><ol><li>নতুন Gmail হলে নিচের Add &amp; select manager ব্যবহার করুন। Telegram command প্রয়োজন নেই। Used slots ফাঁকা রাখলে প্রাথমিকভাবে ৫টি খালি ধরা হবে।</li><li>↓ YouTube Premium চাপুন, সঠিক Gmail-এ Login করুন এবং Dashboard-এ ফিরুন।</li><li>↓ <a href="#family-controls">Google Family</a>-তে একই Gmail লিখুন। নতুন হলে Add &amp; select manager, আগেই নিবন্ধিত হলে Select family manager চাপুন।</li><li>↑ এখানকার Run selected service চাপুন। Worker Ready হলে নির্বাচিত Gmail যাচাই হয়েছে।</li><li>Manager verification আটকে গেলে আবার YouTube Login চাপুন, Gmail মিলিয়ে ৩ ও ৪ করুন।</li></ol><small>Resume automatic queue = সব স্বাভাবিক queue চালু; শুধু YouTube চালাতে হলে এটি চাপবেন না।</small></details>':'')+Object.keys(services).map(k=>serviceRow(k,info.exclusiveMode)).join('')+'<div class="mode-info"><strong id="service-mode-label">'+escapeHtml(info.exclusiveMode?services[info.exclusiveMode].name+(info.selectedReady?' · Worker ready':info.exclusiveRun?' · Starting / verifying':' selected'):'Automatic queue')+'</strong><small id="service-mode-note">'+(info.exclusiveMode?'Other services paused. Login first, then run selected service or resume auto.':'Auto priority: YouTube orders first · Crunchyroll one command at a time.')+'</small></div><form id="service-run" method="post" action="/service/run"'+(!['crunchyroll','youtube'].includes(info.exclusiveMode)||info.exclusiveRun?' hidden':'')+'><button class="success">'+glyph('play')+' Run selected service <span class="step-tag">STEP 4 · YouTube</span></button></form><form id="service-resume" method="post" action="/service/resume"'+(!info.exclusiveMode?' hidden':'')+'><button>'+glyph('exit')+' Resume automatic queue</button></form><small>Amazon Prime: manual login only · automation not connected.</small></section>':'')+'<div class="grid"><section class="panel"><div class="eyebrow">Active account</div><div id="active-stock" class="big">' + escapeHtml(stockId) + '</div>' +
           fact('Stock email','stock-email',info.stockEmail) + fact('Verified email','chrome-account',info.chromeEmail || 'যাচাই বাকি') +
           '<p>' + badge('desktop-status',info.desktop) + '</p><a class="button primary" href="/viewer">'+glyph('monitor')+' Open Chrome Desktop</a></section>' +
           '<section class="panel"><div class="eyebrow">Persistent storage</div><div id="chrome-storage" class="big">' + escapeHtml(info.storageText) + '</div>' +
@@ -1087,11 +1088,17 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         inspect.includes(primaryFamilyManager)&&familyBinding(primaryFamilyManager)?primaryFamilyManager:availableManager(inspect);
       const work=availableManager(route.workManagers);
       const pendingTest=route.testPending===true&&route.testManager&&familyBinding(route.testManager)?route.testManager:null;
-      const production=route.productionManagers||[];
-      const idleProduction=production.includes(familyPreferred)&&familyBinding(familyPreferred)?familyPreferred:production.includes(familyManager)&&familyBinding(familyManager)?familyManager:availableManager(production);
-      const next=requested||(route.primaryPending&&familyBinding(primaryFamilyManager)?primaryFamilyManager:work||pendingTest||idleProduction||primaryFamilyManager);
+      const actionable=requested||(route.primaryPending&&familyBinding(primaryFamilyManager)?primaryFamilyManager:work||pendingTest);
+      // Do not switch accounts just to display an idle manager while a lower
+      // priority job could run. The central scheduler owns both workers.
+      if(!actionable)return false;
+      const next=actionable;
+      if(worker){
+        if(!queueHadJob&&!stoppingWorker){console.log('RUNNER_PRIORITY_YOUTUBE_WAITING');drainChild();}
+        return true;
+      }
       if(next===familyManager){
-        if(!requested&&!route.primaryPending&&work!==next&&pendingTest!==next)return false;
+        if(!actionable)return false;
         const currentBinding=familyBinding(next);
         if(!currentBinding)return false;
         if(familyWindowOpen()&&familyStatus!=='WORKER_READY'){await report(next,'LOGIN_PENDING');return false;}
@@ -1106,7 +1113,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         }
         if(!familyWorker){await report(next,'STARTING_WORKER');startFamilyTab(true,true);return true;}
         await report(next,familyStatus==='WORKER_READY'?'WORKER_READY':'LOGIN_PENDING');
-        return false;
+        return true;
       }
       // Do not close an administrator's unresolved sign-in session automatically.
       if(familyWindowOpen()&&familyStatus!=='WORKER_READY'){if(requested)await report(next,'LOGIN_PENDING');return false;}
@@ -1138,59 +1145,61 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   // The gateway watches for approved work even while its Chrome worker is stopped.
+  // One browser worker at a time. Real YouTube jobs receive priority;
+  // Crunchyroll executes one command then yields at the result boundary.
   async function wakeForCommand() {
-    if(exclusiveMode||modeChanging||familySelecting||familyRouting)return;
-    if(await routeFamilyManager())return;
-    if(exclusiveMode||modeChanging||familySelecting||familyRouting)return;
-    if (familyWindowOpen()) {
-      if (!worker && !familyWorker && familyBinding()?.stock === stockId) startFamilyTab(true, false);
-      return;
-    }
-    if ((worker && queueHadJob) || familyBusy || stoppingWorker || switching || shuttingDown ||
-        checkingQueue || ['CHECKING_CRUNCHYROLL_SIGN_IN', 'SIGNING_IN_TO_CRUNCHYROLL'].includes(status) ||
-        desktop() !== 'DESKTOP_RUNNING' || !storageReady()) return;
-    checkingQueue = true;
-    try {
-      const binding = familyBinding();
-      if (binding?.stock === stockId) startFamilyTab();
-      const pauseTime = paused ? Math.floor(fs.statSync(pausedFile).mtimeMs) : 0;
-      const generation = stopGeneration;
-      const next = await nextQueuedStock(pauseTime);
-      if (exclusiveMode||modeChanging||generation !== stopGeneration || familyWindowOpen() || familySelecting || familyBusy || familyRouting) return;
-      if (!next?.key && binding && binding.stock !== stockId && Date.now() - familyCheckAt >= 10000) {
-        familyCheckAt = Date.now();
-        const response = await fetch(botUrl + '/api/youtube-family/status', {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
-          headers: { Authorization: 'Bearer ' + familyToken, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ manager: familyManager })
-        });
-        if (response.ok && (await response.json()).pending && await keyWorks(binding.key, binding.stock) &&
-            !(worker && queueHadJob) && !familySelecting && generation === stopGeneration && switchAccount(binding.stock, binding.key)) {
-          console.log('YOUTUBE_FAMILY_SWITCHED_TO_BOUND_CHROME');
+    if(exclusiveMode||modeChanging||familySelecting||familyRouting||checkingQueue||
+       switching||shuttingDown||stoppingWorker||desktop()!=='DESKTOP_RUNNING'||!storageReady())return;
+    checkingQueue=true;
+    try{
+      if(await routeFamilyManager())return;
+      if(exclusiveMode||modeChanging||familySelecting||familyRouting||switching||shuttingDown)return;
+      if(familyWindowOpen()){
+        if(!worker&&!familyWorker&&familyBinding()?.stock===stockId)startFamilyTab(true,false);
+        return;
+      }
+      if(familyBusy||(worker&&queueHadJob))return;
+      const pauseTime=paused?Math.floor(fs.statSync(pausedFile).mtimeMs):0;
+      const generation=stopGeneration;
+      const next=await nextQueuedStock(pauseTime);
+      if(exclusiveMode||modeChanging||generation!==stopGeneration||familyWindowOpen()||familySelecting||familyBusy||familyRouting||switching||shuttingDown||stoppingWorker)return;
+      if(!next?.key){
+        // Stay warm for the current verified YouTube account when no CR
+        // command is available. Never open a second worker concurrently.
+        const binding=familyBinding();
+        if(!worker&&!familyWorker&&binding?.stock===stockId&&verifiedFamilyBindings().includes(familyManager))startFamilyTab();
+        return;
+      }
+      if(stockForKey(next.key)!==next.stockId||worker&&queueHadJob)return;
+      if(familyWorker){
+        const child=familyWorker;
+        let timer;const closed=new Promise(resolve=>child.once('close',()=>resolve(true)));
+        const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve(false),30000);});
+        familyMessage('drain');
+        const done=await Promise.race([closed,timeout]);clearTimeout(timer);
+        if(!done||familyWorker||exclusiveMode||modeChanging||generation!==stopGeneration||switching||shuttingDown||familySelecting||familyBusy)return;
+        // Recheck YouTube before claiming a CR command after the safe drain.
+        familyRouteCheckAt=0;
+        if(await routeFamilyManager())return;
+        if(exclusiveMode||modeChanging||generation!==stopGeneration||switching||shuttingDown||familyWorker)return;
+      }
+      if(next.stockId!==stockId){
+        if(switchAccount(next.stockId,next.key))console.log('QUEUE_SWITCHED_STOCK',next.stockId);
+        return;
+      }
+      if(worker){
+        if(next.login?.id&&(status==='BROWSER_WORKER_READY'||canRefreshSignIn()||waitingForProfile())){
+          if(['approved','retry'].includes(next.login.action))resumeLogin(next.login.action);
+          handledLogin=next.login.id;
         }
         return;
       }
-      if (!next?.key || stockForKey(next.key) !== next.stockId || stoppingWorker || switching || shuttingDown ||
-          generation !== stopGeneration || familyBusy || familyRouting || (worker && queueHadJob)) return;
-      if (next.stockId !== stockId) {
-        if (switchAccount(next.stockId, next.key)) console.log('QUEUE_SWITCHED_STOCK', next.stockId);
-        return;
-      }
-      if (worker) {
-        if (next.login?.id && (status === 'BROWSER_WORKER_READY' || canRefreshSignIn() || waitingForProfile())) {
-          if (['approved', 'retry'].includes(next.login.action)) resumeLogin(next.login.action);
-          handledLogin = next.login.id;
-        }
-        return;
-      }
-      if (!paused && restart) return;
-      fs.rmSync(pausedFile, { force: true });
-      paused = false;
-      console.log('QUEUE_WOKE_WORKER', stockId);
+      if(!paused&&restart)return;
+      fs.rmSync(pausedFile,{force:true});paused=false;
+      console.log('RUNNER_PRIORITY_CRUNCHYROLL_TURN',stockId);
       rememberKey(next.key);
-    } catch (error) {
-      if (error.code !== 'ENOENT') console.warn('Queue wake check failed:', error.code || error.name);
-    } finally { checkingQueue = false; }
+    }catch(error){if(error.code!=='ENOENT')console.warn('Queue wake check failed:',error.code||error.name);}
+    finally{checkingQueue=false;}
   }
   const wakeTimer = setInterval(wakeForCommand, 5000);
   wakeTimer.unref();
