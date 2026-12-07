@@ -1362,6 +1362,7 @@ async function run() {
         console.log('DELETION_REVIEW_CHECKED', result.outcome, result.reason || '');
         ready = false;
         claimOrJobInProgress = false;
+        if(process.connected)process.send('cr-display-idle');
         if(priorityTurn)break;
         if (!once && !draining) await delay(5000);
         continue;
@@ -1410,6 +1411,7 @@ async function run() {
       }
     }
     claimOrJobInProgress = false;
+    if(process.connected)process.send('cr-display-idle');
     // Report the outcome before yielding to the central scheduler. It checks
     // production YouTube work before dispatching the next admin command.
     if(priorityTurn){console.log('QUEUE_PRIORITY_TURN_FINISHED');break;}
