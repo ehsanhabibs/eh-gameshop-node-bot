@@ -1701,6 +1701,18 @@ async function runTicketHoldChecks(){const now=Date.now();for(const t of data.ti
 async function startApplication() {
   await connectMongoAndLoad();
   await require('./lib/sandbox-restock-repair').run(data,{today:dhakaToday,save:saveData,removeMessage:r=>bot.telegram.deleteMessage(Number(r.chatId),Number(r.messageId)),syncOrder:syncOrderTelegramMessages,log:outcomes=>console.info('SANDBOX_RESTOCK_REPAIR',JSON.stringify(outcomes))}).catch(e=>console.error('Sandbox restock repair failed:',e.message));
+  // Read-only, incident-scoped diagnostics; never log credentials or customer identifiers.
+  try {
+    const incident=require('./lib/sandbox-restock-repair');
+    const audit=incident.targets.slice(0,4).map(([oid,iid])=>{
+      const o=(data.orders||[]).find(x=>x.id===oid),i=o?.items?.find(x=>x.id===iid);
+      const st=(data.stocks||[]).find(x=>x.id===i?.stockId),p=st?.profiles?.find(x=>x.id===i?.stockProfileId);
+      const owner=String(o?.resellerId||''),recipient=String(i?.customerId||o?.customerId||'');
+      const ledger=(data.ledger||[]).filter(x=>x.orderId===oid);
+      return {order:oid,item:iid,orderPresent:!!o,itemPresent:!!i,itemStatus:i?.status,product:domain.normalizeProductKey(i?.product||o?.product||''),ownerIsSandbox:owner===sandbox.UID,ownerIsAdmin:ADMIN_IDS.has(owner),recipientIsSandbox:recipient===sandbox.UID,recipientIsAdmin:ADMIN_IDS.has(recipient),recipientMatchesOwner:!!owner&&owner===recipient,orderTest:o?.isTest===true,orderSandbox:o?.sandbox===true,profileMatchesReportedAccount:!!st&&String(st.email||'').toLowerCase()==='skyrollbd@proton.me',profileNameInReport:['Arda Gular','Kuro','Nova','Roxy'].includes(p?.profile),profilePresent:!!p,profileActive:p?.active!==false,profileLinked:!!p?.customerLinked,profileOwnerMatchesRecipient:!!recipient&&String(p?.customerId||'')===recipient,profileAssignmentMatches:p?.assignedOrderItemId===iid,profileTestMatches:p?.testOrderId===oid,profileReserved:!!p?.reservedForItemId,profileReleased:!!i?.profileReleasedAt,deliveryAttempt:!!i?.deliveryAttempt,incidentEvent:(o?.history||[]).some(e=>e.action==='ITEM_DELIVERED'&&e.actor==='auto-restock'&&e.details?.itemId===iid&&String(e.at)>='2026-12-06T07:56:00'&&String(e.at)<'2026-12-06T08:05:00'),ledgerCount:ledger.length,ledgerAllSandbox:ledger.every(x=>x.isTest===true&&x.sandbox===true),ledgerAllSameOwner:ledger.every(x=>String(x.resellerId||'')===owner),itemCount:o?.items?.length};
+    });
+    console.info('INCIDENT_RESTOCK_AUDIT_20261207',JSON.stringify(audit));
+  } catch(e) { console.error('Incident audit failed',e.message); }
   await youtubeFamilyInvites.initialize().catch(() => console.error('YOUTUBE_FAMILY_MANAGER_NOT_SAVED'));
   if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));
