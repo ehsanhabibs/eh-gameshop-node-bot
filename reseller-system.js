@@ -94,7 +94,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const enabled=access.enabled(r);
     try{
       if(enabled)await bot.telegram.sendMessage(Number(id),'✅ Reseller access enabled.',resellerHomeKeyboard());
-      else await customerMenu.sendHome((text,extra)=>bot.telegram.sendMessage(Number(id),text,extra),{formerReseller:true});
+      else await customerMenu.sendHome((text,extra)=>bot.telegram.sendMessage(Number(id),text,extra),{formerReseller:true,baseUrl:process.env.WEB_APP_URL});
       console.info('ROLE_KEYBOARD_SENT',JSON.stringify({source:'access-change',role:enabled?'reseller':'customer',active:r?.active===true,credit:r?.creditAuthorized===true}));
     }catch(e){console.warn('ROLE_KEYBOARD_SEND_FAILED',e.message);}
     await updateResellerCommands(id,r);
@@ -197,7 +197,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const c=data.customers?.[id];
     if(c){c.startedAt=c.startedAt||new Date().toISOString();c.lastSeen=new Date().toISOString();void persist();}
     try{
-      await customerMenu.sendHome((text,extra)=>ctx.reply(text,extra),{formerReseller:!!r});
+      await customerMenu.sendHome((text,extra)=>ctx.reply(text,extra),{formerReseller:!!r,baseUrl:process.env.WEB_APP_URL});
       console.info('ROLE_KEYBOARD_SENT',JSON.stringify({source:'start',role,registeredReseller:!!r}));
     }catch(e){console.error('ROLE_KEYBOARD_SEND_FAILED',e.message);await ctx.reply('Customer menu could not be refreshed. Please reopen /start.');}
     await updateResellerCommands(id,r);
