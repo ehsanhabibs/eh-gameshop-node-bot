@@ -1195,12 +1195,12 @@ async function notifySmsManualReview(event){
 async function syncSmsManualReview(event){return syncTrackedMessages({targets:[event],telegram:bot.telegram,save:saveData,render:async()=>({rich:true,rich_message:{html:smsManualReviewHtml(event)}}),sendFallback:async(ref,rendered)=>bot.telegram.callApi('sendRichMessage',{chat_id:Number(ref.chatId),rich_message:rendered.rich_message})});}
 function verifyOrderFromSms(order,event){
  smsActivity.assertUnusedPayment(data,order,'customer_order',event.id);
- if(order.paymentStatus!=='Pending Verification'||String(order.paymentMethod||'').toLowerCase()!=='bkash'||String(order.transactionId||'').toUpperCase()!==String(event.transactionId||'').toUpperCase()||Math.round(Number(order.price||0)*100)!==Number(event.amountMinor))throw Error('Order no longer matches this SMS payment');
+ if(order.paymentStatus!=='Pending Verification'||!smsActivity.receiptMatchesTarget(order,event,'customer_order',{sender:process.env.BKASH_SMS_SENDER||''}))throw Error('Order no longer matches this SMS payment');
  order.paymentStatus='Verified';order.paymentVerifiedAt=new Date().toISOString();order.paymentVerifiedBy='SMS Activity';order.paymentVerificationSource='SMS Activity';order.paymentVerificationEventId=event.id;
  if(serviceDelivery.paid(order)){}else if(order.orderType==='Subscription')order.status='Awaiting Stock';else if(['Pending Payment Verification','Pending Purchase','Rejected'].includes(order.status))order.status='Accepted';
  recordOrderEvent(order,'PAYMENT_AUTO_VERIFIED','SMS Activity',{transactionId:event.transactionId,eventId:event.id});
 }
-function verifyDueFromSms(request,event){return duePayment.verify(data,request,event);}
+function verifyDueFromSms(request,event){return duePayment.verify(data,request,event,{sender:process.env.BKASH_SMS_SENDER||''});}
 let latestSandboxSmsReport=null;
 app.post('/webhook/sms-activity/test',(req,res)=>{
  if(!process.env.SMS_WEBHOOK_SECRET)return res.status(503).json({ok:false,error:'SMS webhook secret is not configured'});
@@ -1234,15 +1234,15 @@ async function submitSharedDuePayment(input){
  }catch(e){console.warn('Due payment notification failed',result.item.id,e.message);}
  return {...result,due:domain.dueForReseller(data,result.item.resellerId)};
 }
-app.post('/webhook/sms-activity',async(req,res)=>{
+app.post('/webhook/sms-activity',express.text({type:'text/plain',limit:'8kb'}),async(req,res)=>{
  if(!process.env.SMS_WEBHOOK_SECRET)return res.status(503).json({ok:false,error:'SMS webhook secret is not configured'});
  if(!webhookTokenMatches(req))return res.status(401).json({ok:false,error:'Unauthorized'});
- const payload=req.body||{};if(typeof payload.text!=='string'||typeof payload.from!=='string')return res.status(400).json({ok:false,error:'Expected JSON fields: from and text'});
+ let payload;try{payload=smsActivity.decodeSmsPayload(req.body||{});}catch(e){return res.status(400).json({ok:false,stored:false,error:e.message});}if(typeof payload.text!=='string'||typeof payload.from!=='string')return res.status(400).json({ok:false,stored:false,error:'Expected JSON fields: from and text, or plain SMS envelope'});
  if(payload.testMode===true||payload.text.trimStart().startsWith('[SANDBOX]'))return res.status(400).json({ok:false,error:'Sandbox payload cannot enter live payment processing'});
  const result=smsActivity.classifySms(data,payload,{sender:process.env.BKASH_SMS_SENDER||''});
  if(result.action==='duplicate_payload'){try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,stored:true,action:'duplicate_payload'});}
  if(result.action==='ignored_source')return res.status(202).json({ok:true,stored:false,action:'ignored_source'});
- const parsed=result.parsed;const event={id:`SMS-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,fingerprint:result.fingerprint,from:parsed.source,text:String(parsed.text||'').slice(0,2000),sentStamp:parsed.sentStamp,receivedStamp:parsed.receivedStamp,sim:parsed.sim,transactionId:parsed.transactionId,amountMinor:parsed.amountMinor,payerPhone:parsed.payerPhone,status:'Manual Review',reason:result.reason||null,receivedAt:new Date().toISOString(),targetType:result.targetType||null,targetId:result.targetId||null,telegramMessages:[]};
+ const parsed=result.parsed;const event={id:`SMS-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,fingerprint:result.fingerprint,paymentMethod:parsed.paymentMethod,from:parsed.source,text:String(parsed.text||'').slice(0,2000),sentStamp:parsed.sentStamp,receivedStamp:parsed.receivedStamp,sim:parsed.sim,transactionId:parsed.transactionId,amountMinor:parsed.amountMinor,payerPhone:parsed.payerPhone,status:'Manual Review',reason:result.reason||null,receivedAt:new Date().toISOString(),targetType:result.targetType||null,targetId:result.targetId||null,telegramMessages:[]};
  event.waitingForSubmission=result.action==='manual_review'&&result.reason==='No pending customer order or reseller due request matched this Transaction ID';
  data.smsActivityEvents||=[];data.smsActivityEvents.push(event);if(data.smsActivityEvents.length>500)data.smsActivityEvents.splice(0,data.smsActivityEvents.length-500);
  if(result.action==='duplicate_transaction'){event.status='Duplicate';event.reason=result.reason||'Transaction ID already processed';try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,stored:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,stored:true,action:'duplicate_transaction',eventId:event.id});}
