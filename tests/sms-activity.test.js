@@ -156,3 +156,34 @@ test('reseller submission reconciles fresh SMS received before TrxID, with the s
  }
  assert.equal(sms.findDeferredResellerReceipt({...data,smsActivityEvents:[event,{...event,id:'SMS-2'}]},request,{now}),null);
 });
+
+test('Nagad and Rocket match both payment targets; fee and balance never count as amount',()=>{
+ const receipts=[
+ {from:'NAGAD',text:'Money Received.\nAmount: Tk 310.00\nSender: 01700000000\nRef: N/A\nTxnID: TESTN123\nBalance: Tk 1091.35\n08/12/2026 10:00',method:'Nagad',id:'TESTN123',amount:310},
+ {from:'16216',text:'Tk100.00 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:08-DEC-26 10:00:00 am.',method:'Rocket',id:'1234567890',amount:100}
+ ];
+ for(const p of receipts){
+ const payload=sms.decodeSmsPayload(p.text+'|||'+p.from+'|||2026-12-08 10:00:00');
+ assert.equal(payload.text,p.text);
+ const parsed=sms.parsePaymentSms(payload);assert.equal(parsed.paymentMethod,p.method);assert.equal(parsed.amountMinor,p.amount*100);
+ const order={id:'O',paymentMethod:p.method,transactionId:p.id,price:p.amount,paymentStatus:'Pending Verification'};
+ const due={id:'D',paymentMethod:p.method,transactionId:p.id,amount:p.amount,status:'Pending'};
+ const data={orders:[order],dueClearanceRequests:[],smsActivityEvents:[],ledger:[]};
+ assert.equal(sms.classifySms(data,payload).action,'auto_verify');
+ assert.equal(sms.classifySms({...data,orders:[],dueClearanceRequests:[due]},payload).targetType,'reseller_due');
+ assert.equal(sms.classifySms(data,{...payload,from:'fake-'+p.from}).action,'ignored_source');
+ assert.notEqual(sms.classifySms(data,{...payload,text:p.text+' OTP 123456'}).action,'auto_verify');
+ assert.notEqual(sms.classifySms(data,{...payload,text:p.text+' TxnID: DIFFERENT123'}).action,'auto_verify');
+ for(const patch of [{paymentMethod:'bKash'},{price:p.amount+1},{isTest:true}]){
+ assert.notEqual(sms.classifySms({...data,orders:[{...order,...patch}]},payload).action,'auto_verify');
+ }
+ const now=Date.parse('2026-12-08T08:00:00Z'),event={id:'E',from:p.from,text:p.text,paymentMethod:p.method,transactionId:p.id,amountMinor:p.amount*100,status:'Manual Review',waitingForSubmission:true,receivedAt:new Date(now-1000).toISOString()};
+ assert.equal(sms.findDeferredCustomerReceipt({...data,smsActivityEvents:[event]},order,{now}),event);
+ assert.equal(sms.findDeferredResellerReceipt({...data,orders:[],dueClearanceRequests:[due],smsActivityEvents:[event]},due,{now}),event);
+ assert.equal(sms.receiptMatchesTarget({...order,paymentMethod:'bKash'},event,'customer_order'),false);
+ assert.equal(sms.classifySms({...data,ledger:[{transactionId:p.id}]},payload).action,'duplicate_transaction');
+ assert.equal(sms.inspectSandboxRequest({...payload,text:'[SANDBOX] '+p.text,testMode:true,expectedAmount:p.amount,expectedTransactionId:p.id}).action,'test_auto_verified');
+ }
+ assert.throws(()=>sms.decodeSmsPayload('a|||b'),/Expected SMS/);
+ assert.throws(()=>sms.decodeSmsPayload('a|||b|||c|||d'),/Expected SMS/);
+});
