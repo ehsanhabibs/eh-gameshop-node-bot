@@ -93,3 +93,29 @@ test('simulation is isolated and covers both manual/auto ordering',()=>{
  assert.throws(()=>sms.runPaymentSimulation('bad',45),/valid test/);
  assert.throws(()=>sms.runPaymentSimulation('76G5CNQF',0),/valid test/);
 });
+
+test('deferred customer matching requires one fresh explicitly unmatched receipt and exact amount',()=>{
+ const now=Date.parse('2026-12-08T00:00:00Z');
+ const order={id:'ORDER-1',paymentMethod:'bKash',transactionId:'ABCD123456',paymentStatus:'Pending Verification',price:45};
+ const event={id:'SMS-1',status:'Manual Review',waitingForSubmission:true,receivedAt:new Date(now-60000).toISOString(),from:'bKash',text:'You have received Tk 45.00. TrxID ABCD123456.',transactionId:'ABCD123456',amountMinor:4500};
+ const data={orders:[order],dueClearanceRequests:[],ledger:[],smsActivityEvents:[event]};
+ assert.equal(sms.findDeferredCustomerReceipt(data,order,{now}),event);
+ for(const bad of [{waitingForSubmission:false},{receivedAt:new Date(now-86400001).toISOString()},{receivedAt:new Date(now+1).toISOString()},{from:'fake-bKash'},{amountMinor:4501},{text:'You have received Tk 45.00. Refunded. TrxID ABCD123456.'},{status:'Manually Verified'}]){
+   assert.equal(sms.findDeferredCustomerReceipt({...data,smsActivityEvents:[{...event,...bad}]},order,{now}),null);
+ }
+ assert.equal(sms.findDeferredCustomerReceipt({...data,smsActivityEvents:[event,{...event,id:'SMS-2'}]},order,{now}),null);
+ assert.equal(sms.findDeferredCustomerReceipt({...data,ledger:[{transactionId:order.transactionId}]},order,{now}),null);
+ assert.equal(sms.findDeferredCustomerReceipt({...data,dueClearanceRequests:[{transactionId:order.transactionId,status:'Pending',paymentMethod:'bKash'}]},order,{now}),null);
+ assert.equal(sms.findDeferredCustomerReceipt(data,{...order,isTest:true},{now}),null);
+ assert.equal(sms.findDeferredCustomerReceipt(data,{...order,price:46},{now}),null);
+});
+test('sandbox webhook requires explicit marker and independent expected values',()=>{
+ const payload={testMode:true,from:'bKash',text:'[SANDBOX] You have received Tk 45.00. TrxID TEST1234.',expectedTransactionId:'TEST1234',expectedAmount:45};
+ assert.equal(sms.inspectSandboxRequest(payload).action,'test_auto_verified');
+ assert.equal(sms.inspectSandboxRequest({...payload,expectedAmount:46}).action,'test_manual_review');
+ assert.equal(sms.inspectSandboxRequest({...payload,expectedTransactionId:'TEST1235'}).action,'test_manual_review');
+ assert.equal(sms.inspectSandboxRequest({...payload,from:'fake-bKash'}).action,'test_manual_review');
+ assert.throws(()=>sms.inspectSandboxRequest({...payload,testMode:false}),/Explicit testMode/);
+ assert.throws(()=>sms.inspectSandboxRequest({...payload,text:payload.text.slice(10)}),/Explicit testMode/);
+ assert.notEqual(sms.parseBkashSms(payload).received,true);
+});
