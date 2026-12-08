@@ -17,3 +17,17 @@ test('invalid base URL produces a visible error, no silent button failure',async
  const handler=m.middleware({data:{},isAdmin:()=>false,baseUrl:()=>''});
  let message;await handler({from:{id:1},chat:{type:'private'},message:{text:'🆘 SUPPORT'},reply:async t=>{message=t}},()=>assert.fail('must handle'));assert.match(message,/unavailable/);
 });
+
+test('customer keyboard removes stale keyboard and always sends customer buttons',async()=>{
+ const calls=[];await m.sendHome(async(text,extra)=>{calls.push({text,extra});return {message_id:2}},{formerReseller:true});
+ assert.equal(calls[0].extra.reply_markup.remove_keyboard,true);
+ assert.match(calls[1].text,/CUSTOMER MENU/);
+ assert.match(calls[1].text,/Reseller access is disabled/);
+ assert.deepEqual(calls[1].extra.reply_markup.keyboard,a.customerRows());
+ assert.equal(calls[1].extra.reply_markup.is_persistent,true);
+});
+test('customer keyboard retries without style if Telegram rejects styled buttons',async()=>{
+ const calls=[];await m.sendHome(async(text,extra)=>{calls.push(extra);if(calls.length<=2)throw Error('simulated Telegram rejection');return {}},{logger:{warn(){}}});
+ assert.equal(calls.length,3);
+ assert.deepEqual(calls[2].reply_markup.keyboard,a.customerRows().map(row=>row.map(b=>({text:b.text}))));
+});

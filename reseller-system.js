@@ -74,6 +74,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   const { Markup } = require('telegraf');
   const { setChatCommandMenu } = require('./lib/telegram-command-menu');
   const access=require('./lib/reseller-access');
+  const customerMenu=require('./lib/customer-menu');
   const topup=require('./lib/topup-catalog');
   const styledCallback = (text, callback_data, style) => ({ text, callback_data, ...(style ? { style } : {}) });
   const flows = new Map();
@@ -90,13 +91,16 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     flows.delete(Number(id));flows.delete(String(id));
     const key=String(id),ref=homeMessageRefs.get(key);
     homeMessageRefs.delete(key);
+    const enabled=access.enabled(r);
+    try{
+      if(enabled)await bot.telegram.sendMessage(Number(id),'✅ Reseller access enabled.',resellerHomeKeyboard());
+      else await customerMenu.sendHome((text,extra)=>bot.telegram.sendMessage(Number(id),text,extra),{formerReseller:true});
+      console.info('ROLE_KEYBOARD_SENT',JSON.stringify({source:'access-change',role:enabled?'reseller':'customer',active:r?.active===true,credit:r?.creditAuthorized===true}));
+    }catch(e){console.warn('ROLE_KEYBOARD_SEND_FAILED',e.message);}
     await updateResellerCommands(id,r);
-    if(!access.enabled(r)&&ref?.messageId)try{
+    if(!enabled&&ref?.messageId)try{
       await bot.telegram.callApi('editMessageText',{chat_id:Number(id),message_id:ref.messageId,rich_message:{html:'<h2>EH GAMESHOP</h2><p>Reseller access is disabled. You can continue as a Customer.</p>'}});
     }catch(e){console.warn('Old reseller menu could not be edited:',e.message);}
-    try{
-      await bot.telegram.sendMessage(Number(id),access.enabled(r)?'✅ Reseller access enabled.':'Reseller access disabled. You are now using the Customer menu. Existing order and due records are preserved.',access.enabled(r)?resellerHomeKeyboard():Markup.keyboard(access.customerRows()).resize().persistent());
-    }catch(e){console.warn('Reseller keyboard refresh failed:',e.message);}
   }
   bot.__ehRefreshResellerAccess=refreshResellerAccess;
   async function editResellerRich(ctx,html,fallback='This Rich Message could not be updated.') {
@@ -182,7 +186,22 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   });
 
   // Customer menu buttons are handled before reseller-only text handlers.
-  const customerMenu=require('./lib/customer-menu');
+  // Handle Customer /start here, after registration but before any reseller
+  // text flow. Never wait for command-menu API updates before replacing the keyboard.
+  bot.command('start',async(ctx,next)=>{
+    if(ctx.chat?.type!=='private'||!ctx.from)return next();
+    const id=String(ctx.from.id),r=data.resellers?.[id],role=access.role(data,id,isAdmin(ctx));
+    console.info('START_ROLE_RESOLVED',JSON.stringify({role,registeredReseller:!!r,active:r?.active===true,credit:r?.creditAuthorized===true}));
+    flows.delete(ctx.from.id);
+    if(role!=='customer')return next();
+    const c=data.customers?.[id];
+    if(c){c.startedAt=c.startedAt||new Date().toISOString();c.lastSeen=new Date().toISOString();void persist();}
+    try{
+      await customerMenu.sendHome((text,extra)=>ctx.reply(text,extra),{formerReseller:!!r});
+      console.info('ROLE_KEYBOARD_SENT',JSON.stringify({source:'start',role,registeredReseller:!!r}));
+    }catch(e){console.error('ROLE_KEYBOARD_SEND_FAILED',e.message);await ctx.reply('Customer menu could not be refreshed. Please reopen /start.');}
+    await updateResellerCommands(id,r);
+  });
   bot.use(customerMenu.middleware({data,isAdmin,baseUrl:()=>process.env.WEB_APP_URL,clearFlow:id=>flows.delete(id)}));
   for(const row of access.customerRows())for(const button of row)bot.__ehMenuLabels?.add(button.text);
 
