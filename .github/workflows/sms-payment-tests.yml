@@ -1,7 +1,7 @@
 name: SMS payment regression
 on:
   push:
-    branches: [feature/sms-payment-hardening]
+    branches: [feature/sms-payment-hardening, feature/sms-reconcile-sandbox]
   pull_request:
     paths:
       - 'lib/sms-activity.js'
