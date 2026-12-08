@@ -1174,6 +1174,12 @@ app.post('/webhook/sms-activity/test',(req,res)=>{
   return res.status(report.ok?200:202).json({...latestSandboxSmsReport,simulation:true,livePaymentChanged:false});
  }catch(e){return res.status(400).json({ok:false,error:e.message});}
 });
+async function acknowledgeManualReview(event,res){
+ try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,stored:false,error:'Payment persistence unavailable; retry'});}
+ // A retry is not required after durable storage, even if Telegram is unavailable.
+ try{await notifySmsManualReview(event);}catch{console.warn('SMS manual review notification failed',event.id);}
+ return res.status(202).json({ok:true,stored:true,action:'manual_review',eventId:event.id,reason:event.reason});
+}
 function reconcileDeferredCustomerPayment(order){
  const event=smsActivity.findDeferredCustomerReceipt(data,order,{sender:process.env.BKASH_SMS_SENDER||''});
  if(!event)return null;
@@ -1187,12 +1193,12 @@ app.post('/webhook/sms-activity',async(req,res)=>{
  const payload=req.body||{};if(typeof payload.text!=='string'||typeof payload.from!=='string')return res.status(400).json({ok:false,error:'Expected JSON fields: from and text'});
  if(payload.testMode===true||payload.text.trimStart().startsWith('[SANDBOX]'))return res.status(400).json({ok:false,error:'Sandbox payload cannot enter live payment processing'});
  const result=smsActivity.classifySms(data,payload,{sender:process.env.BKASH_SMS_SENDER||''});
- if(result.action==='duplicate_payload'){try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,action:'duplicate_payload'});}
- if(result.action==='ignored_source')return res.status(202).json({ok:true,action:'ignored_source'});
+ if(result.action==='duplicate_payload'){try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,stored:true,action:'duplicate_payload'});}
+ if(result.action==='ignored_source')return res.status(202).json({ok:true,stored:false,action:'ignored_source'});
  const parsed=result.parsed;const event={id:`SMS-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,fingerprint:result.fingerprint,from:parsed.source,text:String(parsed.text||'').slice(0,2000),sentStamp:parsed.sentStamp,receivedStamp:parsed.receivedStamp,sim:parsed.sim,transactionId:parsed.transactionId,amountMinor:parsed.amountMinor,payerPhone:parsed.payerPhone,status:'Manual Review',reason:result.reason||null,receivedAt:new Date().toISOString(),targetType:result.targetType||null,targetId:result.targetId||null,telegramMessages:[]};
  event.waitingForSubmission=result.action==='manual_review'&&result.reason==='No pending customer order or reseller due request matched this Transaction ID';
  data.smsActivityEvents||=[];data.smsActivityEvents.push(event);if(data.smsActivityEvents.length>500)data.smsActivityEvents.splice(0,data.smsActivityEvents.length-500);
- if(result.action==='duplicate_transaction'){event.status='Duplicate';event.reason=result.reason||'Transaction ID already processed';await saveData();return res.status(200).json({ok:true,action:'duplicate_transaction',eventId:event.id});}
+ if(result.action==='duplicate_transaction'){event.status='Duplicate';event.reason=result.reason||'Transaction ID already processed';try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,stored:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,stored:true,action:'duplicate_transaction',eventId:event.id});}
  if(result.action==='auto_verify'){
   let order=null,request=null;
   try{
@@ -1200,7 +1206,7 @@ app.post('/webhook/sms-activity',async(req,res)=>{
    else if(result.targetType==='reseller_due'){request=(data.dueClearanceRequests||[]).find(x=>x.id===result.targetId);if(!request)throw Error('Matched reseller due request no longer exists');verifyDueFromSms(request,event);event.linkedType='reseller_due';event.linkedId=request.id;}
    else throw Error('Unsupported payment target');
    event.status='Auto Verified';
-  }catch(e){event.status='Manual Review';event.reason=e.message;await saveData();await notifySmsManualReview(event);return res.status(202).json({ok:true,action:'manual_review',eventId:event.id,reason:event.reason});}
+  }catch(e){event.status='Manual Review';event.reason=e.message;return acknowledgeManualReview(event,res);}
   // Persist the financial decision before any notifications. Notification failure never reverses it.
   try{await saveData({strict:true});}catch(e){console.error('SMS payment persistence failed',event.id);return res.status(503).json({ok:false,error:'Payment persistence failed; retry the same request',eventId:event.id});}
   try{
@@ -1208,9 +1214,9 @@ app.post('/webhook/sms-activity',async(req,res)=>{
    if(request){if(!(request.telegramMessages||[]).length)await sendDueClearanceMessages(request);await syncDueClearanceMessages(request);}
    await saveData();
   }catch(e){console.error('SMS payment notification failed',event.id);}
-  return res.status(200).json({ok:true,action:'auto_verified',eventId:event.id,linkedType:event.linkedType,linkedId:event.linkedId});
+  return res.status(200).json({ok:true,stored:true,action:'auto_verified',eventId:event.id,linkedType:event.linkedType,linkedId:event.linkedId});
  }
- await saveData();await notifySmsManualReview(event);return res.status(202).json({ok:true,action:'manual_review',eventId:event.id,reason:event.reason});
+ return acknowledgeManualReview(event,res);
 });
 app.get('/api/admin/sms-activity/events',(req,res)=>{if(!adminAuth(req,res))return;const items=(data.smsActivityEvents||[]).slice().reverse().map(x=>({...x}));res.json({ok:true,items});});
 app.post('/api/admin/sms-activity/events/:id/resolve',async(req,res)=>{if(!adminAuth(req,res))return;const event=(data.smsActivityEvents||[]).find(x=>x.id===req.params.id);if(!event)return res.status(404).json({ok:false,error:'SMS Activity event not found'});if(event.status!=='Manual Review')return res.status(409).json({ok:false,error:`Event is already ${event.status}`});try{const targetType=String(req.body?.targetType||''),targetId=String(req.body?.targetId||'');if(!event.transactionId||event.amountMinor===null)throw Error('This SMS does not contain a reliably parsed Transaction ID and amount');if(targetType==='customer_order'){const order=(data.orders||[]).find(x=>x.id===targetId);if(!order)throw Error('Customer order not found');verifyOrderFromSms(order,event);event.linkedType=targetType;event.linkedId=order.id;}
