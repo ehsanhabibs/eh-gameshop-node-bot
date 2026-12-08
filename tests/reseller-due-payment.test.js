@@ -20,3 +20,17 @@ test('receipt arriving after Telegram submission still matches and settles',asyn
 test('cross-order duplicate and disabled reseller cannot create settlement',async()=>{
  const data=fixture();data.orders.push({transactionId:tx,paymentStatus:'Pending Verification'});await assert.rejects(due.submit(data,input,opts),/already been submitted/);data.orders=[];data.resellers['12345'].creditAuthorized=false;await assert.rejects(due.submit(data,input,opts),/credit access/);assert.equal(data.ledger.length,1);
 });
+
+test('Nagad and Rocket due settlement keeps correct method in request and ledger',async()=>{
+ for(const [method,from,text,id] of [
+ ['Nagad','NAGAD','Money Received.\nAmount: Tk 100.00\nSender: 01700000000\nRef: N/A\nTxnID: NTEST123\nBalance: Tk 900.00','NTEST123'],
+ ['Rocket','16216','Tk100.00 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:08-DEC-26 10:00:00 am.','1234567890']
+ ]){
+  const data=fixture({method:false});
+  data.smsActivityEvents.push({id:'E',from,text,paymentMethod:method,transactionId:id,amountMinor:10000,status:'Manual Review',waitingForSubmission:true,receivedAt:new Date(now-1000).toISOString()});
+  const result=await due.submit(data,{...input,paymentMethod:method,transactionId:id},opts);
+  assert.equal(result.item.status,'Confirmed');assert.equal(result.due,200);
+  assert.equal(data.ledger.at(-1).paymentMethod,method);
+  await assert.rejects(due.submit(data,{...input,paymentMethod:method,transactionId:id},opts),/already been submitted/);
+ }
+});
