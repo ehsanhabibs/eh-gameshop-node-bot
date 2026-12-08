@@ -15,7 +15,7 @@ test('Telegram command scopes separate administrators, active resellers, and oth
     async setChatMenuButton({ chat_id, menu_button }) { buttons.set(chat_id, menu_button.type); }
   };
   await syncCommandMenus(telegram, new Set(['10']), {
-    10: { active: true }, 20: { active: true }, 30: { active: false, creditAuthorized: true }
+    10: { active: true }, 20: { active: true, creditAuthorized: true }, 30: { active: false, creditAuthorized: true }, 40: {active:true,creditAuthorized:false}
   }, error => { throw error; });
 
   assert.deepEqual(commands.get('default'), ['start']);
@@ -23,5 +23,6 @@ test('Telegram command scopes separate administrators, active resellers, and oth
   assert.deepEqual(commands.get(10), ['start', 'sidebar', 'todayorders', 'inline', 'crlink', 'crhelp', 'ythelp', 'invitestatus', 'invite', 'invitecancel', 'inviteauto', 'invitetest', 'repstatus', 'pradd', 'ren', 'rep', 'prrmv', 'crlive']);
   assert.deepEqual(commands.get(20), ['start', 'payment', 'due', 'order']);
   assert.deepEqual(commands.get(30), ['start']);
-  assert.deepEqual([...buttons], [[10, 'commands'], [20, 'commands'], [30, 'default']]);
+  assert.deepEqual(commands.get(40), ['start']);
+  assert.deepEqual([...buttons], [[10, 'commands'], [20, 'commands'], [30, 'default'], [40,'default']]);
 });

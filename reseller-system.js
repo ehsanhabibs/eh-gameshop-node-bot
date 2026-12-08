@@ -73,6 +73,7 @@ function tierPrice(reseller, product, basePrice) {
 function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, sendPreviewMessage, getCatalog = () => [], adminTopicTelegram = () => bot.telegram, placeOrder = null, submitYoutubeRequest = null, submitProductRequest = null }) {
   const { Markup } = require('telegraf');
   const { setChatCommandMenu } = require('./lib/telegram-command-menu');
+  const access=require('./lib/reseller-access');
   const styledCallback = (text, callback_data, style) => ({ text, callback_data, ...(style ? { style } : {}) });
   const flows = new Map();
   const directoryModes=new Map(),adjustmentLocks=new Set();
@@ -80,9 +81,23 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   const homeMessageRefs = bot.__ehResellerHomeMessageRefs ||= new Map();
   const persist = () => saveData();
   async function updateResellerCommands(id, reseller) {
-    const role = isAdmin({ from: { id } }) ? 'admin' : reseller.active ? 'reseller' : 'customer';
+    const role = access.role(data,id,isAdmin({from:{id:Number(id)}}));
     await setChatCommandMenu(bot.telegram, id, role).catch(error => console.error('Reseller command menu update failed:', error.message));
   }
+  async function refreshResellerAccess(id,r){
+    if(isAdmin({from:{id:Number(id)}}))return;
+    flows.delete(Number(id));flows.delete(String(id));
+    const key=String(id),ref=homeMessageRefs.get(key);
+    homeMessageRefs.delete(key);
+    await updateResellerCommands(id,r);
+    if(!access.enabled(r)&&ref?.messageId)try{
+      await bot.telegram.callApi('editMessageText',{chat_id:Number(id),message_id:ref.messageId,rich_message:{html:'<h2>EH GAMESHOP</h2><p>Reseller access is disabled. You can continue as a Customer.</p>'}});
+    }catch(e){console.warn('Old reseller menu could not be edited:',e.message);}
+    try{
+      await bot.telegram.sendMessage(Number(id),access.enabled(r)?'✅ Reseller access enabled.':'Reseller access disabled. You are now using the Customer menu. Existing order and due records are preserved.',access.enabled(r)?resellerHomeKeyboard():Markup.keyboard(access.customerRows()).resize().persistent());
+    }catch(e){console.warn('Reseller keyboard refresh failed:',e.message);}
+  }
+  bot.__ehRefreshResellerAccess=refreshResellerAccess;
   async function editResellerRich(ctx,html,fallback='This Rich Message could not be updated.') {
     const messageId=ctx.callbackQuery?.message?.message_id;
     if(messageId){try{const sent=await ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:messageId,rich_message:{html}});homeMessageRefs.set(String(ctx.from.id),{chatId:ctx.chat.id,messageId:sent?.message_id||messageId});return sent;}catch(e){if(/message is not modified/i.test(e.message||'')){homeMessageRefs.set(String(ctx.from.id),{chatId:ctx.chat.id,messageId});return;}console.error('Reseller Rich Message edit failed:',e.message);}}
@@ -109,6 +124,20 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     return false;
   };
 
+  // Reject stale reseller callbacks and prompts at the server, regardless of old Telegram UI.
+  bot.use(async(ctx,next)=>{
+    const id=ctx.from?.id,r=data.resellers?.[String(id)];
+    if(!id||isAdmin(ctx)||access.enabled(r))return next();
+    const callback=String(ctx.callbackQuery?.data||''),input=String(ctx.message?.text||'').trim();
+    if(/^(?:rs|rf|rq|sb):/.test(callback)){
+      flows.delete(id);await ctx.answerCbQuery('Reseller access disabled. Open /start for the Customer menu.',{show_alert:true});return;
+    }
+    if(/^\/(?:reseller|order|due|requestproduct|sandbox)(?:@\w+)?(?:\s|$)/i.test(input)||['🛒 ORDER NOW','📊 PURCHASE REPORT','💳 ACCOUNT STATEMENT','🤝 Reseller Panel'].includes(input)){
+      flows.delete(id);return ctx.reply('Reseller access is disabled. Continue as a Customer.',Markup.keyboard(access.customerRows()).resize().persistent());
+    }
+    const f=flows.get(id);if(f&&f.mode!=='ticket')flows.delete(id);
+    return next();
+  });
   // A new menu/action must never leave an older text prompt trapping the user.
   // Keep only callbacks that are genuine steps inside the active reseller shop flow.
   bot.use(async (ctx, next) => {
@@ -152,6 +181,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   });
 
   function resellerGreetingHtml(id,r) {
+    if(!access.enabled(r))return '<h2>EH GAMESHOP · ACCOUNT STATUS</h2><p>Reseller access is currently disabled. Continue using the Customer menu. Previous order and due records remain saved.</p>';
     const c=data.customers?.[id]||{};const joined=r.createdAt||new Date().toISOString();const last=c.lastSeen||r.lastSeen||c.joinedAt||null;
     const date=v=>v?formatDhaka(v):'Not available';
     const username=r.username||c.username;
@@ -451,8 +481,8 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   bot.hears('🛒 ORDER NOW', openResellerOrder);
   bot.command('order', ctx => ctx.chat?.type === 'private' ? openResellerOrder(ctx) :
     ctx.reply('Open a private chat with EH Gameshop and send /order.'));
-  bot.hears('📦 MY ORDERS',async ctx=>{
-    const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');
+  bot.hears('📦 MY ORDERS',async (ctx,next)=>{
+    const r=data.resellers?.[String(ctx.from.id)];if(!access.enabled(r))return next();
     const list=resellerOrders(data,ctx.from.id).slice().sort((a,b)=>new Date(b.createdAt||b.date||0)-new Date(a.createdAt||a.date||0)).slice(0,30),groups=new Map();
     for(const o of list){const day=dateKey(o.createdAt||o.date||new Date());if(!groups.has(day))groups.set(day,[]);groups.get(day).push(o);}
     const sections=[...groups.entries()].map(([day,orders])=>{const rows=orders.map(o=>{const st=String(o.status||'Pending'),style=st==='Completed'?'success':(['Cancelled','Rejected'].includes(st)?'danger':st==='Processing'?'primary':'disabled');return `<tr><td><tg-button type="callback_data" style="link" data="rs:order:${safe(o.id)}">${safe(o.id)}</tg-button></td><td>${safe(productLabel(o.product||o.items?.[0]?.product||'Order'))}</td><td><tg-button type="disabled" style="${style}">${safe(st.toUpperCase())}</tg-button></td><td>${money(o.price)}</td></tr>`;}).join('');return `<h3>📅 ${safe(day)}</h3><table bordered compact><tr><th>ORDER ID</th><th>PRODUCT</th><th>STATUS</th><th>TOTAL</th></tr>${rows}</table>`;}).join('');
@@ -631,12 +661,12 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     }
     if(action.startsWith('credit:')){
       const id=action.split(':')[1],r=data.resellers?.[id];if(!r)return ctx.reply('Reseller not found.');
-      r.creditAuthorized=!r.creditAuthorized;r.creditUpdatedAt=new Date().toISOString();r.creditUpdatedBy=String(ctx.from.id);await persist();await updateResellerGreeting(id,r);
+      r.creditAuthorized=!r.creditAuthorized;r.creditUpdatedAt=new Date().toISOString();r.creditUpdatedBy=String(ctx.from.id);await saveData({strict:true});await refreshResellerAccess(id,r);await updateResellerGreeting(id,r);
       return editRichDirectory(ctx,resellerDirectoryHtml(resellerPageFor(id,directoryMode(ctx)),directoryMode(ctx)),'Credit status updated. Reopen Reseller List to refresh.');
     }
     if(action.startsWith('toggle:')){
       const id=action.split(':')[1],r=data.resellers?.[id];if(!r)return ctx.reply('Reseller not found.');
-      r.active=!r.active;r.statusUpdatedAt=new Date().toISOString();r.statusUpdatedBy=String(ctx.from.id);await persist();await updateResellerCommands(id,r);await updateResellerGreeting(id,r);
+      r.active=!r.active;r.statusUpdatedAt=new Date().toISOString();r.statusUpdatedBy=String(ctx.from.id);await saveData({strict:true});await refreshResellerAccess(id,r);await updateResellerGreeting(id,r);
       return editRichDirectory(ctx,resellerDirectoryHtml(resellerPageFor(id,directoryMode(ctx)),directoryMode(ctx)),'Account status updated. Reopen Reseller List to refresh.');
     }
     if(action==='menu'){const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});return editResellerRich(ctx,resellerMenuHtml(r));}
