@@ -48,3 +48,39 @@ test('SMS Activity manual review queue and webhook authorization are wired in th
  assert.match(source,/app\.get\('\/api\/admin\/sms-activity\/events'/);
  assert.match(source,/app\.post\('\/api\/admin\/sms-activity\/events\/:id\/resolve'/);
 });
+
+test('manual confirmation and automatic SMS cannot reuse an already consumed transaction',()=>{
+ const order={id:'ORDER-1',paymentMethod:'bKash',transactionId:'ABCD123456',paymentStatus:'Pending Verification',price:45};
+ const due={id:'DUE-1',paymentMethod:'bKash',transactionId:' abcd123456 ',status:'Pending',amount:45};
+ const data={orders:[order],dueClearanceRequests:[due],ledger:[],smsActivityEvents:[]};
+ sms.assertUnusedPayment(data,order,'customer_order');
+ order.paymentStatus='Verified';
+ assert.throws(()=>sms.assertUnusedPayment(data,order,'customer_order'),/no longer awaiting/);
+ assert.throws(()=>sms.assertUnusedPayment(data,due,'reseller_due'),/already verified/);
+ assert.equal(sms.classifySms(data,sample()).action,'duplicate_transaction');
+});
+test('confirmed reseller due prevents a subsequent customer payment on same transaction',()=>{
+ const order={id:'ORDER-1',paymentMethod:'bKash',transactionId:'ABCD123456',paymentStatus:'Pending Verification',price:45};
+ const due={id:'DUE-1',paymentMethod:'bKash',transactionId:'ABCD123456',status:'Pending',amount:45};
+ const data={orders:[order],dueClearanceRequests:[due],ledger:[],smsActivityEvents:[]};
+ sms.assertUnusedPayment(data,due,'reseller_due');due.status='Confirmed';
+ assert.throws(()=>sms.assertUnusedPayment(data,order,'customer_order'),/already verified/);
+ assert.equal(sms.classifySms(data,sample()).action,'duplicate_transaction');
+});
+test('sandbox records never become live SMS verification targets',()=>{
+ const order={id:'SANDBOX',isTest:true,paymentMethod:'bKash',transactionId:'76G5CNQF',paymentStatus:'Pending Verification',price:45};
+ const data={orders:[order],dueClearanceRequests:[],ledger:[],smsActivityEvents:[]};
+ assert.throws(()=>sms.assertUnusedPayment(data,order,'customer_order'),/Test payments/);
+ assert.equal(sms.classifySms(data,sample({text:'You have received Tk 45.00. TrxID 76G5CNQF.'})).action,'manual_review');
+ assert.equal(order.paymentStatus,'Pending Verification');
+});
+test('lookalike senders, balances, refund receipts and invalid amounts fail closed',()=>{
+ const order={id:'ORDER-1',paymentMethod:'bKash',transactionId:'ABCD123456',paymentStatus:'Pending Verification',price:45};
+ const data={orders:[order],dueClearanceRequests:[],ledger:[],smsActivityEvents:[]};
+ assert.equal(sms.classifySms(data,sample({from:'fake-bKash'})).action,'ignored_source');
+ for(const text of ['Balance Tk 45.00. TrxID ABCD123456.','You have received Tk 45.00. Refunded. TrxID ABCD123456.','You have received Tk 45.001. TrxID ABCD123456.','You have received Tk 45.00. TrxID ABCD123456. TrxID ZZZZ123456.']){
+   assert.notEqual(sms.classifySms(data,sample({text})).action,'auto_verify');
+ }
+ assert.equal(sms.amountToMinor('0'),null);
+ assert.equal(sms.amountToMinor('45.001'),null);
+});
