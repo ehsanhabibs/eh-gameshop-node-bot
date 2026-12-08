@@ -181,6 +181,11 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     return next();
   });
 
+  // Customer menu buttons are handled before reseller-only text handlers.
+  const customerMenu=require('./lib/customer-menu');
+  bot.use(customerMenu.middleware({data,isAdmin,baseUrl:()=>process.env.WEB_APP_URL,clearFlow:id=>flows.delete(id)}));
+  for(const row of access.customerRows())for(const button of row)bot.__ehMenuLabels?.add(button.text);
+
   function resellerGreetingHtml(id,r) {
     if(!access.enabled(r))return '<h2>EH GAMESHOP · ACCOUNT STATUS</h2><p>Reseller access is currently disabled. Continue using the Customer menu. Previous order and due records remain saved.</p>';
     const c=data.customers?.[id]||{};const joined=r.createdAt||new Date().toISOString();const last=c.lastSeen||r.lastSeen||c.joinedAt||null;

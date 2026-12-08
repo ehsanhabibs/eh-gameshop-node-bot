@@ -1078,7 +1078,7 @@ bot.start(async ctx => {
   await ctx.reply('Refreshing EH Gameshop menu…', Markup.removeKeyboard());
   const orderSearchUrl = process.env.WEB_APP_URL ? process.env.WEB_APP_URL.replace(/\/portal\.html(?:\?.*)?$/,'/order-search.html') : '';
   const resellerActive = resellerAccess.enabled(data.resellers?.[String(ctx.from.id)]);
-  if (ctx.chat.type === 'private' && (isAdmin(ctx) || data.resellers?.[String(ctx.from.id)])) {
+  if (ctx.chat.type === 'private') {
     const role = isAdmin(ctx) ? 'admin' : resellerActive ? 'reseller' : 'customer';
     await setChatCommandMenu(ctx.telegram, ctx.chat.id, role).catch(logCommandMenuError);
   }
@@ -1088,7 +1088,7 @@ bot.start(async ctx => {
   }
   const rows = isAdmin(ctx)
     ? [[{text:'🌐 OPEN EH GAMESHOP',style:'primary'},{text:'🔎 ORDER SEARCH',style:'primary'}],[{text:'📦 STOCK CENTER',style:'primary'},{text:'🤝 RESELLER MANAGEMENT',style:'success'}],[{text:'📊 PURCHASE & DUE',style:'success'},{text:'💳 DUE REQUESTS',style:'primary'}],[{text:'📦 MANUAL DELIVERY',style:'primary'},{text:'▶️ YOUTUBE REQUESTS',style:'primary'}],[{text:'📋 PRODUCT REQUESTS',style:'primary'},{text:'🧪 SANDBOX ORDERS',style:'primary'}],[{text:'🎮 TOP-UP PACKAGES',style:'primary'},{text:'🛠 SUPPORT INBOX',style:'primary'}]]
-    : resellerActive ? [[{text:'🛒 ORDER NOW',style:'success'},{text:'📦 MY ORDERS',style:'primary'}],[{text:'📊 PURCHASE REPORT',style:'success'},{text:'💳 ACCOUNT STATEMENT',style:'primary'}],[{text:'🆘 SUPPORT',style:'danger'}]] : [[{text:'🌐 OPEN EH GAMESHOP',style:'success'}],[{text:'📦 MY ORDERS',style:'primary'},{text:'🔎 ORDER SEARCH',style:'primary'}],[{text:'🆘 SUPPORT',style:'danger'}]];
+    : resellerActive ? [[{text:'🛒 ORDER NOW',style:'success'},{text:'📦 MY ORDERS',style:'primary'}],[{text:'📊 PURCHASE REPORT',style:'success'},{text:'💳 ACCOUNT STATEMENT',style:'primary'}],[{text:'🆘 SUPPORT',style:'danger'}]] : resellerAccess.customerRows();
   await ctx.reply('<b>EH Gameshop</b>\nশতভাগ বিশ্বস্ততার প্রতিশ্রুতি\n\nWelcome. Choose an option below.', {parse_mode:'HTML', ...Markup.keyboard(rows).resize().persistent()});
   if(isAdmin(ctx) && process.env.WEB_APP_URL) await ctx.reply('Open the Admin Dashboard:',Markup.inlineKeyboard([[Markup.button.webApp('Open EH Gameshop Dashboard',process.env.WEB_APP_URL)]]));
 });
