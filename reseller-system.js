@@ -359,7 +359,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     return ctx.reply('💰 <b>SPECIAL PRODUCT RATE</b>\nSelect a reseller · '+(page+1)+'/'+Math.max(1,Math.ceil(rows.length/size)),{parse_mode:'HTML',reply_markup:{inline_keyboard:keyboard}});
   }
   async function rateScreen(ctx,id,page=0){
-    const r=data.resellers?.[id];if(!r)return ctx.reply('Reseller not found.');
+    const r=data.resellers?.[id];if(!membership.registered(r))return ctx.reply('Reseller not found.');
     const products=rateProducts(),size=6;page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(products.length/size)-1)));
     // Session token ties index-based product buttons to the exact catalogue snapshot.
     const token=require('node:crypto').randomBytes(5).toString('hex');
@@ -375,7 +375,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   bot.action(/^rs:ratepick:([a-f0-9]{10}):(\d+)$/,async ctx=>{
     await ctx.answerCbQuery();if(!await adminOnly(ctx)||ctx.chat?.type!=='private')return;
     const f=flows.get(ctx.from.id),p=f?.products?.[Number(ctx.match[2])],r=data.resellers?.[f?.id];
-    if(f?.mode!=='specialRate'||f.token!==ctx.match[1]||!p||!r)return ctx.reply('Rate selection expired. Reopen Special Product Rate.');
+    if(f?.mode!=='specialRate'||f.token!==ctx.match[1]||!p||!membership.registered(r))return ctx.reply('Rate selection expired. Reopen Special Product Rate.');
     f.step='price';f.product=p.name;
     return ctx.reply('💰 <b>SET SPECIAL RATE</b>\n'+safe(r.name||f.id)+' · <b>'+safe(p.label||p.name)+'</b>\nPackage: '+safe(p.packages.join(' / '))+'\nCurrent: <b>'+money(tierPrice(r,p.name,p.price))+'</b>\n\nSend the new price (e.g. 50), or send RESET to remove the override.',{parse_mode:'HTML',reply_markup:{inline_keyboard:[[styledCallback('← Back to products','rs:rate:'+f.id+':'+f.page,'primary')]]}});
   });
@@ -697,7 +697,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     if(action==='adduid'){flows.set(ctx.from.id,{mode:'reseller',step:'id'});return ctx.reply('Send the Telegram UID of the user. They must have started the bot at least once so EH Gameshop can notify them:');}
     if(action.startsWith('adduser:')){
       const id=action.split(':')[1];
-      if(data.resellers?.[id])return ctx.reply('This customer is already a reseller.');
+      if(membership.registered(data.resellers?.[id]))return ctx.reply('This customer is already a reseller.');
       const candidate=startedCustomerRows().find(x=>x.id===id);
       if(!candidate)return ctx.reply('This user is not available in the registered user list.');
       let c=data.customers?.[id];
@@ -859,7 +859,7 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
     }
     if (f.mode === 'tier') {
       if (f.step === 'id') { if (!data.resellers[input]) return ctx.reply('Reseller পাওয়া যায়নি। আগে Add Reseller করো:'); f.id = input; f.step = 'tier'; return ctx.reply('Tier লিখো: Rate 1, Rate 2 অথবা Rate 3'); }
-      if (f.step === 'tier') { if (!['Rate 1', 'Rate 2', 'Rate 3'].includes(input)) return ctx.reply('শুধু Rate 1, Rate 2 অথবা Rate 3 লিখো:'); data.resellers[f.id].tier = input; persist(); flows.delete(ctx.from.id); return ctx.reply(`✅ ${f.id}-এর Tier ${input} করা হয়েছে।`); }
+      if (f.step === 'tier') { if(!membership.registered(data.resellers[f.id]))return ctx.reply('Reseller removed.'); if (!['Rate 1', 'Rate 2', 'Rate 3'].includes(input)) return ctx.reply('শুধু Rate 1, Rate 2 অথবা Rate 3 লিখো:'); data.resellers[f.id].tier = input; persist(); flows.delete(ctx.from.id); return ctx.reply(`✅ ${f.id}-এর Tier ${input} করা হয়েছে।`); }
     }
     if(f.mode==='priceAdjustment'){
       if(!await adjustmentAdmin(ctx)){flows.delete(ctx.from.id);return;}
