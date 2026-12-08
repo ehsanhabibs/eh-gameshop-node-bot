@@ -119,3 +119,21 @@ test('sandbox webhook requires explicit marker and independent expected values',
  assert.throws(()=>sms.inspectSandboxRequest({...payload,text:payload.text.slice(10)}),/Explicit testMode/);
  assert.notEqual(sms.parseBkashSms(payload).received,true);
 });
+
+test('manual review acknowledgement waits for durable storage and survives notification failure',async()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const source=fs.readFileSync(path.join(__dirname,'..','index.js'),'utf8');
+ const start=source.indexOf('async function acknowledgeManualReview(event,res){');
+ const end=source.indexOf('\nfunction reconcileDeferredCustomerPayment',start);
+ assert.ok(start>=0&&end>start);
+ const create=new Function('saveData','notifySmsManualReview','console',source.slice(start,end)+'\nreturn acknowledgeManualReview;');
+ const event={id:'TEST',reason:'unmatched'};
+ const reply=()=>({status(n){this.code=n;return this;},json(o){this.body=o;return this;}});
+ let notified=false;
+ let result=reply();
+ await create(async({strict})=>{assert.equal(strict,true);throw Error('offline');},async()=>{notified=true;},{warn(){}})(event,result);
+ assert.equal(result.code,503);assert.equal(result.body.stored,false);assert.equal(notified,false);
+ result=reply();
+ await create(async({strict})=>assert.equal(strict,true),async()=>{throw Error('notification unavailable');},{warn(){}})(event,result);
+ assert.equal(result.code,202);assert.equal(result.body.stored,true);
+});
