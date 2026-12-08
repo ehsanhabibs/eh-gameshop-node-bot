@@ -73,6 +73,7 @@ async function openServiceTab(port,key,request=fetch){
   return tab.id;
 }
 const { profileStorageUsage } = require('./chrome-storage');
+const { memoryPressure,createIdleMemoryGuard } = require('./memory-guard');
 // Read Linux container cgroup counters (not host-wide free memory).
 function runtimeMemory(read=fs.readFileSync){
   const value=path=>Number(String(read(path,'utf8')).trim());
@@ -195,6 +196,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let stopGeneration = 0;
   let lastCleanup = 0;
   let handledLogin = '';
+  const idleMemoryGuard=createIdleMemoryGuard();
+  const memoryResetStamp=join(stateDir,'last-idle-memory-reset');
+  let lastMemoryReset=0;
+  try{lastMemoryReset=Number(fs.readFileSync(memoryResetStamp,'utf8'))||0;}catch{}
 
   function storageReady() {
     const before = storage();
@@ -1280,6 +1285,19 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }catch(error){if(error.code!=='ENOENT')console.warn('Queue wake check failed:',error.code||error.name);}
     finally{checkingQueue=false;}
   }
+  // Observe separately from queue dispatch. Never restart a busy worker, login,
+  // attached viewer, or manual/exclusive session. Persist cooldown across deploys.
+  const memoryTimer=setInterval(()=>{
+    try{
+      const mem=memoryPressure(fs.readFileSync);
+      const idle=desktop()==='DESKTOP_RUNNING'&&!resetBlockReason()&&!checkingQueue&&!familyRouting&&!pendingLogin&&!restart&&!adminViewerSockets.size&&!scopedViewerSockets.size&&!worker&&(!familyWorker||familyStatus==='WORKER_READY')&&!crDisplayJob&&!familyDisplayJob;
+      if(!idleMemoryGuard({now:Date.now(),pressure:mem?.percent,idle,lastRestart:lastMemoryReset}))return;
+      lastMemoryReset=Date.now();
+      writePrivateFile(memoryResetStamp,String(lastMemoryReset));
+      if(resetDesktopTabs(false))console.log('IDLE_MEMORY_RESTART',Math.round(mem.percent));
+    }catch(error){console.warn('IDLE_MEMORY_GUARD_FAILED',error.code||error.name);}
+  },15000);
+  memoryTimer.unref();
   const wakeTimer = setInterval(wakeForCommand, 5000);
   wakeTimer.unref();
 
