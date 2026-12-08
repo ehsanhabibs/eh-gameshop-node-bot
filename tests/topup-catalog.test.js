@@ -28,3 +28,8 @@ test('active customer packages appear together in storefront regardless of legac
  const p=t.storefrontProduct(data);assert.equal(p.packageCount,3);assert.equal(p.price,80);assert.equal(p.fulfillmentType,'uid_topup');
  data.settings.freeFirePackages.forEach(p=>p.active=false);assert.equal(t.storefrontProduct(data),null);
 });
+
+test('customer package groups expose exact live names and prices, not reseller or internal fields',()=>{
+ const data={settings:{freeFirePackages:[{id:'w',name:'Weekly Membership',price:160,active:true,resellerPrice:120,internalNote:'private'},{id:'m',name:'Monthly Membership',price:770,active:true},{id:'d',name:'480',category:'Diamond',quantity:480,unit:'Diamond',price:320,active:true},{id:'off',name:'Off',price:1,active:false}]}};
+ const groups=t.customerGroups(data);assert.equal(groups.flatMap(g=>g.items).length,3);assert.deepEqual(groups.map(g=>g.name),['Membership','Diamond']);assert.equal(groups[0].items[0].price,160);assert.equal(groups[0].items[0].resellerPrice,undefined);assert.equal(groups[0].items[0].internalNote,undefined);
+});

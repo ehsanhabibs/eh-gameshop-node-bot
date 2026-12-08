@@ -23,7 +23,7 @@ test('customer keyboard removes stale keyboard and always sends customer buttons
  assert.equal(calls[0].extra.reply_markup.remove_keyboard,true);
  assert.match(calls[2].text,/CUSTOMER MENU/);
  assert.match(calls[2].text,/Reseller access is disabled/);
- assert.equal(calls[2].extra.reply_markup.inline_keyboard.flat().length,4);
+ assert.equal(calls[2].extra.reply_markup.inline_keyboard.flat().length,5);
  assert.deepEqual(calls[1].extra.reply_markup.keyboard,a.customerRows());
  assert.equal(calls[1].extra.reply_markup.is_persistent,true);
 });
@@ -36,6 +36,6 @@ test('customer keyboard retries without style if Telegram rejects styled buttons
 test('inline customer menu works even when both reply-keyboard sends fail',async()=>{
  const calls=[];await m.sendHome(async(text,extra)=>{calls.push(extra);if(extra.reply_markup?.keyboard)throw Error('reply keyboard unavailable');return {message_id:9};},{baseUrl:'https://example.com/portal.html?v=1',logger:{warn(){}}});
  const inline=calls.at(-1).reply_markup.inline_keyboard.flat();
- assert.equal(inline.length,4);
- assert.deepEqual(inline.map(b=>new URL(b.web_app.url).searchParams.get('open')),['shop','orders','search','support']);
+ assert.equal(inline.length,5);
+ assert.deepEqual(inline.map(b=>new URL(b.web_app.url).searchParams.get('open')),['shop','freefire','orders','search','support']);
 });
