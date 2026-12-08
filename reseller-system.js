@@ -152,7 +152,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     if (id && ctx.callbackQuery?.data) {
       const action = String(ctx.callbackQuery.data);
       const active = flows.get(id);
-      const isShopStep = (active?.mode === 'dueRequest' && active.step === 'method' && /^rs:paymethod:(bkash|nagad|rocket)$/.test(action)) || (['resellerShop','youtubeFamilyQty','youtubeFamilyEmails','youtubeIndividualEmail'].includes(active?.mode) && /^rs:(?:cat:\d+|product:\d+|qty:(?:plus|minus)|confirm|cancel|delivery:(?:auto|manual)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|vpnb:[^:]+)$/.test(action));
+      const isShopStep = (active?.mode==='resellerServicePreview' && action==='rs:svcconfirm:'+active.token) || (active?.mode === 'dueRequest' && active.step === 'method' && /^rs:paymethod:(bkash|nagad|rocket)$/.test(action)) || (['resellerShop','youtubeFamilyQty','youtubeFamilyEmails','youtubeIndividualEmail'].includes(active?.mode) && /^rs:(?:cat:\d+|product:\d+|qty:(?:plus|minus)|confirm|cancel|delivery:(?:auto|manual)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|vpnb:[^:]+)$/.test(action));
       if (!isShopStep && !(active?.mode==='specialRate' && /^rs:ratepick:/.test(action)) && !(active?.mode==='priceAdjustment' && /^ra:(?:pick|group|confirm|page):/.test(action))) flows.delete(id);
     }
     if (id && ctx.message?.text) {
