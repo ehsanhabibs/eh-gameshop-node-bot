@@ -33,7 +33,7 @@ test('additional products paginate and validate new catalog records',()=>{
  assert.equal(catalog.page(rows,9).rows.length,3);
  assert.equal(catalog.page(rows,9).current,2);
  assert.equal(catalog.page([],0).pages,1);
- assert.deepEqual(catalog.parseNewProduct('Canva Pro | 120 | 30'),{name:'Canva Pro',price:120,durationDays:30,category:'Other',package:'30 Days',active:true,description:'',logo:''});
+ assert.deepEqual(catalog.parseNewProduct('Canva Pro | 120 | 30'),{name:'Canva Pro',price:120,durationDays:30,category:'Other',package:'1 Month',fulfillmentType:'account',active:true,description:'',logo:''});
  for(const input of ['App | 0 | 30','App | 10 | 0','App | 10 | 1.5','VPN | 50 | 30','YouTube | 50 | 30','App | 10 | 30 | unexpected'])assert.throws(()=>catalog.parseNewProduct(input));
 });
 test('catalog actions are connected to stock save, price validation and reseller order confirmation',()=>{
