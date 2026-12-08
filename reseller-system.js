@@ -661,12 +661,12 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     }
     if(action.startsWith('credit:')){
       const id=action.split(':')[1],r=data.resellers?.[id];if(!r)return ctx.reply('Reseller not found.');
-      r.creditAuthorized=!r.creditAuthorized;r.creditUpdatedAt=new Date().toISOString();r.creditUpdatedBy=String(ctx.from.id);await saveData({strict:true});await refreshResellerAccess(id,r);await updateResellerGreeting(id,r);
+      const previous={...r};r.creditAuthorized=!r.creditAuthorized;r.creditUpdatedAt=new Date().toISOString();r.creditUpdatedBy=String(ctx.from.id);try{await saveData({strict:true});}catch(e){for(const k of Object.keys(r))delete r[k];Object.assign(r,previous);return ctx.reply('Credit change could not be saved.');}await refreshResellerAccess(id,r);await updateResellerGreeting(id,r);
       return editRichDirectory(ctx,resellerDirectoryHtml(resellerPageFor(id,directoryMode(ctx)),directoryMode(ctx)),'Credit status updated. Reopen Reseller List to refresh.');
     }
     if(action.startsWith('toggle:')){
       const id=action.split(':')[1],r=data.resellers?.[id];if(!r)return ctx.reply('Reseller not found.');
-      r.active=!r.active;r.statusUpdatedAt=new Date().toISOString();r.statusUpdatedBy=String(ctx.from.id);await saveData({strict:true});await refreshResellerAccess(id,r);await updateResellerGreeting(id,r);
+      const previous={...r};r.active=!r.active;r.statusUpdatedAt=new Date().toISOString();r.statusUpdatedBy=String(ctx.from.id);try{await saveData({strict:true});}catch(e){for(const k of Object.keys(r))delete r[k];Object.assign(r,previous);return ctx.reply('Account status could not be saved.');}await refreshResellerAccess(id,r);await updateResellerGreeting(id,r);
       return editRichDirectory(ctx,resellerDirectoryHtml(resellerPageFor(id,directoryMode(ctx)),directoryMode(ctx)),'Account status updated. Reopen Reseller List to refresh.');
     }
     if(action==='menu'){const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});return editResellerRich(ctx,resellerMenuHtml(r));}
