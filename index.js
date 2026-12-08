@@ -116,6 +116,7 @@ async function connectMongoAndLoad() {
     if (!Array.isArray(data.settings?.freeFirePackages)) data.settings.freeFirePackages=[{id:"ff-weekly",name:"Weekly Membership",price:155,active:true},{id:"ff-monthly",name:"Monthly Membership",price:760,active:true}];
     await saveData(); // Persist legacy YouTube credential/OCR cleanup immediately.
     console.log("MongoDB connected; existing EH Gameshop data loaded.");
+    console.info('TOPUP_CATALOG_READY',JSON.stringify({total:topup.list(data,true).length,active:topup.list(data).length,groups:topup.groups(data).map(g=>({name:g.name,packages:g.items.map(p=>({name:p.name,price:Number(p.price)}))}))}));
   } else {
     await mongoCollection.updateOne(
       { _id: "main" },
@@ -1242,8 +1243,8 @@ function portalCatalog(){
   const configured=(data.products||[]).filter(p=>p.active!==false);
   if(configured.length){
     const rows=configured.filter(p=>!topup.isTopup(p.name)).map(p=>({id:String(p.id||p.name),name:p.name,category:p.category||"Other",package:p.package||p.duration||"Standard",durationDays:Number(p.durationDays||0),price:Number(p.price||0),description:p.description||"",logo:p.logo||"",active:true}));
-    const packages=topup.list(data);
-    if(packages.length&&!(data.products||[]).some(p=>topup.isTopup(p.name)&&p.active===false))rows.push({id:'free-fire-topup',name:'Free Fire Top-up',category:'Gaming & Top-up',package:'Choose package',durationDays:0,price:Math.min(...packages.map(p=>p.price)),logo:'/assets/freefire.svg',description:'UID-based top-up · diamonds, coins and memberships',active:true});
+    // The specialized package manager owns availability. Legacy stock-style product rows do not hide active UID packages.
+    const ff=topup.storefrontProduct(data);if(ff)rows.push(ff);
     return rows;
   }
   const defaults=[
@@ -1254,10 +1255,10 @@ function portalCatalog(){
     ["VPN Subscription","Privacy & VPN","30 Days",30,"VPN","/assets/vpn.svg","Secure browsing subscription"],
     ["Canva Pro","Productivity","1 Month",30,"Canva","/assets/canva.svg","Premium design tools"],
     ["Duolingo","Education","1 Month",30,"Duolingo","/assets/duolingo.svg","Language learning subscription"],
-    ["Spotify","Music","1 Month",30,"Spotify","/assets/spotify.svg","Music streaming subscription"],
-    ["Free Fire Top-up","Gaming & Top-up","Choose package",0,"Free Fire","/assets/freefire.svg","UID-based top-up · choose a package"]
+    ["Spotify","Music","1 Month",30,"Spotify","/assets/spotify.svg","Music streaming subscription"]
   ];
-  return defaults.map(([name,category,pkg,durationDays,key,logo,description])=>({id:key.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name,category,package:pkg,durationDays,price:topup.isTopup(name)?(topup.list(data).length?Math.min(...topup.list(data).map(p=>p.price)):0):direct.netflix(name)?150:Number(stockPrices[name]||stockPrices[key]||0),logo,description,active:true}));
+  const rows=defaults.map(([name,category,pkg,durationDays,key,logo,description])=>({id:key.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name,category,package:pkg,durationDays,price:direct.netflix(name)?150:Number(stockPrices[name]||stockPrices[key]||0),logo,description,active:true}));
+  const ff=topup.storefrontProduct(data);if(ff)rows.push(ff);return rows;
 }
 app.get('/api/portal/settings',(_req,res)=>res.json({ok:true,settings:portalSettings()}));
 app.get('/api/catalog',(req,res)=>{const u=webUser(req);res.set('Cache-Control','no-store');return res.json({ok:true,items:portalCatalog().filter(p=>u?.role!=='reseller'||!topup.isTopup(p.name))});});
@@ -1358,7 +1359,7 @@ async function syncStockTelegramMessages(stock){
 }
 
 app.get("/api/me",(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});const id=String(u.id),admin=ADMIN_IDS.has(id),r=data.resellers?.[id];res.json({ok:true,user:{id,name:[u.first_name,u.last_name].filter(Boolean).join(" "),username:u.username||"",role:resellerAccess.role(data,id,admin)}});});
-app.get("/api/freefire/packages",(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});if(u.role!=="customer")return res.status(403).json({ok:false,error:"Customer account required for this flow"});return res.json({ok:true,items:topup.list(data).map(({resellerPrice,...p})=>p),categories:topup.groupNames(data)});});
+app.get("/api/freefire/packages",(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});if(u.role!=="customer")return res.status(403).json({ok:false,error:"Customer account required for this flow"});res.set('Cache-Control','no-store');const groups=topup.groups(data).map(g=>({name:g.name,items:g.items.map(({resellerPrice,...p})=>p)}));console.info('CUSTOMER_TOPUP_CATALOG',JSON.stringify({packages:groups.reduce((n,g)=>n+g.items.length,0),categories:groups.map(g=>({name:g.name,count:g.items.length}))}));return res.json({ok:true,items:groups.flatMap(g=>g.items),categories:groups.map(g=>g.name),groups});});
 app.post("/api/freefire/orders",async(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});const id=String(u.id);if(ADMIN_IDS.has(id)||resellerAccess.enabled(data.resellers?.[id]))return res.status(403).json({ok:false,error:"Customer account required for this flow"});const pkg=topup.list(data).find(x=>x.id===String(req.body?.packageId));if(!pkg)return res.status(400).json({ok:false,error:"Package is unavailable"});if(req.body?.quotedPrice!==undefined&&(Number(req.body.quotedPrice)!==Number(pkg.price)||req.body.quotedPackage!==topup.fingerprint(pkg)))return res.status(409).json({ok:false,error:"Package or price changed. Reopen the top-up list."});try{const order=topup.snapshot(domain.createFreeFireOrder(data,{customerId:id,customerName:[u.first_name,u.last_name].filter(Boolean).join(" "),uid:req.body?.uid,packageId:pkg.id,packageName:pkg.name,price:pkg.price}),pkg);await saveData();await ensureOrderStatusMessage(order,id);for(const a of ADMIN_IDS)adminTopics.telegram("orders",bot.telegram).sendMessage(Number(a),`🎮 <b>FREE FIRE TOP-UP ORDER</b>\n📦 <code>${esc(order.id)}</code>\nCustomer: <code>${id}</code>\nUID: <code>${esc(order.uid)}</code>\n🪪 Package: ${esc(pkg.name)}\n💰 Price: ৳${pkg.price}\n📌 Status: ⏳ Pending Purchase`,{parse_mode:"HTML"}).catch(()=>{});return res.status(201).json({ok:true,order:{id:order.id,status:order.status,price:order.price}});}catch(e){return res.status(400).json({ok:false,error:e.message});}});
 app.post("/api/customer/subscription-orders",async(req,res)=>{
  const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});
@@ -1405,7 +1406,7 @@ app.get('/api/admin/freefire/packages',(req,res)=>{if(!adminAuth(req,res))return
 async function saveTopupPackage(body,id){
  const p=topup.prepare(data,body,id),previous=data.settings.freeFirePackages||[];
  data.settings.freeFirePackages=id?previous.map(x=>x.id===id?p:x):[...previous,p];
- try{await saveData({strict:true});}catch(e){data.settings.freeFirePackages=previous;throw e;}return p;
+ try{await saveData({strict:true});}catch(e){data.settings.freeFirePackages=previous;throw e;}console.info('TOPUP_PACKAGE_SAVED',JSON.stringify({active:p.active,category:p.category,packageCount:topup.list(data).length}));return p;
 }
 app.post("/api/admin/freefire/packages",async(req,res)=>{if(!adminAuth(req,res))return;try{const item=await saveTopupPackage(req.body||{});return res.status(201).json({ok:true,item});}catch(e){return res.status(400).json({ok:false,error:e.message});}});
 app.patch('/api/admin/freefire/packages/:id',async(req,res)=>{if(!adminAuth(req,res))return;try{const item=await saveTopupPackage(req.body||{},req.params.id);return res.json({ok:true,item});}catch(e){return res.status(400).json({ok:false,error:e.message});}});

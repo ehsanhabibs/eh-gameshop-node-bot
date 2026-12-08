@@ -17,3 +17,14 @@ test('customer top-up snapshots UID and delivery; all reseller creation paths re
  assert.throws(()=>domain.createResellerCartOrder(data,{resellerId:'12345',lines:[{product:'FreeFire Top-up',quantity:1,priceEach:65}]}),/only to customers/);
  assert.equal(data.orders.length,1);assert.equal(data.ledger.length,0);assert.equal(t.createReseller,undefined);
 });
+
+test('active customer packages appear together in storefront regardless of legacy product rows',()=>{
+ const data={products:[{name:'Free Fire Top-up',active:false}],settings:{freeFirePackages:[
+ {id:'w',name:'Weekly Membership',price:155,active:true},
+ {id:'m',name:'Monthly Membership',price:760,active:true},
+ {id:'d',name:'100 Diamonds',category:'Diamonds',quantity:100,unit:'Diamonds',price:80,active:true},
+ {id:'x',name:'Disabled',category:'Diamonds',price:10,active:false}]}};
+ assert.deepEqual(t.groups(data).map(g=>[g.name,g.items.map(p=>p.id)]),[['Membership',['w','m']],['Diamonds',['d']]]);
+ const p=t.storefrontProduct(data);assert.equal(p.packageCount,3);assert.equal(p.price,80);assert.equal(p.fulfillmentType,'uid_topup');
+ data.settings.freeFirePackages.forEach(p=>p.active=false);assert.equal(t.storefrontProduct(data),null);
+});
