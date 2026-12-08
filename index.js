@@ -320,7 +320,7 @@ async function deliverDueClearanceMessages(request){
  if([...ADMIN_IDS].every(id=>request.telegramMessages.some(ref=>ref.kind==='admin_due_review'&&String(ref.chatId)===String(id)))&&request.telegramMessages.some(ref=>['reseller_due_confirmed','reseller_due_status'].includes(ref.kind)))request.reviewNoticeSentAt=new Date().toISOString();else request.reviewNoticeRetryAt=new Date(Date.now()+60000).toISOString();await saveData();
 }
 async function checkDueReviewWindows(){
- for(const request of data.dueClearanceRequests||[]){if(request.status==='Pending'&&request.autoVerifyUntil&&!duePayment.awaitingAuto(request)&&!request.reviewNoticeSentAt&&!(Date.parse(request.reviewNoticeRetryAt)>Date.now())&&!dueNoticeInFlight.has(request.id)){try{await sendDueClearanceMessages(request);if(request.status==='Confirmed')await syncDueClearanceMessages(request);}catch(e){console.warn('Due review fallback notice failed',request.id,e.message);}}}
+ for(const request of data.dueClearanceRequests||[]){if(request.status==='Pending'&&request.autoVerifyUntil&&!duePayment.awaitingAuto(request)&&!request.reviewNoticeSentAt&&!(Date.parse(request.reviewNoticeRetryAt)>Date.now())&&!dueNoticeInFlight.has(request.id)){try{await sendDueClearanceMessages(request);if(request.status!=='Pending')await syncDueClearanceMessages(request);}catch(e){console.warn('Due review fallback notice failed',request.id,e.message);}}}
 }
 async function syncDueClearanceMessages(request){
  return syncDueMessages({request,telegram:bot.telegram,save:saveData,renderReseller:dueResellerStatusHtml,
@@ -1936,8 +1936,8 @@ async function startApplication() {
   runReminderAccountChecks().catch(e => console.error("Initial reminder-only account check:", e.message));
   runTicketHoldChecks().catch(e => console.error("Initial ticket reminder:", e.message));
   await stockBecameAvailable();
-  setInterval(()=>checkDueReviewWindows().catch(e=>console.error('Due review window check:',e.message)),1000);
   setInterval(()=>stockBecameAvailable().catch(e=>console.error('Scheduled pending reseller stock check:',e.message)),30*1000);
+  setInterval(()=>checkDueReviewWindows().catch(e=>console.error('Due review window check:',e.message)),1000);
   runResellerSlaChecks().catch(e => console.error("Initial reseller SLA check:", e.message));
   setInterval(()=>runResellerSlaChecks().catch(e=>console.error("Reseller SLA check:",e.message)),60*1000);
   setInterval(() => runExpiryChecks().catch(e => console.error("Scheduled expiry check:", e.message)), 5 * 60 * 1000);
