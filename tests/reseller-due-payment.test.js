@@ -34,3 +34,28 @@ test('Nagad and Rocket due settlement keeps correct method in request and ledger
   await assert.rejects(due.submit(data,{...input,paymentMethod:method,transactionId:id},opts),/already been submitted/);
  }
 });
+
+test('45 second auto-first window persists across reload and falls back exactly at deadline',async()=>{
+ const data=fixture({method:false});const {item}=await due.submit(data,input,opts);
+ assert.equal(Date.parse(item.autoVerifyUntil),now+45000);
+ const restored=JSON.parse(JSON.stringify(item));
+ assert.equal(due.verificationState(restored,now),'Verifying');
+ assert.equal(due.verificationState(restored,now+44999),'Verifying');
+ assert.equal(due.awaitingAuto(restored,now+44999),true);
+ assert.equal(due.verificationState(restored,now+45000),'Pending Review');
+ assert.equal(due.awaitingAuto(restored,now+45000),false);
+ assert.equal(domain.dueForReseller(data,'12345'),300);
+ const event=fixture().smsActivityEvents[0];
+ due.verify(data,item,event);
+ assert.equal(due.verificationState(item,now+45001),'Verified');
+ assert.equal(item.previousDue,300);assert.equal(item.remainingDue,200);
+ assert.equal(domain.dueForReseller(data,'12345'),200);
+ assert.throws(()=>due.verify(data,item,event));
+});
+test('already matched receipt succeeds immediately without waiting, legacy pending remains reviewable',async()=>{
+ const {item}=await due.submit(fixture(),input,opts);
+ assert.equal(due.verificationState(item,now),'Verified');
+ assert.equal(due.awaitingAuto(item,now),false);
+ assert.equal(due.verificationState({status:'Pending'},now),'Pending Review');
+ assert.equal(due.verificationState({status:'Rejected',autoVerifyUntil:new Date(now+45000).toISOString()},now),'Rejected');
+});
