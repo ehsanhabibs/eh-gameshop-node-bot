@@ -1686,6 +1686,44 @@ app.post("/api/admin/orders/:id/payment-transfer",async(req,res)=>{
  return res.json({ok:true,transfer:q,entryId:result.entry.id});
 });
 const customerFulfillmentLocks=new Set();
+const resellerCancelRestock=require('./lib/reseller-cancel-restock');
+const cancelRestockSessions=new Map(),cancelRestockBusy=new Set();
+function cancelRestockAccess(ctx){return ctx.chat?.type==='private'&&isAdmin(ctx);}
+function cancelRestockBusyCheck(o){if(serviceLocks.has(o.id)||o.items?.some(i=>customerFulfillmentLocks.has(i.id)))throw Error('Delivery in progress. Retry after it finishes.');}
+bot.command('cancelrestock',async ctx=>{
+ if(!cancelRestockAccess(ctx))return;
+ const id=commandArgs(ctx).trim();
+ if(!id)return ctx.reply('Usage: /cancelrestock ORDER_ID\nAdmin only. Cancel one whole unpaid reseller order and reverse its due.');
+ try{
+  const existing=(data.orders||[]).find(o=>o.id===id);
+  if(existing?.cancellation){if(cancelRestockBusy.has(id))return ctx.reply('Cleanup already running.');cancelRestockBusy.add(id);try{const result=await resellerCancelRestock.cleanMessages(existing,bot.telegram);await saveData({strict:true});return ctx.reply('Order already cancelled. Due was not reversed again.\nDeleted: '+result.deleted+' · Redacted: '+result.redacted+' · Failed: '+result.failed);}finally{cancelRestockBusy.delete(id);}}
+  const q=resellerCancelRestock.quote(data,id,dhakaToday());cancelRestockBusyCheck(existing);
+  const token=crypto.randomBytes(8).toString('hex');cancelRestockSessions.set(String(ctx.from.id),{q,token,until:Date.now()+5*60*1000});
+  const warning=q.secured?'Delivered credentials or external service may still be usable. Revoke access / invalidate codes or reverse the external service BEFORE confirming. Deleting Telegram messages does not revoke access.':'No delivery recorded. Confirm cancellation and release matching stock if assigned.';
+  return ctx.reply('↩️ CANCEL & RESTOCK\n\nOrder: '+q.id+'\nProduct: '+q.product+'\nOrder amount: ৳'+q.amount+'\nCurrent due: ৳'+q.dueBefore+'\nDue reversal: −৳'+q.amount+'\nRemaining due: ৳'+q.dueAfter+'\nStock allocations: '+q.assignments.length+'\nDelivery messages: '+q.refs.length+'\n\n'+warning,{reply_markup:{inline_keyboard:[[{text:q.secured?'ACCESS REVOKED · CANCEL & RESTOCK':'CONFIRM CANCEL & RESTOCK',callback_data:'rcs:yes:'+token}],[{text:'CANCEL',callback_data:'rcs:no:'+token}]]}});
+ }catch(e){return ctx.reply('Cannot cancel: '+e.message);}
+});
+bot.action(/^rcs:(yes|no):([a-f0-9]{16})$/,async ctx=>{
+ await ctx.answerCbQuery();if(!cancelRestockAccess(ctx))return;
+ const k=String(ctx.from.id),f=cancelRestockSessions.get(k);
+ if(!f||f.token!==ctx.match[2]||Date.now()>f.until)return ctx.reply('Confirmation expired. Reopen /cancelrestock.');
+ cancelRestockSessions.delete(k);if(ctx.match[1]==='no')return ctx.editMessageText('Cancellation stopped. No changes made.');
+ if(cancelRestockBusy.has(f.q.id))return ctx.reply('Cancellation already running.');cancelRestockBusy.add(f.q.id);
+ try{
+  const result=await serializeResellerDelivery(async()=>{
+   const o=(data.orders||[]).find(o=>o.id===f.q.id);if(!o)throw Error('Order no longer available.');cancelRestockBusyCheck(o);
+   const r=resellerCancelRestock.apply(data,f.q,k,dhakaToday(),f.q.secured);
+   try{await saveData({strict:true});}catch(e){r.rollback();throw e;}return r;
+  });
+  const cleanup=await resellerCancelRestock.cleanMessages(result.order,bot.telegram);
+  await saveData({strict:true});
+  await syncOrderTelegramMessages(result.order).catch(()=>{});
+  let notified=true;try{await bot.telegram.sendMessage(Number(f.q.rid),'ORDER CANCELLED\nOrder: '+f.q.id+'\nDue reversed: ৳'+f.q.amount+'\nOutstanding due: ৳'+domain.dueForReseller(data,f.q.rid),{protect_content:true});}catch{notified=false;}
+  await ctx.reply('✅ CANCEL & RESTOCK COMPLETE\nOrder: '+f.q.id+'\nDue reversed: ৳'+f.q.amount+'\nRemaining due: ৳'+domain.dueForReseller(data,f.q.rid)+'\nStock allocations released: '+f.q.assignments.length+'\nMessages deleted: '+cleanup.deleted+' · Redacted: '+cleanup.redacted+' · Failed: '+cleanup.failed+'\nReseller notified: '+(notified?'Yes':'No')+(cleanup.failed?'\nUse /cancelrestock '+f.q.id+' to retry message cleanup.':''));
+  for(const st of result.stocks)await syncStockTelegramMessages(st).catch(()=>{});
+  await stockBecameAvailable();
+ }catch(e){return ctx.reply('Cancellation status: '+e.message+'\nCheck /cancelrestock '+f.q.id+' before retrying.');}finally{cancelRestockBusy.delete(f.q.id);}
+});
 function fulfillmentOrder(id,itemId){const o=(data.orders||[]).find(x=>String(x.id)===String(id)||String(x.orderCode)===String(id));return {o,item:o?.items?.find(x=>String(x.id)===String(itemId))};}
 function fulfillmentChoices(o,item){return stocks.flatMap(st=>(st.profiles||[]).filter(p=>!direct.kind(item.product||o.product,data)&&!customerDelivery.stockError(o,item,st,p,dhakaToday())).map(p=>({stockId:st.id,profileId:p.id,label:st.id+' · '+p.profile+' · '+st.email,expiry:st.originalExpiry,assigned:String(item.stockId)===String(st.id)&&String(item.stockProfileId)===String(p.id)}))).sort((a,b)=>String(a.expiry).localeCompare(String(b.expiry)));}
 app.get("/api/admin/orders/:id/items/:itemId/fulfillment",(req,res)=>{
