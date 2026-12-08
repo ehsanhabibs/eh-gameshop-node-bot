@@ -1,0 +1,22 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),due=require('../lib/reseller-due-payment'),sms=require('../lib/sms-activity'),domain=require('../lib/domain');
+const now=Date.parse('2026-12-08T08:00:00Z'),tx='ABC123XYZ',input={resellerId:'12345',amount:100,paymentMethod:'bKash',transactionId:tx,source:'telegram'};
+function fixture({amount=100,age=1000,method=true}={}){
+ const data={resellers:{'12345':{active:true,creditAuthorized:true}},ledger:[{resellerId:'12345',type:'SALE_DUE',debit:300,credit:0}],orders:[],dueClearanceRequests:[],smsActivityEvents:[]};
+ if(method)data.smsActivityEvents.push({id:'SMS-1',from:'bKash',text:'You have received Tk '+amount+'.00 from 01712345678. TrxID '+tx,transactionId:tx,amountMinor:amount*100,status:'Manual Review',waitingForSubmission:true,receivedAt:new Date(now-age).toISOString()});
+ return data;
+}
+const opts={save:async o=>assert.equal(o.strict,true),sender:'bKash',now};
+test('Telegram and Mini App due submission settle a prior matching receipt exactly once',async()=>{
+ for(const source of ['telegram','miniapp']){const data=fixture();const r=await due.submit(data,{...input,source},opts);assert.equal(r.item.status,'Confirmed');assert.equal(r.item.confirmedBy,'SMS Activity');assert.equal(r.due,200);assert.equal(data.ledger.length,2);assert.equal(data.smsActivityEvents[0].linkedId,r.item.id);await assert.rejects(due.submit(data,input,opts),/already been submitted/);assert.equal(domain.dueForReseller(data,'12345'),200);}
+});
+test('unmatched, wrong amount, old receipt and non-bKash stay pending; no due decrease',async()=>{
+ for(const [data,req] of [[fixture({method:false}),input],[fixture({amount:99}),input],[fixture({age:86400001}),input],[fixture(),{...input,paymentMethod:'Nagad'}]]){const r=await due.submit(data,req,opts);assert.equal(r.item.status,'Pending');assert.equal(r.due,300);assert.equal(data.ledger.length,1);}
+});
+test('receipt arriving after Telegram submission still matches and settles',async()=>{
+ const data=fixture({method:false});const {item}=await due.submit(data,input,opts);const event=fixture().smsActivityEvents[0];
+ assert.equal(sms.classifySms(data,{from:event.from,text:event.text},{sender:'bKash'}).action,'auto_verify');due.verify(data,item,event);assert.equal(item.status,'Confirmed');assert.equal(domain.dueForReseller(data,'12345'),200);assert.throws(()=>due.verify(data,item,event));
+});
+test('cross-order duplicate and disabled reseller cannot create settlement',async()=>{
+ const data=fixture();data.orders.push({transactionId:tx,paymentStatus:'Pending Verification'});await assert.rejects(due.submit(data,input,opts),/already been submitted/);data.orders=[];data.resellers['12345'].creditAuthorized=false;await assert.rejects(due.submit(data,input,opts),/credit access/);assert.equal(data.ledger.length,1);
+});

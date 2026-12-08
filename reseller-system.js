@@ -70,7 +70,7 @@ function tierPrice(reseller, product, basePrice) {
   return Number.isFinite(Number(tierValue)) && tierValue !== undefined ? Number(tierValue) : Number(basePrice || 0);
 }
 
-function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, sendPreviewMessage, getCatalog = () => [], adminTopicTelegram = () => bot.telegram, placeOrder = null, submitYoutubeRequest = null, submitProductRequest = null }) {
+function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, sendPreviewMessage, getCatalog = () => [], adminTopicTelegram = () => bot.telegram, placeOrder = null, submitYoutubeRequest = null, submitProductRequest = null, submitDuePayment = null }) {
   const { Markup } = require('telegraf');
   const { setChatCommandMenu } = require('./lib/telegram-command-menu');
   const access=require('./lib/reseller-access');
@@ -244,7 +244,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   }
   function dueReviewHtml(r){
     const actions=r.status==='Pending'?`<tg-button-row><tg-button type="callback_data" style="success" data="duepay:confirm:${safe(r.id)}">CONFIRM PAYMENT</tg-button><tg-button type="callback_data" style="danger" data="duepay:reject:${safe(r.id)}">REJECT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${r.status==='Confirmed'?'success':'danger'}">${safe(r.status)}</tg-button></tg-button-row>`;
-    return `<h2>💳 RESELLER DUE CLEARANCE REQUEST</h2><table bordered compact><tr><th>RESELLER</th><td>${safe(r.resellerName)} · <code>R-${safe(r.resellerId)}</code></td></tr><tr><th>AMOUNT</th><td><b>${money(r.amount)}</b></td></tr><tr><th>METHOD</th><td>${safe(r.paymentMethod)}</td></tr><tr><th>TRANSACTION ID</th><td><code>${safe(r.transactionId)}</code></td></tr><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>STATUS</th><td><b>${safe(r.status)}</b></td></tr></table>${actions}`;
+    return `<h2>💳 RESELLER DUE CLEARANCE REQUEST</h2><table bordered compact><tr><th>RESELLER</th><td>${safe(r.resellerName)} · <code>R-${safe(r.resellerId)}</code></td></tr><tr><th>AMOUNT</th><td><b>${money(r.amount)}</b></td></tr><tr><th>METHOD</th><td>${safe(r.paymentMethod)}</td></tr><tr><th>TRANSACTION ID</th><td><code>${safe(r.transactionId)}</code></td></tr><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>STATUS</th><td><b>${safe(r.status==='Confirmed'&&r.confirmedBy==='SMS Activity'?'AUTO VERIFIED':r.status)}</b></td></tr></table>${actions}`;
   }
   function dueResellerStatusHtml(r){const due=domain.dueForReseller(data,r.resellerId);return `<h2>${r.status==='Confirmed'?'✅ PAYMENT CONFIRMED':'🤝 RESELLER DUE PAYMENT UPDATE'}</h2>${r.status==='Confirmed'?'<blockquote>Your payment has been received. Your remaining due has been updated.</blockquote>':''}<table bordered compact><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>AMOUNT</th><td>${money(r.amount)}</td></tr><tr><th>STATUS</th><td><tg-button type="disabled" style="${r.status==='Confirmed'?'success':r.status==='Rejected'?'danger':'primary'}">${safe(r.status.toUpperCase())}</tg-button></td></tr><tr><th>REMAINING DUE</th><td><b>${money(due)}</b></td></tr></table>${r.status==='Rejected'?`<p>${safe(r.adminNote||'Payment could not be verified')}</p>`:''}`;}
   async function sendDueRequestMessages(r){
@@ -808,7 +808,18 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
     if(f.mode==='dueRequest'){
       if(f.step==='amount'){const amount=Number(input.replace(/[,৳\s]/g,''));if(!Number.isFinite(amount)||amount<=0||amount>f.due)return ctx.reply(`সঠিক Amount লিখুন। সর্বোচ্চ Due: ${money(f.due)}`);const methods=Object.entries(paymentNumbers()).filter(([,number])=>number);if(!methods.length){flows.delete(ctx.from.id);return ctx.reply('Payment numbers are not set. Please contact Admin.');}f.amount=amount;f.step='method';return ctx.reply('Choose a payment method:',Markup.inlineKeyboard(methods.map(([method])=>[Markup.button.callback(method,'rs:paymethod:'+method.toLowerCase())])));}
       if(f.step==='method')return ctx.reply('নিচের Button থেকে bKash, Nagad অথবা Rocket নির্বাচন করো।');
-      if(f.step==='trx'){const trx=input.trim();if(trx.length<4||trx.length>100)return ctx.reply('সঠিক Transaction ID পাঠান:');if((data.dueClearanceRequests||[]).some(x=>String(x.transactionId||'').toLowerCase()===trx.toLowerCase())||(data.ledger||[]).some(x=>String(x.transactionId||'').toLowerCase()===trx.toLowerCase()))return ctx.reply('এই Transaction ID আগে ব্যবহার করা হয়েছে।');const resellerId=String(ctx.from.id),r=data.resellers[resellerId],id=`DCR-${Date.now()}`;const item={id,resellerId,resellerName:r.name||resellerId,amount:f.amount,paymentMethod:f.paymentMethod,transactionId:trx,status:'Pending',createdAt:new Date().toISOString(),source:'telegram'};(data.dueClearanceRequests||=[]).push(item);await persist();flows.delete(ctx.from.id);await sendDueRequestMessages(item);return ctx.reply(`✅ Payment request sent to Admin.\nRequest: ${id}\nAmount: ${money(item.amount)}\nStatus: Pending Admin Verification\nআপনার Due Admin Confirm না করা পর্যন্ত পরিবর্তন হবে না।`);}
+      if(f.step==='trx'){
+        if(!submitDuePayment)return ctx.reply('Payment service unavailable. Contact Admin.');
+        if(f.submitting)return ctx.reply('Payment submission is already in progress.');
+        f.submitting=true;
+        try{
+          const result=await submitDuePayment({resellerId:String(ctx.from.id),amount:f.amount,paymentMethod:f.paymentMethod,transactionId:input.trim(),source:'telegram'});
+          flows.delete(ctx.from.id);
+          return ctx.reply(result.item.status==='Confirmed'
+           ?'✅ PAYMENT VERIFIED\nRequest: '+result.item.id+'\nAmount: '+money(result.item.amount)+'\nRemaining Due: '+money(result.due)
+           :'✅ Payment request submitted.\nRequest: '+result.item.id+'\nAmount: '+money(result.item.amount)+'\nStatus: Awaiting SMS match / Admin verification\nমিল পাওয়া গেলে Due স্বয়ংক্রিয়ভাবে কমবে।');
+        }catch(e){if(e.persistenceUncertain)flows.delete(ctx.from.id);return ctx.reply('❌ '+e.message);}finally{f.submitting=false;}
+      }
     }
     if (f.mode === 'reseller') {
       if (f.step === 'id') { if (!/^\d{5,20}$/.test(input)) return ctx.reply('Send a valid numeric Telegram UID:'); const c=data.customers?.[input];if(!c)return ctx.reply('This user has not started EH Gameshop yet. Ask them to press /start, then add them from Started Users or send their UID again.');return addReseller(ctx,input,c.name||input,c.username||''); }
