@@ -1,0 +1,25 @@
+name: SMS payment regression
+on:
+  push:
+    branches: [feature/sms-payment-hardening]
+  pull_request:
+    paths:
+      - 'lib/sms-activity.js'
+      - 'index.js'
+      - 'reseller-system.js'
+      - 'tests/**'
+      - '.github/workflows/sms-payment-tests.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
