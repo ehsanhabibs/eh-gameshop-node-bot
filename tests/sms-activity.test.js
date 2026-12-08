@@ -137,3 +137,22 @@ test('manual review acknowledgement waits for durable storage and survives notif
  await create(async({strict})=>assert.equal(strict,true),async()=>{throw Error('notification unavailable');},{warn(){}})(event,result);
  assert.equal(result.code,202);assert.equal(result.body.stored,true);
 });
+
+test('reseller submission reconciles fresh SMS received before TrxID, with the same safeguards as customers',()=>{
+ const now=Date.parse('2026-12-08T00:00:00Z');
+ const request={id:'DUE-1',resellerId:'R-1',status:'Pending',paymentMethod:'bKash',transactionId:'ABCD123456',amount:45};
+ const event={id:'SMS-1',status:'Manual Review',waitingForSubmission:true,receivedAt:new Date(now-60000).toISOString(),from:'bKash',text:'You have received Tk 45.00. TrxID ABCD123456.',transactionId:'ABCD123456',amountMinor:4500};
+ const data={orders:[],dueClearanceRequests:[request],ledger:[],smsActivityEvents:[event]};
+ assert.equal(sms.findDeferredResellerReceipt(data,request,{now}),event);
+ assert.equal(sms.classifySms({...data,smsActivityEvents:[]},sample()).targetType,'reseller_due');
+ for(const bad of [{waitingForSubmission:false},{receivedAt:new Date(now-86400001).toISOString()},{from:'fake-bKash'},{amountMinor:4501},{status:'Manually Verified'}]){
+  assert.equal(sms.findDeferredResellerReceipt({...data,smsActivityEvents:[{...event,...bad}]},request,{now}),null);
+ }
+ assert.equal(sms.findDeferredResellerReceipt({...data,ledger:[{transactionId:request.transactionId}]},request,{now}),null);
+ assert.equal(sms.findDeferredResellerReceipt({...data,orders:[{paymentMethod:'bKash',paymentStatus:'Pending Verification',transactionId:request.transactionId,price:45}]},request,{now}),null);
+ for(const patch of [{sandbox:true},{status:'Confirmed'},{amount:46},{paymentMethod:'Nagad'}]){
+  const target={...request,...patch};
+  assert.equal(sms.findDeferredResellerReceipt({...data,dueClearanceRequests:[target]},target,{now}),null);
+ }
+ assert.equal(sms.findDeferredResellerReceipt({...data,smsActivityEvents:[event,{...event,id:'SMS-2'}]},request,{now}),null);
+});
