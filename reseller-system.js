@@ -70,10 +70,11 @@ function tierPrice(reseller, product, basePrice) {
   return Number.isFinite(Number(tierValue)) && tierValue !== undefined ? Number(tierValue) : Number(basePrice || 0);
 }
 
-function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, sendPreviewMessage, getCatalog = () => [], adminTopicTelegram = () => bot.telegram, placeOrder = null, submitYoutubeRequest = null, submitProductRequest = null }) {
+function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, sendPreviewMessage, getCatalog = () => [], adminTopicTelegram = () => bot.telegram, placeOrder = null, submitYoutubeRequest = null, submitProductRequest = null, submitTopup = null }) {
   const { Markup } = require('telegraf');
   const { setChatCommandMenu } = require('./lib/telegram-command-menu');
   const access=require('./lib/reseller-access');
+  const topup=require('./lib/topup-catalog');
   const styledCallback = (text, callback_data, style) => ({ text, callback_data, ...(style ? { style } : {}) });
   const flows = new Map();
   const directoryModes=new Map(),adjustmentLocks=new Set();
@@ -115,7 +116,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   const resellerHomeKeyboard=()=>Markup.keyboard([[{text:'🛒 ORDER NOW',style:'success'},{text:'📦 MY ORDERS',style:'primary'}],[{text:'📊 PURCHASE REPORT',style:'success'},{text:'💳 ACCOUNT STATEMENT',style:'primary'}],[{text:'🆘 SUPPORT',style:'danger'}]]).resize().persistent();
   function productLabel(name){const n=String(name||'').toLowerCase();if(n.includes('prime')||n==='prime')return 'Amazon Prime';if(n.includes('youtube'))return 'YouTube Premium';return String(name||'Product');}
   function resellerMenuHtml(r){return `<h2>🤝 EH GAMESHOP RESELLER PANEL</h2><p>Welcome, <b>${safe(r.name||'Reseller')}</b> · ${safe(r.tier||'Rate 1')}</p><table bordered compact><tr><th>ACCOUNT</th><td>${r.active?'🟢 ACTIVE':'🔴 INACTIVE'}</td></tr><tr><th>CREDIT</th><td>${r.creditAuthorized?'🟢 ON':'🔴 OFF'}</td></tr><tr><th>OUTSTANDING DUE</th><td>${money(sandbox.isOwner(r.id)?sandbox.due(data,r.id):domain.dueForReseller(data,r.id))}</td></tr></table><p>Choose an action below. All reseller work is handled here in Telegram.</p><tg-button-row><tg-button type="callback_data" style="success" data="rs:shop">🛒 ORDER NOW</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:orders">📦 MY ORDERS</tg-button><tg-button type="callback_data" style="success" data="rs:sales">📊 PURCHASE REPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:ytrequests">▶️ YOUTUBE REQUESTS</tg-button><tg-button type="callback_data" style="primary" data="rs:statement">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:support">🆘 SUPPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rq:open">➕ REQUEST A PRODUCT</tg-button></tg-button-row>${sandbox.isOwner(r.id)?'<tg-button-row><tg-button type="callback_data" style="primary" data="sb:list">SANDBOX · RESTORE ORDER</tg-button></tg-button-row>':''}`;}
-  function resellerOrderCategoriesHtml(){return `<h2>🛍️ RESELLER SHOP</h2><p>Select one product to continue.</p><tg-button-row><tg-button type="callback_data" style="primary" data="rs:cat:0">📦 AMAZON PRIME</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rs:cat:1">🍿 CRUNCHYROLL</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rs:cat:2">▶️ YOUTUBE PREMIUM</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="success" data="rs:cat:3">🛡️ VPN</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rs:cat:4">NETFLIX</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:extra:0">📦 OTHER PRODUCTS</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="link" data="rq:open">➕ REQUEST A PRODUCT</tg-button></tg-button-row><p><tg-button type="callback_data" style="link" data="rs:menu">← BACK TO MENU</tg-button></p>`;}
+  function resellerOrderCategoriesHtml(){return `<h2>🛍️ RESELLER SHOP</h2><p>Select one product to continue.</p><tg-button-row><tg-button type="callback_data" style="primary" data="rs:cat:0">📦 AMAZON PRIME</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rs:cat:1">🍿 CRUNCHYROLL</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rs:cat:2">▶️ YOUTUBE PREMIUM</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="success" data="rs:cat:3">🛡️ VPN</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rs:cat:4">NETFLIX</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:ff">🎮 FREE FIRE TOP-UP</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:extra:0">📦 OTHER PRODUCTS</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="link" data="rq:open">➕ REQUEST A PRODUCT</tg-button></tg-button-row><p><tg-button type="callback_data" style="link" data="rs:menu">← BACK TO MENU</tg-button></p>`;}
 
   function resellerQuantityHtml(f,r){const unit=tierPrice(r,f.product.name,Number(f.product.price||0)),total=unit*Number(f.quantity||1),qty=Number(f.quantity||1);return `<h2>🧾 ORDER PREVIEW</h2><table bordered compact><tr><th>PRODUCT</th><td>${safe(productLabel(f.product.name))}</td></tr><tr><th>PACKAGE</th><td>${safe(f.product.package||f.product.duration||'Standard')}</td></tr><tr><th>UNIT PRICE</th><td>${money(unit)}</td></tr><tr><th>TOTAL DUE</th><td><b>${money(total)}</b></td></tr><tr><th>DELIVERY TO</th><td>Your reseller Telegram account</td></tr></table><table compact><tr><td align="center"><tg-button type="callback_data" style="success" data="rs:qty:minus">&nbsp;&nbsp;−&nbsp;&nbsp;</tg-button></td><td align="center"><tg-button type="disabled">QTY: ${qty}</tg-button></td><td align="center"><tg-button type="callback_data" style="success" data="rs:qty:plus">&nbsp;&nbsp;＋&nbsp;&nbsp;</tg-button></td></tr></table><tg-button-row><tg-button type="callback_data" style="success" data="rs:confirm">CONFIRM ORDER</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rs:cancel">CANCEL</tg-button></tg-button-row>`;}
   const adminOnly = async ctx => {
@@ -145,7 +146,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     if (id && ctx.callbackQuery?.data) {
       const action = String(ctx.callbackQuery.data);
       const active = flows.get(id);
-      const isShopStep = (active?.mode === 'dueRequest' && active.step === 'method' && /^rs:paymethod:(bkash|nagad|rocket)$/.test(action)) || (['resellerShop','youtubeFamilyQty','youtubeFamilyEmails','youtubeIndividualEmail'].includes(active?.mode) && /^rs:(?:cat:\d+|product:\d+|qty:(?:plus|minus)|confirm|cancel|delivery:(?:auto|manual)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|vpnb:[^:]+)$/.test(action));
+      const isShopStep = (active?.mode === 'topup' && /^rs:ff(?:confirm|pick|cat):/.test(action)) || (active?.mode === 'dueRequest' && active.step === 'method' && /^rs:paymethod:(bkash|nagad|rocket)$/.test(action)) || (['resellerShop','youtubeFamilyQty','youtubeFamilyEmails','youtubeIndividualEmail'].includes(active?.mode) && /^rs:(?:cat:\d+|product:\d+|qty:(?:plus|minus)|confirm|cancel|delivery:(?:auto|manual)|youtube:(?:family|individual|back)|ytqty:(?:plus|minus)|yt:emails|vpnb:[^:]+)$/.test(action));
       if (!isShopStep && !(active?.mode==='specialRate' && /^rs:ratepick:/.test(action)) && !(active?.mode==='priceAdjustment' && /^ra:(?:pick|group|confirm|page):/.test(action))) flows.delete(id);
     }
     if (id && ctx.message?.text) {
@@ -315,8 +316,8 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   // Use the exact product-name keys shared by checkout and the existing Mini App pricing.
   function rateProducts(){
     const grouped=new Map();
-    for(const p of getCatalog()||[]){if(p.active===false||!String(p.name||'').trim())continue;
-      const key=String(p.name);const entry=grouped.get(key)||{name:key,price:Number(p.price||0),packages:[]};
+    for(const p of [...(getCatalog()||[]),...topup.rates(data)]){if(p.active===false||!String(p.name||'').trim())continue;
+      const key=String(p.name);const entry=grouped.get(key)||{name:key,label:p.displayName||key,price:Number(p.price||0),packages:[]};
       const label=String(p.package||p.duration||'Standard');if(!entry.packages.includes(label))entry.packages.push(label);grouped.set(key,entry);
     }
     return [...grouped.values()];
@@ -334,7 +335,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     // Session token ties index-based product buttons to the exact catalogue snapshot.
     const token=require('node:crypto').randomBytes(5).toString('hex');
     const f={mode:'specialRate',step:'select',id,page,products,token};flows.set(ctx.from.id,f);
-    const keyboard=products.slice(page*size,(page+1)*size).map((p,i)=>[styledCallback(shortLabel(p.name+' · '+p.packages.join('/'),44)+' · '+money(tierPrice(r,p.name,p.price))+(Object.hasOwn(r.specialPrices||{},p.name)?' ★':''),'rs:ratepick:'+token+':'+(page*size+i),'primary')]);
+    const keyboard=products.slice(page*size,(page+1)*size).map((p,i)=>[styledCallback(shortLabel((p.label||p.name)+' · '+p.packages.join('/'),44)+' · '+money(tierPrice(r,p.name,p.price))+(Object.hasOwn(r.specialPrices||{},p.name)?' ★':''),'rs:ratepick:'+token+':'+(page*size+i),'primary')]);
     const nav=[];if(page>0)nav.push(styledCallback('‹ Previous','rs:rate:'+id+':'+(page-1),'primary'));if((page+1)*size<products.length)nav.push(styledCallback('Next ›','rs:rate:'+id+':'+(page+1),'primary'));if(nav.length)keyboard.push(nav);
     keyboard.push([styledCallback('← Reseller list','rs:rateusers:0','primary')]);
     const msg='💰 <b>SPECIAL PRODUCT RATE</b>\n\n👤 <b>'+safe(r.name||id)+'</b>\n<code>R-'+safe(id)+'</code> · '+safe(r.tier||'Rate 1')+'\nCredit: '+(r.creditAuthorized?'ON':'OFF · set rates before enabling')+'\n\nChoose product / package. ★ = special rate.\nSame-name packages share the existing product rate.\nPage '+(page+1)+'/'+Math.max(1,Math.ceil(products.length/size));
@@ -347,7 +348,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     const f=flows.get(ctx.from.id),p=f?.products?.[Number(ctx.match[2])],r=data.resellers?.[f?.id];
     if(f?.mode!=='specialRate'||f.token!==ctx.match[1]||!p||!r)return ctx.reply('Rate selection expired. Reopen Special Product Rate.');
     f.step='price';f.product=p.name;
-    return ctx.reply('💰 <b>SET SPECIAL RATE</b>\n'+safe(r.name||f.id)+' · <b>'+safe(p.name)+'</b>\nPackage: '+safe(p.packages.join(' / '))+'\nCurrent: <b>'+money(tierPrice(r,p.name,p.price))+'</b>\n\nSend the new price (e.g. 50), or send RESET to remove the override.',{parse_mode:'HTML',reply_markup:{inline_keyboard:[[styledCallback('← Back to products','rs:rate:'+f.id+':'+f.page,'primary')]]}});
+    return ctx.reply('💰 <b>SET SPECIAL RATE</b>\n'+safe(r.name||f.id)+' · <b>'+safe(p.label||p.name)+'</b>\nPackage: '+safe(p.packages.join(' / '))+'\nCurrent: <b>'+money(tierPrice(r,p.name,p.price))+'</b>\n\nSend the new price (e.g. 50), or send RESET to remove the override.',{parse_mode:'HTML',reply_markup:{inline_keyboard:[[styledCallback('← Back to products','rs:rate:'+f.id+':'+f.page,'primary')]]}});
   });
 
 
@@ -469,6 +470,39 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   bot.action(/^rs:detail:(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await adminOnly(ctx))return;const id=ctx.match[1],page=resellerPageFor(id,directoryMode(ctx));if(!data.resellers?.[id])return ctx.answerCbQuery('Reseller not found',{show_alert:true});return editRichDirectory(ctx,resellerDetailHtml(id,page),'Reseller details are unavailable.');});
 
   // Persistent Reply Keyboard: each bottom-menu item opens its corresponding Telegram Rich Message screen.
+  const ffAllowed=ctx=>ctx.chat?.type==='private'&&access.enabled(data.resellers?.[String(ctx.from.id)]);
+  const ffPrice=(r,p)=>tierPrice(r,topup.key(p),Number(p.resellerPrice??p.price));
+  bot.action('rs:ff',async ctx=>{
+    await ctx.answerCbQuery();if(!ffAllowed(ctx))return;
+    const names=[...new Set(topup.list(data).map(p=>p.category))];
+    flows.set(ctx.from.id,{mode:'topup',step:'category'});
+    const rows=names.map(n=>'<tg-button-row><tg-button type="callback_data" style="primary" data="rs:ffcat:'+topup.categoryRef(n)+'">'+safe(n)+'</tg-button></tg-button-row>').join('');
+    return editResellerRich(ctx,'<h2>🎮 FREE FIRE TOP-UP</h2><p>Choose package category. Delivery is to the Player UID.</p>'+ (rows||'<p>No active packages configured.</p>')+'<p><tg-button type="callback_data" style="link" data="rs:shop">← PRODUCTS</tg-button></p>');
+  });
+  bot.action(/^rs:ffcat:([a-f0-9]{12})$/,async ctx=>{
+    await ctx.answerCbQuery();if(!ffAllowed(ctx))return;
+    const r=data.resellers[String(ctx.from.id)],rows=topup.list(data).filter(p=>topup.categoryRef(p.category)===ctx.match[1]);
+    flows.set(ctx.from.id,{mode:'topup',step:'package'});
+    return editResellerRich(ctx,'<h2>🎮 '+safe(rows[0]?.category||'FREE FIRE')+'</h2>'+rows.map(p=>'<tg-button-row><tg-button type="callback_data" style="primary" data="rs:ffpick:'+safe(p.id)+'">'+safe(p.name)+' · '+money(ffPrice(r,p))+'</tg-button></tg-button-row>').join('')+'<p><tg-button type="callback_data" style="link" data="rs:ff">← CATEGORIES</tg-button></p>');
+  });
+  bot.action(/^rs:ffpick:([A-Za-z0-9-]{1,40})$/,async ctx=>{
+    await ctx.answerCbQuery();if(!ffAllowed(ctx))return;
+    const p=topup.list(data).find(x=>x.id===ctx.match[1]),r=data.resellers[String(ctx.from.id)];if(!p)return ctx.reply('Package no longer available.');
+    const f={mode:'topup',step:'uid',packageId:p.id,quotedPrice:ffPrice(r,p),quotedPackage:topup.fingerprint(p),token:require('node:crypto').randomBytes(8).toString('hex')};
+    flows.set(ctx.from.id,f);
+    return editResellerRich(ctx,'<h2>🎮 FREE FIRE · '+safe(p.name)+'</h2><table bordered compact><tr><th>DELIVER</th><td>'+safe(topup.delivery(p))+'</td></tr><tr><th>PRICE</th><td>'+money(f.quotedPrice)+'</td></tr></table><blockquote>Send the Player UID (6–15 digits) in the chat box below. No password required.</blockquote><p><tg-button type="callback_data" style="link" data="rs:ff">← PACKAGES</tg-button></p>');
+  });
+  bot.action(/^rs:ffconfirm:([a-f0-9]{16})$/,async ctx=>{
+    await ctx.answerCbQuery();if(!ffAllowed(ctx))return;
+    const f=flows.get(ctx.from.id);if(f?.mode!=='topup'||f.step!=='confirm'||f.token!==ctx.match[1]||f.submitting)return ctx.reply('Order preview expired or is already being submitted.');
+    if(!submitTopup)return ctx.reply('Top-up ordering is unavailable.');
+    f.submitting=true;
+    let o;try{
+      o=await submitTopup({resellerId:String(ctx.from.id),packageId:f.packageId,uid:f.uid,quotedPrice:f.quotedPrice,quotedPackage:f.quotedPackage});
+    }catch(e){f.submitting=false;return ctx.reply(String(e.message||'Order failed.'));}
+    flows.delete(ctx.from.id);
+    return editResellerRich(ctx,'<h2>✅ TOP-UP ORDER RECEIVED</h2><table bordered compact><tr><th>ORDER</th><td><code>'+safe(o.id)+'</code></td></tr><tr><th>UID</th><td><code>'+safe(o.uid)+'</code></td></tr><tr><th>PACKAGE</th><td>'+safe(o.packageName)+'</td></tr><tr><th>DUE</th><td>'+money(o.price)+'</td></tr><tr><th>STATUS</th><td>PENDING PURCHASE</td></tr></table><p>Admin will complete the top-up and notify you.</p><p><tg-button type="callback_data" style="link" data="rs:menu">← MENU</tg-button></p>');
+  });
   async function openResellerOrder(ctx) {
     const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');
     if(!r.creditAuthorized)return sendResellerRich(ctx,'<h2>🛍️ RESELLER SHOP</h2><p>Credit purchasing is not enabled. Please contact EH Gameshop Admin.</p>');
@@ -745,6 +779,15 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
     if (!f) return next();
     const input = String(ctx.message.text || '').trim();
     if (input.startsWith('/')) return next();
+    if(f.mode==='topup'){
+      if(!ffAllowed(ctx)){flows.delete(ctx.from.id);return;}
+      if(f.step!=='uid')return ctx.reply('Use the package or confirm button.');
+      if(!/^\d{6,15}$/.test(input))return ctx.reply('Enter a valid Player UID (6–15 digits).');
+      const p=topup.list(data).find(x=>x.id===f.packageId),r=data.resellers[String(ctx.from.id)];
+      if(!p||ffPrice(r,p)!==f.quotedPrice||topup.fingerprint(p)!==f.quotedPackage){flows.delete(ctx.from.id);return ctx.reply('Package changed. Reopen /order.');}
+      f.uid=input;f.step='confirm';
+      return sendResellerRich(ctx,'<h2>🎮 CONFIRM TOP-UP</h2><table bordered compact><tr><th>PLAYER UID</th><td><code>'+safe(input)+'</code></td></tr><tr><th>PACKAGE</th><td>'+safe(p.name)+'</td></tr><tr><th>DELIVER</th><td>'+safe(topup.delivery(p))+'</td></tr><tr><th>TOTAL DUE</th><td>'+money(f.quotedPrice)+'</td></tr></table><tg-button-row><tg-button type="callback_data" style="success" data="rs:ffconfirm:'+f.token+'">CONFIRM ORDER</tg-button><tg-button type="callback_data" style="link" data="rs:ff">CANCEL</tg-button></tg-button-row>');
+    }
     if(f.mode==='productRequest'){if(ctx.chat?.type!=='private'||!data.resellers?.[String(ctx.from.id)]?.active){flows.delete(ctx.from.id);return;}if(!submitProductRequest)return ctx.reply('Product request service unavailable.');try{const result=await submitProductRequest(String(ctx.from.id),input);flows.delete(ctx.from.id);return ctx.reply((result.created?'✅ Request submitted: ':'Already requested: ')+result.request.name+' · '+result.request.id+'\nYou will be notified when matching stock is available. No amount charged.');}catch(e){return ctx.reply(e.message);}}
     if(f.mode==='youtubeFamilyEmails'||f.mode==='youtubeIndividualEmail'){
       if(ctx.chat?.type!=='private')return next();
