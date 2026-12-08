@@ -145,6 +145,17 @@ function isProtectedPreview(chatId, messageId) {
 const screenCleanup = screenCleanupLib.createScreenCleanup({ isProtected: isProtectedPreview, store: () => (data.screenPreviews ||= {}), saveData: () => saveData(), labels: screenMenuLabels, onDeleted: (chatId, messageId) => { screenCleanupLib.forgetMessage(data.screenPreviews || {}, chatId, messageId); forgetTrackedTelegramMessage(chatId, messageId); } });
 screenCleanup.patch(require("telegraf").Telegram);
 require("./lib/advanced-feature-lab").registerAdvancedLab(bot,{isAdmin});
+bot.command('sms_test',async ctx=>{
+ if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;
+ const args=String(ctx.message?.text||'').trim().split(/\s+/).slice(1);
+ if(args.length!==2)return ctx.reply('Usage: /sms_test TEST1234 45\nSimulation only; no real payment or order changes.');
+ try{
+  const result=smsActivity.runPaymentSimulation(args[0],args[1],{sender:process.env.BKASH_SMS_SENDER||'bKash'});
+  const checks=Object.entries(result.checks);
+  return ctx.reply(['SMS PAYMENT · SIMULATION ONLY','TrxID: '+result.transactionId,'Amount: BDT '+(result.amountMinor/100).toFixed(2),...checks.map(([name,ok])=>(ok?'PASS':'FAIL')+' · '+name),'Result: '+checks.filter(([,ok])=>ok).length+'/'+checks.length,'No order, stock, ledger or actual payment was changed.'].join('\n'),{protect_content:true});
+ }catch(e){return ctx.reply(e.message);}
+});
+
 require("./lib/loading-gallery").registerLoadingGallery(bot,{isAdmin,data,saveData,detached:true});
 bot.use(screenCleanup.middleware);
 // Telegram accepts ONE answer per button tap. Many handlers answer blank first and then try to show an alert, which was silently lost.
