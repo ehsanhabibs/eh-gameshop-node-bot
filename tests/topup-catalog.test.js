@@ -33,3 +33,10 @@ test('customer package groups expose exact live names and prices, not reseller o
  const data={settings:{freeFirePackages:[{id:'w',name:'Weekly Membership',price:160,active:true,resellerPrice:120,internalNote:'private'},{id:'m',name:'Monthly Membership',price:770,active:true},{id:'d',name:'480',category:'Diamond',quantity:480,unit:'Diamond',price:320,active:true},{id:'off',name:'Off',price:1,active:false}]}};
  const groups=t.customerGroups(data);assert.equal(groups.flatMap(g=>g.items).length,3);assert.deepEqual(groups.map(g=>g.name),['Membership','Diamond']);assert.equal(groups[0].items[0].price,160);assert.equal(groups[0].items[0].resellerPrice,undefined);assert.equal(groups[0].items[0].internalNote,undefined);
 });
+
+test('delivery queue includes paid topups and notification retry only, excludes unpaid/closed/reseller/test',()=>{
+ const base={orderType:'Free Fire Top-up',status:'Accepted',paymentStatus:'Verified',items:[{}]};
+ const rows=[{...base,id:'ready'},{...base,id:'unpaid',paymentStatus:'Pending Verification'},{...base,id:'closed',status:'Cancelled'},{...base,id:'done',status:'Completed',purchaseStatus:'Completed',items:[{customerNotifiedAt:'now'}]},{...base,id:'retry',status:'Completed',purchaseStatus:'Completed'},{...base,id:'reseller',resellerId:'1'},{...base,id:'test',isTest:true}];
+ assert.deepEqual(t.deliveryQueue({orders:rows}).map(o=>o.id),['ready','retry']);
+ assert.equal(t.deliveryState(rows[3]),'completed');
+});

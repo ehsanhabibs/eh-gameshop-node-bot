@@ -317,7 +317,18 @@ async function syncDueClearanceMessages(request){
   sendFallback:async(ref,rendered)=>bot.telegram.callApi('sendRichMessage',{chat_id:Number(ref.chatId),rich_message:rendered.rich_message})
  });
 }
+function topupDeliveryHtml(order){
+ const state=topup.deliveryState(order);
+ const delivery=topup.delivery({name:order.packageName,quantity:order.deliveryQuantity,unit:order.deliveryUnit,category:order.packageCategory});
+ const label=state==='ready'?'READY FOR TOP-UP':state==='notify'?'COMPLETED · NOTIFICATION PENDING':state==='completed'?'DELIVERED':state==='closed'?'CLOSED':'WAITING FOR VERIFIED PAYMENT';
+ const action=state==='ready'?'<tg-button-row><tg-button type="callback_data" style="success" data="ffdone:ask:'+esc(order.id)+'">CONFIRM DELIVERY</tg-button></tg-button-row>':state==='notify'?'<tg-button-row><tg-button type="callback_data" data="ffdone:yes:'+esc(order.id)+'">RETRY CUSTOMER NOTIFICATION</tg-button></tg-button-row>':'';
+ return '<h2>🎮 FREE FIRE · DELIVERY MANAGEMENT</h2><table bordered compact><tr><th>ORDER</th><td><code>'+esc(order.id)+'</code></td></tr><tr><th>CUSTOMER</th><td>'+esc(order.customerName||'Customer')+'</td></tr><tr><th>PLAYER UID</th><td><code>'+esc(order.uid)+'</code></td></tr><tr><th>CATEGORY</th><td>'+esc(order.packageCategory||'—')+'</td></tr><tr><th>PACKAGE</th><td>'+esc(order.packageName)+'</td></tr><tr><th>DELIVERY</th><td>'+esc(delivery)+'</td></tr><tr><th>AMOUNT</th><td>৳'+esc(order.price)+'</td></tr><tr><th>PAYMENT</th><td>'+esc(order.paymentStatus)+'</td></tr><tr><th>STATUS</th><td><b>'+label+'</b></td></tr></table>'+(state==='ready'?'<p>Purchase this exact package for the Player UID above. Confirm delivery only after the top-up succeeds.</p>':'')+action;
+}
+function topupDeliveryNoticeHtml(order){
+ return '<h2>🎮 FREE FIRE · TOP-UP COMPLETED</h2><table bordered compact><tr><th>ORDER</th><td><code>'+esc(order.id)+'</code></td></tr><tr><th>PLAYER UID</th><td><code>'+esc(order.uid)+'</code></td></tr><tr><th>PACKAGE</th><td>'+esc(order.packageName)+'</td></tr><tr><th>DELIVERED</th><td>'+esc(topup.delivery({name:order.packageName,quantity:order.deliveryQuantity,unit:order.deliveryUnit,category:order.packageCategory}))+'</td></tr><tr><th>STATUS</th><td>COMPLETED</td></tr></table>';
+}
 function adminPaymentReviewHtml(order){
+ if(order.orderType==='Free Fire Top-up'&&order.paymentStatus==='Verified')return topupDeliveryHtml(order);
  const actions=order.paymentStatus==='Pending Verification'?`<tg-button-row><tg-button type="callback_data" style="success" data="payverify:${esc(order.id)}">VERIFY PAYMENT</tg-button><tg-button type="callback_data" style="danger" data="payreject:${esc(order.id)}">REJECT PAYMENT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${order.paymentStatus==='Verified'?'success':'danger'}">${esc(order.paymentStatus||'UPDATED')}</tg-button></tg-button-row>`;
  return `<h2>💳 ADMIN · PAYMENT REVIEW</h2><table bordered compact><tr><th>ORDER</th><td><code>${esc(order.id)}</code></td></tr><tr><th>CUSTOMER</th><td>${esc(order.customerName||'Customer')}</td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr><tr><th>METHOD</th><td>${esc(order.paymentMethod||'—')}</td></tr><tr><th>TRANSACTION ID</th><td><code>${esc(order.transactionId||'—')}</code></td></tr><tr><th>PAYMENT</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>ORDER STATUS</th><td>${esc(order.status||'Pending')}</td></tr></table>${actions}${!order.resellerId&&order.paymentStatus==='Verified'&&(order.items||[]).some(i=>!customerDelivery.error(order,i))?'<tg-button-row><tg-button type="callback_data" style="primary" data="custdel:open:'+esc(order.id)+'">DELIVERY MANAGEMENT</tg-button></tg-button-row>':''}`;
 }
@@ -353,6 +364,8 @@ async function syncOrderTelegramMessages(order){
  return syncTrackedMessages({targets,telegram:bot.telegram,save:saveData,
   render:async(owner,ref)=>{
    if(owner===order&&ref.kind==='admin_payment_review')return {rich:true,rich_message:{html:adminPaymentReviewHtml(order)}};
+   if(owner===order&&ref.kind==='admin_topup_delivery')return {rich:true,rich_message:{html:topupDeliveryHtml(order)}};
+   if(owner!==order&&order.orderType==='Free Fire Top-up'&&ref.kind==='topup_delivery')return {rich:true,rich_message:{html:topupDeliveryNoticeHtml(order)}};
    if(owner===order&&ref.kind==='order_status')return {rich:true,rich_message:{html:orderStatusHtml(order)}};
    const item=owner===order?null:(order.items||[]).find(i=>i===owner||String(i.stockProfileId||'')===String(owner.id||''));
    if(item?.profileReleasedAt)return {rich:true,rich_message:{html:orderStatusHtml(order)+'<p>Profile subscription ended. Contact support for renewal.</p>'}};
@@ -1402,14 +1415,15 @@ async function completeTopup(order){
    try{await saveData({strict:true});}catch(e){for(const k of Object.keys(order))delete order[k];Object.assign(order,before);for(const k of Object.keys(item))delete item[k];Object.assign(item,old);throw e;}
   }
   if(!item.customerNotifiedAt){
-   try{const sent=await bot.telegram.sendMessage(Number(order.resellerId||order.customerId),'<b>🎮 FREE FIRE · TOP-UP COMPLETED</b>\nOrder: <code>'+esc(order.id)+'</code>\nUID: <code>'+esc(order.uid)+'</code>\nPackage: '+esc(order.packageName)+'\nDelivered: '+esc(topup.delivery({name:order.packageName,quantity:order.deliveryQuantity,unit:order.deliveryUnit,category:order.packageCategory})),{parse_mode:'HTML'});domain.trackTelegramMessage(item,{chatId:sent.chat.id,messageId:sent.message_id,kind:'delivery'});item.customerNotifiedAt=new Date().toISOString();await saveData({strict:true});}
-   catch(e){console.error('Top-up completion notice failed',order.id,e.message);return {notified:false};}
+   try{const sent=await bot.telegram.sendMessage(Number(order.resellerId||order.customerId),'<b>🎮 FREE FIRE · TOP-UP COMPLETED</b>\nOrder: <code>'+esc(order.id)+'</code>\nUID: <code>'+esc(order.uid)+'</code>\nPackage: '+esc(order.packageName)+'\nDelivered: '+esc(topup.delivery({name:order.packageName,quantity:order.deliveryQuantity,unit:order.deliveryUnit,category:order.packageCategory})),{parse_mode:'HTML'});domain.trackTelegramMessage(item,{chatId:sent.chat.id,messageId:sent.message_id,kind:'topup_delivery'});item.customerNotifiedAt=new Date().toISOString();await saveData({strict:true});}
+   catch(e){console.error('Top-up completion notice failed',order.id,e.message);try{await syncOrderTelegramMessages(order);}catch{}return {notified:false};}
   }
+  try{await syncOrderTelegramMessages(order);}catch(e){console.error('Top-up status sync failed',order.id,e.message);}
   return {notified:true};
  }finally{topupCompletionLocks.delete(order.id);}
 }
 app.post("/api/admin/freefire/:id/purchase-complete",async(req,res)=>{if(!adminAuth(req,res))return;const order=(data.orders||[]).find(x=>x.id===req.params.id&&x.orderType==="Free Fire Top-up");if(!order)return res.status(404).json({ok:false,error:"Free Fire order not found"});try{const result=await completeTopup(order);return res.json({ok:true,order:{id:order.id,status:order.status},...result});}catch(e){return res.status(409).json({ok:false,error:e.message});}});
-bot.action(/^ffdone:(ask|yes):([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx)||ctx.chat?.type!=='private')return;const o=(data.orders||[]).find(x=>x.id===ctx.match[2]&&x.orderType==='Free Fire Top-up');if(!o)return ctx.reply('Top-up order not found.');if(ctx.match[1]==='ask')return ctx.reply('Confirm only AFTER purchasing the exact package for UID '+o.uid+' · '+o.packageName,{reply_markup:{inline_keyboard:[[{text:'CONFIRM PURCHASED',callback_data:'ffdone:yes:'+o.id}]]}});try{const result=await completeTopup(o);return ctx.reply('✅ Top-up marked completed · '+o.id+(result.notified?' · notification sent':' · notification failed; retry from Admin Orders'));}catch(e){return ctx.reply(e.message);}});
+bot.action(/^ffdone:(ask|yes):([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx)||ctx.chat?.type!=='private')return;const o=(data.orders||[]).find(x=>x.id===ctx.match[2]&&x.orderType==='Free Fire Top-up');if(!o)return ctx.reply('Top-up order not found.');if(ctx.match[1]==='ask'){if(topup.deliveryState(o)!=='ready')return ctx.reply('Order is no longer awaiting top-up. Open /topuporders to refresh.');return ctx.reply('Confirm only AFTER purchasing the exact package for UID '+o.uid+' · '+o.packageName,{reply_markup:{inline_keyboard:[[{text:'CONFIRM PURCHASED',callback_data:'ffdone:yes:'+o.id}]]}});}try{const result=await completeTopup(o);return ctx.reply('✅ Top-up marked completed · '+o.id+(result.notified?' · notification sent':' · notification failed; retry from Admin Orders'));}catch(e){return ctx.reply(e.message);}});
 
 app.get('/api/admin/freefire/packages',(req,res)=>{if(!adminAuth(req,res))return;res.json({ok:true,items:topup.list(data,true),categories:topup.groupNames(data)});});
 async function saveTopupPackage(body,id){
@@ -1423,8 +1437,21 @@ async function topupAdminMenu(ctx){
  if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
  const rows=topup.list(data,true).map(p=>'<tr><td><b>'+esc(p.name)+'</b><br/><small>'+esc(p.category)+' · '+esc(topup.delivery(p))+'</small></td><td>৳'+p.price+'</td><td>'+(p.active?'ACTIVE':'OFF')+'</td></tr>').join('');
  await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:'<h2>🎮 FREE FIRE · TOP-UP PACKAGES</h2><p>UID delivery · no account stock or password.</p><table bordered compact><tr><th>PACKAGE</th><th>PRICE</th><th>STATUS</th></tr>'+rows+'</table><p>Open the Admin Dashboard → Top-up Packages to add categories, packages, prices and delivery quantities.</p>'}}).catch(()=>{});
- if(process.env.WEB_APP_URL)return ctx.reply('Manage categories & packages',Markup.inlineKeyboard([[Markup.button.webApp('OPEN TOP-UP PACKAGES',process.env.WEB_APP_URL+(process.env.WEB_APP_URL.includes('?')?'&':'?')+'open=topup')]]));
+ if(process.env.WEB_APP_URL)return ctx.reply('Manage categories & packages / verified orders',Markup.inlineKeyboard([[Markup.button.callback('🎮 TOP-UP DELIVERY QUEUE','ffqueue:1')],[Markup.button.webApp('OPEN TOP-UP PACKAGES',process.env.WEB_APP_URL+(process.env.WEB_APP_URL.includes('?')?'&':'?')+'open=topup')]]));
 }
+async function topupOrdersMenu(ctx){
+ if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
+ const queue=topup.deliveryQueue(data),pages=Math.max(1,Math.ceil(queue.length/8));
+ const requested=Number(ctx.match?.[1]||String(ctx.message?.text||'').split(/\s+/)[1]||1),page=Math.min(pages,Math.max(1,Number.isFinite(requested)?Math.floor(requested):1));
+ await ctx.reply('🎮 FREE FIRE · DELIVERY QUEUE\nVerified orders / pending customer notifications: '+queue.length+' · Page '+page+'/'+pages+(queue.length?'':'\nNo pending deliveries.'),{reply_markup:{inline_keyboard:[...(page>1?[[{text:'‹ Previous',callback_data:'ffqueue:'+(page-1)}]]:[]),...(page<pages?[[{text:'Next ›',callback_data:'ffqueue:'+(page+1)}]]:[]),[{text:'↻ Refresh',callback_data:'ffqueue:'+page}]]}});
+ for(const order of queue.slice((page-1)*8,page*8)){
+  try{const sent=await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:topupDeliveryHtml(order)}});domain.trackTelegramMessage(order,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_topup_delivery'});}
+  catch(e){await ctx.reply('Order: '+order.id+'\nUID: '+order.uid+'\nPackage: '+order.packageName+'\nPayment: '+order.paymentStatus,{reply_markup:{inline_keyboard:[[{text:topup.deliveryState(order)==='ready'?'CONFIRM DELIVERY':'RETRY NOTIFICATION',callback_data:'ffdone:'+(topup.deliveryState(order)==='ready'?'ask':'yes')+':'+order.id}]]}});}
+ }
+ await saveData();
+}
+bot.command('topuporders',topupOrdersMenu);
+bot.action(/^ffqueue:(\d+)$/,async ctx=>{await ctx.answerCbQuery();return topupOrdersMenu(ctx);});
 bot.command('topup',topupAdminMenu);
 bot.hears('🎮 TOP-UP PACKAGES',topupAdminMenu);
 
