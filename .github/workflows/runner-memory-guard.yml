@@ -15,4 +15,6 @@ jobs:
         with:
           node-version: '22'
       - run: node --check hosted-worker/gateway.js
+      - run: node --check scripts/youtube-family-worker.js
+      - run: node --test tests/hosted-family-*.test.js
       - run: node --test tests/runner-memory-guard.test.js

@@ -1,12 +1,22 @@
 'use strict';
 const assert=require('node:assert/strict'),test=require('node:test'),fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'..','hosted-worker','gateway.js'),'utf8');
-test('test manager switching preserves primary binding and drains the old worker before switching',()=>{
- assert.match(src,/familyManager===primaryFamilyManager\?'':/);
- assert.match(src,/createHash\('sha256'\)\.update\(familyManager\)/);
- assert.match(src,/route==='\/youtube-family\/select'/);
- assert.match(src,/!session\.admin\|\|req\.headers\.origin/);
- assert.match(src,/m\.email===next&&m\.testOnly===true/);
- assert.ok(src.indexOf("familyMessage('drain');",src.indexOf("route==='/youtube-family/select'"))<src.indexOf('familyManager=next;'));
- assert.match(src,/if\(familySelecting\)return;/);
+test('registered manager switching preserves primary binding and drains the old worker before switching',()=>{
+ assert.match(src,/familyFile=\(name,manager=familyManager\)=>join\(stateDir,name\+\(manager===primaryFamilyManager\?'':/);
+ assert.match(src,/createHash\('sha256'\)\.update\(manager\)/);
+ const start=src.indexOf("if(route==='/youtube-family/select'&&req.method==='POST'&&familyEnabled)");
+ const end=src.indexOf("if (route === '/youtube-family/open'",start);
+ assert.ok(start>=0&&end>start);
+ const route=src.slice(start,end);
+ assert.match(route,/!session\.admin\|\|req\.headers\.origin/);
+ assert.match(route,/familyBusy\|\|switching\|\|shuttingDown/);
+ assert.match(route,/options\?\.managers\?\.find\(m=>m\.email===next\)/);
+ assert.match(route,/if\(!entry&&register\)/);
+ const deny=route.indexOf("if(!entry)return html(res,400");
+ const drain=route.indexOf("familyMessage('drain');");
+ const finished=route.indexOf("if(!finished)return html(res,409");
+ const change=route.indexOf("familyManager=next;");
+ assert.ok(deny>=0&&drain>deny&&finished>drain&&change>finished);
+ assert.match(route,/finally\{familySelecting=false;\}/);
+ assert.match(src,/if\(exclusiveMode\|\|modeChanging\|\|familySelecting\|\|familyRouting\|\|switching\|\|shuttingDown\)return;/);
 });

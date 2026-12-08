@@ -803,6 +803,30 @@ async function cancelInvite(page, manager, recipient) {
   }
 }
 
+// A bounded decision loop for invitation preparation only. Never replay a
+// potentially executed Send, cancellation, or ambiguous recipient selection.
+async function runAdaptiveInvite({prepare,send,canRecover,reset,sleep=delay,trace=()=>{}}){
+  let outcome;
+  for(let attempt=0;attempt<2;attempt++){
+    let ready;
+    try{ready=await prepare();}catch{ready=false;}
+    if(!ready)outcome=failure('MANAGER_PAGE_UNAVAILABLE');
+    else{
+      // An unexpected exception escaping invite() may be after Send.
+      try{outcome=await send();}catch{return failure('RESULT_UNKNOWN','review');}
+    }
+    if(attempt||outcome?.outcome!=='failed'||!['GOOGLE_PAGE_UNAVAILABLE','MANAGER_PAGE_UNAVAILABLE'].includes(outcome.reason))return outcome;
+    try{
+      if(!await canRecover()){trace('RECOVERY_BLOCKED');return outcome;}
+      trace('RECOVERY_STARTED');
+      await sleep(1500);
+      if(!await canRecover()||!await reset()||!await canRecover()){trace('RECOVERY_BLOCKED');return outcome;}
+      trace('RECOVERY_RETRY');
+    }catch{trace('RECOVERY_BLOCKED');return outcome;}
+  }
+  return outcome;
+}
+
 async function main() {
   const manager = process.env.YOUTUBE_FAMILY_MANAGER_EMAIL?.trim().toLowerCase();
   const token = process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
@@ -960,14 +984,30 @@ async function main() {
             const ready=await prepareCancellationPage(page,manager,code=>console.log('YOUTUBE_FAMILY_CANCEL_'+code));
             outcome=ready?await cancelInvite(page,manager,job.email):failure('CANCEL_NAVIGATION_UNAVAILABLE');
           }else{
-            const ready=await prepareCancellationPage(page,manager,code=>console.log('YOUTUBE_FAMILY_INVITE_'+code));
-            if(!ready)outcome=failure('MANAGER_PAGE_UNAVAILABLE');
-            else if(job.action===undefined||job.action==='invite'){
-              // Progress is informational only: an unavailable status endpoint must
-              // never requeue or duplicate a Google invitation.
-              outcome=await invite(page,manager,job.email,async()=>{
-                try{await post('progress',{id:job.id,claim:job.claim,stage:'prepared'});}
-                catch{console.warn('YOUTUBE_FAMILY_INVITE_PROGRESS_UNAVAILABLE');}
+            if(job.action===undefined||job.action==='invite'){
+              const trace=code=>console.log('YOUTUBE_FAMILY_INVITE_'+code);
+              const canRecover=async()=>!stopped&&!draining&&!page.isClosed()&&
+                !(hosted&&manualHoldActive(manualFile))&&isFamilyTab(page)&&
+                trustedFamilyPage(page)&&await verifyManager(page,manager);
+              outcome=await runAdaptiveInvite({
+                prepare:()=>prepareCancellationPage(page,manager,trace),
+                send:()=>invite(page,manager,job.email,async()=>{
+                  try{await post('progress',{id:job.id,claim:job.claim,stage:'prepared'});}
+                  catch{console.warn('YOUTUBE_FAMILY_INVITE_PROGRESS_UNAVAILABLE');}
+                }),
+                canRecover,
+                reset:async()=>{
+                  // Reload only the verified manager's Family overview.
+                  // A security prompt or ambiguous dialog must be handled manually.
+                  if(await page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true}).count())return false;
+                  if(!await canRecover())return false;
+                  await page.goto(familyOverviewUrl(page),{waitUntil:'domcontentloaded',timeout:12000});
+                  if(!isFamilyOverview(page)||!await canRecover())return false;
+                  if(await page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true}).count())return false;
+                  const capacity=await readFamilyCapacity(page,manager);
+                  return Boolean(capacity&&capacity.free>0&&!capacity.emails.includes(job.email));
+                },
+                trace
               });
             }else outcome=failure('UNKNOWN_JOB_ACTION');
           }
@@ -999,4 +1039,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { inspectFamilyOverviewDom, inspectMemberCardsDom, classifyMemberDetail, inspectGroup, inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { runAdaptiveInvite, inspectFamilyOverviewDom, inspectMemberCardsDom, classifyMemberDetail, inspectGroup, inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
