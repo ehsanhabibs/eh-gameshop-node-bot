@@ -84,3 +84,12 @@ test('lookalike senders, balances, refund receipts and invalid amounts fail clos
  assert.equal(sms.amountToMinor('0'),null);
  assert.equal(sms.amountToMinor('45.001'),null);
 });
+
+test('simulation is isolated and covers both manual/auto ordering',()=>{
+ const out=sms.runPaymentSimulation('76G5CNQF',45);
+ assert.equal(out.amountMinor,4500);
+ assert.equal(Object.keys(out.checks).length,6);
+ assert.equal(Object.values(out.checks).every(Boolean),true);
+ assert.throws(()=>sms.runPaymentSimulation('bad',45),/valid test/);
+ assert.throws(()=>sms.runPaymentSimulation('76G5CNQF',0),/valid test/);
+});
