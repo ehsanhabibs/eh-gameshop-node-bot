@@ -1172,7 +1172,9 @@ function verifyWebAppInitData(initData) {
   const a=Buffer.from(calculated,"hex"), b=Buffer.from(hash,"hex"); if(a.length!==b.length||!crypto.timingSafeEqual(a,b)) return null;
   try { const user=JSON.parse(params.get("user")||"{}"); return user && user.id ? user : null; } catch { return null; }
 }
-const app=express(); app.use(express.json({limit:"5mb"}));
+const app=express();
+require("./lib/whatsapp-webhook").mount(app,express);
+app.use(express.json({limit:"5mb"}));
 // Authenticated API and HTML must not reuse an old role, catalogue, or checkout screen.
 app.use((req,res,next)=>{
  if(req.path.startsWith('/api/')||req.path==='/'||/\.html$/i.test(req.path)){
