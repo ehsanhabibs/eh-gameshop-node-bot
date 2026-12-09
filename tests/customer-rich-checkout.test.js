@@ -3,7 +3,14 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const checkout=require('../lib/customer-rich-checkout'),queue=require('../lib/restock-fulfillment'),domain=require('../lib/domain');
 test('customer rich menu has six product buttons in the requested order',()=>{
  assert.deepEqual(checkout.homeRows().map(r=>r.length),[3,3]);
- assert.deepEqual(checkout.products.map(p=>p[1]),['YouTube Premium','Spotify','Crunchyroll','Amazon Prime','Gemini Pro','Disney Plus']);
+ assert.deepEqual(checkout.products.map(p=>p[1]),['YouTube Premium','Spotify','Gemini AI','Amazon Prime','Crunchyroll','Disney Plus']);
+ assert.deepEqual(checkout.homeRows().map(row=>row.map(b=>b.text)),[['YouTube','Spotify','Gemini AI'],['Amazon','Crunchyroll','Disney+']]);
+ assert.deepEqual(checkout.homeRows().flat().map(b=>b.style),['danger','success','link','primary',null,'primary']);
+ const html=checkout.homeGrid();
+ assert.match(html,/^<table bordered compact>/);
+ assert.equal((html.match(/<tr>/g)||[]).length,2);
+ assert.equal((html.match(/<td align="center" valign="middle">/g)||[]).length,6);
+ assert.equal((html.match(/data="cc:product:/g)||[]).length,6);
  assert.equal(checkout.group({name:'Prime Video'}),'prime');
  assert.equal(checkout.catalogue([{id:'1',name:'Spotify',price:0},{id:'2',name:'Spotify',price:100,active:false}],'spotify').length,0);
 });
