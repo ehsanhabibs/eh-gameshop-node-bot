@@ -24,7 +24,7 @@ test("all menu screens use supported sizes and real navigation IDs",()=>{
   }
  }
  assert.match(screen("home",{creditAuthorized:false}).body.text,/DISABLED/);
- assert.match(screen("shop",{}).body.text,/not enabled/);
+ assert.match(screen("shop",{}).body.text,/not available/);
 });
 test("linked tester can navigate, duplicate event is suppressed, other senders and unknown actions are ignored",async()=>{
  const requests=[],logs=[];let now=t,linked=true;
@@ -54,4 +54,18 @@ test("lookup requires a unique active link and current membership, rechecks remo
  data.resellers[456]={...r};assert.equal(p.panelAccount(env.WHATSAPP_TEST_RECIPIENT),null);delete data.resellers[456];
  r.removedAt="2025-01-01";assert.equal(p.panelAccount(env.WHATSAPP_TEST_RECIPIENT),null);
  delete r.removedAt;r.createdAt="new";assert.equal(p.panelAccount(env.WHATSAPP_TEST_RECIPIENT),null);
+});
+
+test("read-only views display scoped statuses and balance; never expose credentials or modify state",()=>{
+ const createdAt="2024-01-01T00:00:00Z";
+ const phoneHash=crypto.createHmac("sha256",env.WHATSAPP_APP_SECRET).update("eh-whatsapp-link:"+env.WHATSAPP_TEST_RECIPIENT).digest("hex");
+ const r={active:true,createdAt,creditAuthorized:true,whatsappLink:{phoneHash,membershipCreatedAt:createdAt}};
+ const data={resellers:{123:r},orders:[{id:"EH-1",resellerId:"123",status:"Completed",password:"SECRET",createdAt:"2025-01-01"},{id:"OTHER",resellerId:"456",status:"Completed"},{id:"TEST",resellerId:"123",isTest:true}],youtubeRequests:[],ledger:[{resellerId:"123",debit:70,credit:20},{resellerId:"456",debit:99},{resellerId:"123",debit:90,isTest:true}]};
+ const before=JSON.stringify(data);const pilot=createLinkPilot({data,env,saveData:async()=>{throw Error("must not write");}});
+ const a=pilot.panelDetails(env.WHATSAPP_TEST_RECIPIENT);
+ assert.equal(a.due,50);assert.equal(a.orderCount,1);assert.deepEqual(a.recent,[{id:"EH-1",status:"Completed"}]);
+ const output=JSON.stringify(screen("orders",a))+JSON.stringify(screen("finance",a));
+ assert.ok(output.includes("EH-1"));assert.ok(output.includes("50.00"));assert.doesNotMatch(output,/SECRET|OTHER|TEST/);
+ assert.equal(JSON.stringify(data),before);
+ r.active=false;assert.equal(pilot.panelDetails(env.WHATSAPP_TEST_RECIPIENT),null);
 });
