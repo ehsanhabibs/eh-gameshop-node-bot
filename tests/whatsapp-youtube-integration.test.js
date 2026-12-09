@@ -8,7 +8,7 @@ function setup(){
  const r={active:true,createdAt:"membership",creditAuthorized:true,allowPersonalInvite:true,youtubeFamilyAuto:{enabled:true,since:t-1000},whatsappYoutubeAuto:{enabled:true,since:t-1000},whatsappFamilyAccess:{manager,eligibleEmails:[address],personal:true,commerceAuthorized:true}};
  const data={resellers:{123:r},youtubeFamilyManagers:[{email:manager,personalOwnerId:"123"},{email:"other@example.com"}],youtubeRequests:[],ledger:[],youtubeFamilyInvites:[]};
  let fail=false,price=25,progress=0;
- const engine=createSharedYoutubeInvite({data,saveData:async()=>{if(fail)throw Error("save");},getCatalog:()=>[{id:"yt",name:"YouTube",durationDays:30,whatsappCommerceApproved:true}],quote:()=>price,classifyOrder:o=>whatsappPolicy(data,o)?"Auto":"Manual",startOrderProgress:async()=>{progress++;},refreshNotice:async()=>{},now:()=>t,log:()=>{}});
+ const engine=createSharedYoutubeInvite({data,saveData:async()=>{if(fail)throw Error("save");},getCatalog:()=>[{id:"yt",name:"YouTube",durationDays:30}],quote:()=>price,classifyOrder:o=>whatsappPolicy(data,o)?"Auto":"Manual",startOrderProgress:async()=>{progress++;},refreshNotice:async()=>{},now:()=>t,log:()=>{}});
  const handler=createHandler({engine,identity:from=>from==="test"?identity:null,data,now:()=>t});
  return {data,r,engine,handler,fail:()=>fail=true,setPrice:x=>price=x,progress:()=>progress};
 }
@@ -44,9 +44,10 @@ test("verified outcome notification checks current linked identity and customer 
  assert.equal(await notify(opts),true);assert.equal(out[0].interactive.header.text,"✅ INVITATION SENT");assert.equal(await notify({...opts,identity:()=>null}),false);assert.equal(await notify({...opts,now:()=>t+86400000}),false);assert.equal(out.length,1);
 });
 
-test("catalogue does not invent rates or expose unapproved paid offers",()=>{
- const h=setup();const engine=createSharedYoutubeInvite({data:h.data,saveData:async()=>{},getCatalog:()=>[{id:"blocked",name:"YouTube",durationDays:30,price:20},{id:"unsupported",name:"YouTube",durationDays:90,whatsappCommerceApproved:true}],quote:()=>20,classifyOrder:()=>"Auto"});
- assert.deepEqual(engine.packages("123").map(p=>p.code),["personal"]);
+test("direct flow uses the same existing Telegram catalogue without a new product flag",()=>{
+ const h=setup();const engine=createSharedYoutubeInvite({data:h.data,saveData:async()=>{},getCatalog:()=>[{id:"existing",name:"YouTube Premium",active:true,price:20},{id:"later",name:"YouTube Other",price:99}],quote:(id,p)=>p.price,classifyOrder:()=>"Auto"});
+ assert.equal(engine.directPackage("123").code,"paid:existing");assert.equal(engine.directPackage("123").price,20);
+ h.r.whatsappYoutubeAuto.enabled=false;assert.equal(engine.directPackage("123"),null);
 });
 test("draft survives restart and inbound message stays single-use",async()=>{
  const h=setup();await h.handler.handle("yt:start",null,"test");
@@ -73,7 +74,7 @@ function realRunnerFixture(){
  let runner;
  try{process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;runner=require("../lib/youtube-family-invites").mount({app,bot,data,save:async()=>{},requireAdmin:()=>false,updateParent,notifyOwner:async()=>{},notifyWhatsapp:async(o,j)=>{notices.push({id:o.id,state:j.state});}});}
  finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}
- const engine=createSharedYoutubeInvite({data,saveData:async()=>{},getCatalog:()=>[{id:"yt",name:"YouTube",durationDays:30,whatsappCommerceApproved:true}],quote:()=>25,classifyOrder:runner.classifyOrder,startOrderProgress:runner.startOrderProgress,refreshNotice:runner.refreshNotice,log:()=>{}});
+ const engine=createSharedYoutubeInvite({data,saveData:async()=>{},getCatalog:()=>[{id:"yt",name:"YouTube",durationDays:30}],quote:()=>25,classifyOrder:runner.classifyOrder,startOrderProgress:runner.startOrderProgress,refreshNotice:runner.refreshNotice,log:()=>{}});
  async function post(action,account,body={},auth=token){
   let result,status=200;
   const res={headersSent:false,set:()=>res,status:n=>{status=n;return res;},sendStatus:n=>{status=n;res.headersSent=true;return res;},json:x=>{result=x;res.headersSent=true;return res;}};
@@ -124,4 +125,20 @@ test("direct reseller submission uses an existing shared manager's final free sl
  assert.equal(order.waManager,null);assert.equal(mgr.personalOwnerId,undefined);
  const res=await h.post("claim",mgr.email);assert.equal(res.status,200);assert.equal(res.result.job.email,address);
  const job=res.result.job;await h.post("result",mgr.email,{id:job.id,claim:job.claim,outcome:"sent"});assert.equal(order.status,"Completed");assert.equal(h.data.ledger.length,1);
+});
+
+test("both channels share the same order price and ledger schema",()=>{
+ const {createResellerYoutubeRecords}=require("../lib/shared-reseller-youtube-order");
+ const h=setup(),args={resellerId:"123",type:"family",emails:[address],unit:25,createdAt:new Date(t).toISOString()};
+ const tg=createResellerYoutubeRecords(h.data,args);
+ const wa=createResellerYoutubeRecords(h.data,{...args,source:"reseller_whatsapp",channelMeta:{waMembership:identity.membership,waInviteKey:"a".repeat(32)}});
+ for(const key of ["resellerId","customerId","product","packageName","unitPrice","price","status","type"])assert.equal(tg.order[key],wa.order[key]);
+ for(const key of ["type","debit","credit","balanceDelta","note"])assert.equal(tg.entry[key],wa.entry[key]);
+ assert.equal(wa.order.source,"reseller_whatsapp");assert.equal(tg.order.source,"reseller_telegram");
+});
+test("a cancelled historical invitation does not block an otherwise valid new submission",async()=>{
+ const h=setup();h.data.youtubeRequests.push({id:"old",type:"family",items:[{id:"old-item",email:address,status:"Completed"}]});
+ h.data.youtubeFamilyInvites.push({orderId:"old",itemId:"old-item",email:address,state:"cancelled"});
+ const {order}=await h.engine.submit(request("paid:yt","a".repeat(32),25));
+ assert.equal(order.price,25);assert.equal(h.data.ledger.length,1);
 });
