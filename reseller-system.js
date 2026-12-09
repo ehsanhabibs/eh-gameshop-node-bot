@@ -107,7 +107,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   }
   bot.__ehRefreshResellerAccess=refreshResellerAccess;
   bot.__ehNotifyResellerMembership=(id,kind,r)=>membership.send(bot.telegram,id,kind,r,domain.dueForReseller(data,id));
-  bot.action('eh:customer-home',async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||isAdmin(ctx)||access.panel(data.resellers?.[String(ctx.from.id)]))return;return customerMenu.sendHome((text,extra)=>ctx.reply(text,extra),{formerReseller:true,baseUrl:process.env.WEB_APP_URL});});
+  bot.action('eh:customer-home',async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||isAdmin(ctx)||access.panel(data.resellers?.[String(ctx.from.id)]))return;await customerMenu.sendHome((text,extra)=>ctx.reply(text,extra),{formerReseller:true,baseUrl:process.env.WEB_APP_URL});return bot.__ehCustomerRichHome?.(ctx);});
   async function editResellerRich(ctx,html,fallback='This Rich Message could not be updated.') {
     const messageId=ctx.callbackQuery?.message?.message_id;
     if(messageId){try{const sent=await ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:messageId,rich_message:{html}});homeMessageRefs.set(String(ctx.from.id),{chatId:ctx.chat.id,messageId:sent?.message_id||messageId});return sent;}catch(e){if(/message is not modified/i.test(e.message||'')){homeMessageRefs.set(String(ctx.from.id),{chatId:ctx.chat.id,messageId});return;}console.error('Reseller Rich Message edit failed:',e.message);}}
@@ -203,6 +203,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
     if(c){c.startedAt=c.startedAt||new Date().toISOString();c.lastSeen=new Date().toISOString();void persist();}
     try{
       await customerMenu.sendHome((text,extra)=>ctx.reply(text,extra),{formerReseller:!!r,baseUrl:process.env.WEB_APP_URL});
+      await bot.__ehCustomerRichHome?.(ctx);
       console.info('ROLE_KEYBOARD_SENT',JSON.stringify({source:'start',role,registeredReseller:!!r}));
     }catch(e){console.error('ROLE_KEYBOARD_SEND_FAILED',e.message);await ctx.reply('Customer menu could not be refreshed. Please reopen /start.');}
     await updateResellerCommands(id,r);
