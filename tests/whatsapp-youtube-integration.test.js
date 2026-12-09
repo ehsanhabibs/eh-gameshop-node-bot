@@ -26,7 +26,7 @@ test("authorized paid package uses actual quote and single existing SALE_DUE row
  await h.engine.submit(req);assert.equal(h.data.ledger.length,1);h.r.creditAuthorized=false;assert.equal(whatsappPolicy(h.data,x.order),null);
 });
 test("unverified access, invalid recipient and database error cannot create a charge",async()=>{
- for(const mutate of [h=>delete h.r.whatsappFamilyAccess,h=>h.r.whatsappFamilyAccess.eligibleEmails=[],h=>h.fail(),h=>h.r.active=false]){
+ for(const mutate of [h=>{h.r.allowPersonalInvite=false;},h=>{delete h.data.youtubeFamilyManagers[0].personalOwnerId;},h=>h.fail(),h=>h.r.active=false]){
  const h=setup();mutate(h);await assert.rejects(h.engine.submit(request()));assert.equal(h.data.youtubeRequests.length,0);assert.equal(h.data.ledger.length,0);}
 });
 test("WhatsApp package and email confirmation invoke the shared engine only once",async()=>{
