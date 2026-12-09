@@ -70,7 +70,14 @@ test('Reseller product colors/icons and checkout button text follow the latest r
 
 test('YouTube Family and Individual email submit no longer hit undefined money helper and preserve Back navigation',()=>{
   assert.match(source,/function money\(value\)/);
-  assert.match(source,/unitPrice:unit/);
+  const sharedYoutubeSource=fs.readFileSync(nodePath('lib/shared-reseller-youtube-order.js'),'utf8');
+  assert.match(source,/sharedYoutube\.createResellerYoutubeRecords\(data,/);
+  assert.match(sharedYoutubeSource,/unitPrice:unit/);
+  const {createResellerYoutubeRecords}=require('../lib/shared-reseller-youtube-order');
+  const records=createResellerYoutubeRecords({resellers:{'123':{active:true,creditAuthorized:true,name:'Test'}}},{resellerId:'123',type:'family',emails:['a@example.com','b@example.com'],unit:70});
+  assert.equal(records.order.unitPrice,70);
+  assert.equal(records.order.price,140);
+  assert.equal(records.entry.debit,140);
   const {resellerOrderNotice}=require('../lib/reseller-order-notice');
   const notice=resellerOrderNotice({id:'YT-test',type:'family',unitPrice:70,price:140,items:[{email:'a@example.com',status:'Pending Review'},{email:'b@example.com',status:'Pending Review'}]});
   assert.match(notice,/৳70 each/);
