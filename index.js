@@ -2032,6 +2032,13 @@ async function startApplication() {
     console.info('LEGACY_RESTOCK_VERIFIED_20261207',JSON.stringify(recovered));
   } catch(e) { console.error('Legacy restock verification failed:',e.message); }
   await youtubeFamilyInvites.initialize().catch(() => console.error('YOUTUBE_FAMILY_MANAGER_NOT_SAVED'));
+  await require('./lib/youtube-individual-recovery').recoverOnStartup({
+    data,save:saveData,notifyAdmins:async ids=>{
+      for(const adminId of ADMIN_IDS)try{
+        await bot.telegram.sendMessage(Number(adminId),'YouTube Individual: '+ids.length+' processing order(s) need result verification after restart. Use /yt_individual_queue. No automatic refund was made.');
+      }catch(e){console.error('Individual recovery notice failed:',e.message);}
+    }
+  }).catch(e=>console.error('Individual recovery failed:',e.message));
   if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));
   bot.launch().catch(e => console.error("Telegram bot launch failed:", e.message));
