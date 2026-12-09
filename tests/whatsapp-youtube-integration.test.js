@@ -170,3 +170,29 @@ test("definite media rejection falls back to a native text header",async()=>{
  const opts={order,job:{state:"sent"},identity:()=>identity,env:{WHATSAPP_PHONE_NUMBER_ID:"1234567890",WHATSAPP_TEST_RECIPIENT:"8801700000000",WHATSAPP_ACCESS_TOKEN:"fake",WHATSAPP_MEDIA_HEADER:"1"},now:()=>t,fetcher:async(u,o)=>{out.push(JSON.parse(o.body));return out.length===1?{ok:false,status:400,json:async()=>({error:{code:131053}})}:{ok:true,json:async()=>({messages:[{id:"mock"}]})};},log:()=>{}};
  assert.equal(await notify(opts),true);assert.equal(out.length,2);assert.equal(out[0].interactive.header.type,"image");assert.equal(out[1].interactive.header.text,"✅ INVITATION SENT");
 });
+
+test("cancellation status does not present an old completed invitation as delivered",async()=>{
+ const h=realRunnerFixture(),{order}=await h.engine.submit({...request("paid:yt","a".repeat(32),25),identity:h.id});
+ const {result:{job}}=await h.post("claim","production@example.com");
+ await h.post("result","production@example.com",{id:job.id,claim:job.claim,outcome:"sent"});
+ const stored=h.data.youtubeFamilyInvites.find(j=>j.id===job.id);
+ for(const [state,label] of [["cancel_queued","CANCELLATION PROCESSING"],["cancelling","CANCELLATION PROCESSING"],["cancel_review","CANCELLATION UNCONFIRMED"],["cancelled","INVITATION CANCELLED"]]){
+  stored.state=state;const row=h.engine.status(h.id,order.id)[0];assert.equal(row.status,label);assert.equal(row.phase,null);
+ }
+ stored.state="sent";stored.cancelReason="CHECK_GOOGLE_FAMILY";
+ assert.equal(h.engine.status(h.id,order.id)[0].status,"CANCELLATION NOT CONFIRMED");
+ assert.equal(h.engine.status(h.id,order.id)[0].phase,null);
+});
+test("cancellation notification distinguishes verified release from uncertain cancellation",async()=>{
+ const out=[],order={id:"YT-cancel-test",resellerId:"123",waMembership:identity.membership,createdAt:new Date(t).toISOString()};
+ const opts={order,event:"cancel",identity:()=>identity,env:{WHATSAPP_PHONE_NUMBER_ID:"1234567890",WHATSAPP_TEST_RECIPIENT:"8801700000000",WHATSAPP_ACCESS_TOKEN:"fake"},now:()=>t,fetcher:async(u,o)=>{out.push(JSON.parse(o.body));return {ok:true,json:async()=>({messages:[{id:"mock"}]})};},log:()=>{}};
+ for(const state of ["cancel_review","cancelled","sent"])assert.equal(await notify({...opts,job:{state}}),true);
+ assert.equal(out[0].interactive.header.text,"CANCELLATION UNCONFIRMED");assert.match(out[0].interactive.body.text,/remains reserved/);
+ assert.equal(out[1].interactive.header.text,"INVITATION CANCELLED");assert.match(out[1].interactive.body.text,/slot is released/);
+ assert.equal(out[2].interactive.header.text,"CANCELLATION NOT CONFIRMED");
+});
+test("progress card has an inline code reference and compact footer",()=>{
+ const {progressCard}=require("../lib/whatsapp-invite-progress");const card=progressCard("YT1234","waiting");
+ assert.ok(card.body.text.includes(String.fromCharCode(96)+"YT1234"+String.fromCharCode(96)));
+ assert.ok(card.body.text.includes("⚙︎"));assert.ok(!card.body.text.includes("🤖"));assert.equal(card.footer.text,"ᴇʜ ɢᴀᴍᴇꜱʜᴏᴘ • ᴀᴜᴛᴏ ᴅᴇʟɪᴠᴇʀʏ");
+});

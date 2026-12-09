@@ -1177,7 +1177,8 @@ function verifyWebAppInitData(initData) {
 const app=express();
 const whatsappYoutubeEngine=require("./lib/shared-youtube-invite-engine").createSharedYoutubeInvite({data,saveData,getCatalog:()=>resellerProductCatalog(),quote:(id,p)=>tierPrice(data.resellers[id],p.name,Number(p.price||stockPrices[p.name]||0)),classifyOrder:o=>youtubeFamilyInvites.classifyOrder(o),startOrderProgress:o=>youtubeFamilyInvites.startOrderProgress(o),refreshNotice:o=>youtubeFamilyInvites.refreshNotice(o),notifyAdmin:notifyYoutubeResellerAdmins});
 const whatsappYoutube=require("./lib/whatsapp-youtube-invite-handler").createHandler({engine:whatsappYoutubeEngine,identity:whatsappLinkPilot.youtubeIdentity,data,saveData});
-require("./lib/whatsapp-webhook").mount(app,express,{linkPilot:whatsappLinkPilot,youtube:whatsappYoutube});
+const whatsappPayment=require("./lib/whatsapp-due-payment").createPayment({data,identity:whatsappLinkPilot.youtubeIdentity,submit:submitSharedDuePayment,dueFor:id=>domain.dueForReseller(data,id),saveData});
+require("./lib/whatsapp-webhook").mount(app,express,{linkPilot:whatsappLinkPilot,youtube:whatsappYoutube,payment:whatsappPayment});
 app.use(express.json({limit:"5mb"}));
 // Authenticated API and HTML must not reuse an old role, catalogue, or checkout screen.
 app.use((req,res,next)=>{
@@ -1196,7 +1197,7 @@ const handleCrunchyrollText = crunchyrollStock.mount({
 const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
   app, bot, data, requireAdmin, save: () => saveData({ strict: true }),
   updateParent: updateYoutubeParentStatus, notifyOwner: notifyYoutubeRequestOwner,
-  notifyWhatsapp: (order,job)=>require('./lib/whatsapp-youtube-notify').notify({order,job,identity:whatsappLinkPilot.youtubeIdentity}),
+  notifyWhatsapp: (order,job,event)=>require('./lib/whatsapp-youtube-notify').notify({order,job,event,identity:whatsappLinkPilot.youtubeIdentity}),
   notifyWhatsappProgress: (order,job,phase)=>require('./lib/whatsapp-youtube-notify').notifyProgress({order,job,phase,identity:whatsappLinkPilot.youtubeIdentity})
 });
 function webhookTokenMatches(req){
@@ -1993,6 +1994,7 @@ async function startApplication() {
   runTicketHoldChecks().catch(e => console.error("Initial ticket reminder:", e.message));
   await stockBecameAvailable();
   setInterval(()=>stockBecameAvailable().catch(e=>console.error('Scheduled pending reseller stock check:',e.message)),30*1000);
+  setInterval(()=>whatsappPayment.notifyResults().catch(()=>console.warn('WHATSAPP_PAYMENT_NOTICE_CHECK_FAILED')),5000);
   setInterval(()=>checkDueReviewWindows().catch(e=>console.error('Due review window check:',e.message)),1000);
   runResellerSlaChecks().catch(e => console.error("Initial reseller SLA check:", e.message));
   setInterval(()=>runResellerSlaChecks().catch(e=>console.error("Reseller SLA check:",e.message)),60*1000);
