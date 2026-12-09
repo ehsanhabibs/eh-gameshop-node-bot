@@ -21,8 +21,8 @@ test("signature uses original bytes and rejects missing or mismatched secrets",(
  assert.equal(verifySignature(raw,undefined,secret),false);
  assert.equal(verifySignature({},sig,secret),false);
 });
-test("mount registers both diagnostic routes",()=>{
+test("mount registers both webhook methods and both public branding routes",()=>{
  const routes=[];const app={get:(p)=>routes.push(["GET",p]),post:(p)=>routes.push(["POST",p])};
  mount(app,{raw:()=>()=>{}});
- assert.deepEqual(routes,[["GET","/whatsapp/reseller-banner.png"],["GET","/webhook/whatsapp"],["POST","/webhook/whatsapp"]]);
+ assert.deepEqual(routes,[["GET","/whatsapp/reseller-banner.png"],["GET","/whatsapp/invite-success.png"],["GET","/webhook/whatsapp"],["POST","/webhook/whatsapp"]]);
 });
