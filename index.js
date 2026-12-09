@@ -513,6 +513,40 @@ bot.use(async (ctx, next) => {
   return next();
 });
 const STOCK_PRODUCTS = ["Prime", "YouTube", "VPN", "Crunchyroll"];
+// Credential-free individual status and queue; existing order creation and billing remain authoritative.
+const ytIndividualQueue = require('./lib/youtube-individual-queue');
+bot.command('yt_individual', async ctx => {
+  if (ctx.chat?.type !== 'private') return ctx.reply('Please use this command in a private chat.');
+  const requests = ytIndividualQueue.ownerRequests(data.youtubeRequests, ctx.from?.id);
+  if (!requests.length) return ctx.reply('No Individual requests found. Use the existing order menu to place a request.');
+  const queue = ytIndividualQueue.individualQueue(data.youtubeRequests);
+  const lines = requests.slice(0, 10).map(p => {
+    const itemLines = (p.items || []).map(it => {
+      const q = queue.find(x => x.requestId === String(p.id) && x.itemId === String(it.id));
+      return String(it.status || 'Pending Review') + (q?.queuePosition ? ' · Queue #' + q.queuePosition : '');
+    });
+    return String(p.id) + ' — ' + itemLines.join(', ');
+  });
+  return ctx.reply(['YOUTUBE INDIVIDUAL · YOUR REQUESTS', '', ...lines,
+    '', 'Queue positions are estimates. Complete Google sign-in and payment only on official Google/YouTube screens. Never send passwords, OTPs or backup codes to this bot.'].join('\n'));
+});
+bot.command('yt_individual_queue', async ctx => {
+  if (ctx.chat?.type !== 'private' || !await requireAdmin(ctx)) return;
+  const queue = ytIndividualQueue.individualQueue(data.youtubeRequests);
+  const rawPage = Number(String(ctx.message?.text || '').trim().split(/\s+/)[1] || 1);
+  const pages = Math.max(1, Math.ceil(queue.length / 10));
+  const page = Number.isSafeInteger(rawPage) ? Math.min(pages, Math.max(1, rawPage)) : 1;
+  const visible = queue.slice((page - 1) * 10, page * 10);
+  const lines = visible.map(x => x.requestId + ' · ' + x.status +
+    (x.queuePosition ? ' · #' + x.queuePosition : '') + (x.needsReview ? ' · REVIEW REQUIRED' : ''));
+  const buttons = visible.filter(x => /^(YT\d{4,10}|YT(?:P)?-[A-Za-z0-9-]+)$/.test(x.requestId) && ('ytadm:notice:' + x.requestId).length <= 64)
+    .map(x => [{text:'OPEN ' + x.requestId, callback_data:'ytadm:notice:' + x.requestId}]);
+  return ctx.reply(['YOUTUBE INDIVIDUAL · QUEUE', 'Open: ' + queue.length + ' | Review: ' + queue.filter(x=>x.needsReview).length,
+    'Page ' + page + '/' + pages, '', ...(lines.length ? lines : ['No open Individual requests.']),
+    '', 'Review flags do not change order status or issue refunds. Next page: /yt_individual_queue ' + Math.min(pages,page+1)].join('\n'),
+    {reply_markup:{inline_keyboard:buttons}});
+});
+
 bot.command("cancel", async ctx => { stockFlows.delete(ctx.from.id); return ctx.reply("✅ Current input step cancelled. You can choose another menu or start again.", stockMenu()); });
 bot.action('stock_cancel_flow',async ctx=>{await ctx.answerCbQuery('Cancelled');if(!await requireAdmin(ctx))return;stockFlows.delete(ctx.from.id);return showStockRichScreen(ctx,'<h2>❌ STOCK INPUT CANCELLED</h2><p>No Stock information was saved.</p><tg-button-row><tg-button type="callback_data" style="primary" data="stock_menu">BACK TO STOCK CENTER</tg-button></tg-button-row>');});
 
