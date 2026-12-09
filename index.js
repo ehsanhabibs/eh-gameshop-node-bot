@@ -1196,7 +1196,8 @@ const handleCrunchyrollText = crunchyrollStock.mount({
 const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
   app, bot, data, requireAdmin, save: () => saveData({ strict: true }),
   updateParent: updateYoutubeParentStatus, notifyOwner: notifyYoutubeRequestOwner,
-  notifyWhatsapp: (order,job)=>require('./lib/whatsapp-youtube-notify').notify({order,job,identity:whatsappLinkPilot.youtubeIdentity})
+  notifyWhatsapp: (order,job)=>require('./lib/whatsapp-youtube-notify').notify({order,job,identity:whatsappLinkPilot.youtubeIdentity}),
+  notifyWhatsappProgress: (order,job,phase)=>require('./lib/whatsapp-youtube-notify').notifyProgress({order,job,phase,identity:whatsappLinkPilot.youtubeIdentity})
 });
 function webhookTokenMatches(req){
  const expected=String(process.env.SMS_WEBHOOK_SECRET||'');if(!expected)return false;
