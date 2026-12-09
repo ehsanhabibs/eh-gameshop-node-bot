@@ -41,7 +41,7 @@ test("verified outcome notification checks current linked identity and customer 
  const h=setup(),{order}=await h.engine.submit(request()),out=[];
  const env={WHATSAPP_PHONE_NUMBER_ID:"1234567890",WHATSAPP_TEST_RECIPIENT:"8801700000000",WHATSAPP_ACCESS_TOKEN:"fake"};
  const opts={order,job:{state:"sent"},identity:()=>identity,env,now:()=>t,fetcher:async(u,o)=>{out.push(JSON.parse(o.body));return {ok:true,json:async()=>({messages:[{id:"mock"}]})};},log:()=>{}};
- assert.equal(await notify(opts),true);assert.equal(out[0].interactive.header.text,"INVITATION SENT");assert.equal(await notify({...opts,identity:()=>null}),false);assert.equal(await notify({...opts,now:()=>t+86400000}),false);assert.equal(out.length,1);
+ assert.equal(await notify(opts),true);assert.equal(out[0].interactive.header.text,"✅ INVITATION SENT");assert.equal(await notify({...opts,identity:()=>null}),false);assert.equal(await notify({...opts,now:()=>t+86400000}),false);assert.equal(out.length,1);
 });
 
 test("catalogue does not invent rates or expose unapproved paid offers",()=>{
