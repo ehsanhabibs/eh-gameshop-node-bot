@@ -28,3 +28,18 @@ test('queue does not expose email or secrets',()=>{
   const [row]=individualQueue([r],now);
   assert.equal(row.email,undefined);assert.equal(row.password,undefined);
 });
+
+test('funding uses existing quoted reseller rate and exactly one sale-due entry',()=>{
+  const {fundingStatus}=require('../lib/youtube-individual-queue');
+  const order={...req('R','Pending Review',0),resellerId:'1',source:'reseller_telegram',unitPrice:75,price:75};
+  const data={resellers:{'1':{active:true,creditAuthorized:true}},ledger:[{orderId:'R',resellerId:'1',type:'SALE_DUE',debit:75,credit:0}]};
+  assert.equal(fundingStatus(data,order),'CREDIT_DUE_RECORDED');
+  assert.equal(individualQueue([order],now,data)[0].queuePosition,1);
+  assert.equal(fundingStatus(data,{...order,price:180}),'RATE_REVIEW');
+  data.ledger.push({...data.ledger[0]});
+  assert.equal(fundingStatus(data,order),'LEDGER_REVIEW');
+  assert.equal(individualQueue([order],now,data)[0].queuePosition,null);
+  assert.equal(fundingStatus(data,{...req('C','Pending Review',0),paymentStatus:'Verified'}),'PAYMENT_LINK_REQUIRED');
+  data.resellers['1'].creditAuthorized=false;
+  assert.equal(fundingStatus(data,order),'CREDIT_NOT_AUTHORIZED');
+});
