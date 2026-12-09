@@ -5,7 +5,7 @@ const {createHandler}=require("../lib/whatsapp-youtube-invite-handler");
 const {notify}=require("../lib/whatsapp-youtube-notify");
 const t=1700000000000,identity={id:"123",membership:"membership"},address="member@example.com",manager="manager@example.com";
 function setup(){
- const r={active:true,createdAt:"membership",creditAuthorized:true,allowPersonalInvite:true,youtubeFamilyAuto:{enabled:true,since:t-1000},whatsappFamilyAccess:{manager,eligibleEmails:[address],personal:true,commerceAuthorized:true}};
+ const r={active:true,createdAt:"membership",creditAuthorized:true,allowPersonalInvite:true,youtubeFamilyAuto:{enabled:true,since:t-1000},whatsappYoutubeAuto:{enabled:true,since:t-1000},whatsappFamilyAccess:{manager,eligibleEmails:[address],personal:true,commerceAuthorized:true}};
  const data={resellers:{123:r},youtubeFamilyManagers:[{email:manager,personalOwnerId:"123"},{email:"other@example.com"}],youtubeRequests:[],ledger:[],youtubeFamilyInvites:[]};
  let fail=false,price=25,progress=0;
  const engine=createSharedYoutubeInvite({data,saveData:async()=>{if(fail)throw Error("save");},getCatalog:()=>[{id:"yt",name:"YouTube",durationDays:30,whatsappCommerceApproved:true}],quote:()=>price,classifyOrder:o=>whatsappPolicy(data,o)?"Auto":"Manual",startOrderProgress:async()=>{progress++;},refreshNotice:async()=>{},now:()=>t,log:()=>{}});
@@ -29,36 +29,43 @@ test("unverified access, invalid recipient and database error cannot create a ch
  for(const mutate of [h=>{h.r.allowPersonalInvite=false;},h=>{delete h.data.youtubeFamilyManagers[0].personalOwnerId;},h=>h.fail(),h=>h.r.active=false]){
  const h=setup();mutate(h);await assert.rejects(h.engine.submit(request()));assert.equal(h.data.youtubeRequests.length,0);assert.equal(h.data.ledger.length,0);}
 });
-test("WhatsApp package and email confirmation invoke the shared engine only once",async()=>{
- const h=setup(),menu=await h.handler.handle("yt:start",null,"test"),pick=menu.action.sections[0].rows[1].id.slice(5);
- await h.handler.handle(pick,null,"test");const preview=await h.handler.handle(null,address,"test");assert.equal(h.data.youtubeRequests.length,0);
- const confirm=preview.action.buttons[0].reply.id.slice(5);const out=await h.handler.handle(confirm,null,"test");assert.match(out.header.text,/REQUEST SUBMITTED/);await h.handler.handle(confirm,null,"test");assert.equal(h.data.youtubeRequests.length,1);
+test("WhatsApp opens email entry directly and submitting once creates one order",async()=>{
+ const h=setup(),menu=await h.handler.handle("yt:start",null,"test");
+ assert.equal(menu.header.text,"YOUTUBE FAMILY INVITE");assert.match(menu.body.text,/25\.00/);
+ assert.equal(h.data.youtubeRequests.length,0);
+ const out=await h.handler.handle(null,address,"test",{id:"msg-1",timestamp:t});assert.match(out.header.text,/INVITATION SUBMITTED/);
+ await h.handler.handle("yt:start",null,"test");
+ await h.handler.handle(null,address,"test",{id:"msg-1",timestamp:t});assert.equal(h.data.youtubeRequests.length,1);assert.equal(h.data.ledger.length,1);
 });
 test("verified outcome notification checks current linked identity and customer service window",async()=>{
  const h=setup(),{order}=await h.engine.submit(request()),out=[];
  const env={WHATSAPP_PHONE_NUMBER_ID:"1234567890",WHATSAPP_TEST_RECIPIENT:"8801700000000",WHATSAPP_ACCESS_TOKEN:"fake"};
  const opts={order,job:{state:"sent"},identity:()=>identity,env,now:()=>t,fetcher:async(u,o)=>{out.push(JSON.parse(o.body));return {ok:true,json:async()=>({messages:[{id:"mock"}]})};},log:()=>{}};
- assert.equal(await notify(opts),true);assert.equal(out[0].interactive.header.text,"INVITATION SENT");assert.equal(await notify({...opts,identity:()=>null}),false);assert.equal(await notify({...opts,now:()=>t+86400000}),false);assert.equal(out.length,1);
+ assert.equal(await notify(opts),true);assert.equal(out[0].interactive.header.text,"✅ INVITATION SENT");assert.equal(await notify({...opts,identity:()=>null}),false);assert.equal(await notify({...opts,now:()=>t+86400000}),false);assert.equal(out.length,1);
 });
 
 test("catalogue does not invent rates or expose unapproved paid offers",()=>{
  const h=setup();const engine=createSharedYoutubeInvite({data:h.data,saveData:async()=>{},getCatalog:()=>[{id:"blocked",name:"YouTube",durationDays:30,price:20},{id:"unsupported",name:"YouTube",durationDays:90,whatsappCommerceApproved:true}],quote:()=>20,classifyOrder:()=>"Auto"});
  assert.deepEqual(engine.packages("123").map(p=>p.code),["personal"]);
 });
-test("draft survives handler restart and confirmation nonce stays single-use",async()=>{
- const h=setup(),menu=await h.handler.handle("yt:start",null,"test");
- await h.handler.handle(menu.action.sections[0].rows[1].id.slice(5),null,"test");
- const preview=await h.handler.handle(null,address,"test");
+test("draft survives restart and inbound message stays single-use",async()=>{
+ const h=setup();await h.handler.handle("yt:start",null,"test");
  const next=createHandler({engine:h.engine,data:h.data,identity:from=>from==="test"?identity:null,now:()=>t});
- await next.handle(preview.action.buttons[0].reply.id.slice(5),null,"test");
- assert.equal(h.data.youtubeRequests.length,1);
- await next.handle(preview.action.buttons[0].reply.id.slice(5),null,"test");
- assert.equal(h.data.youtubeRequests.length,1);
+ const meta={id:"unique-inbound",timestamp:t};
+ await next.handle(null,address,"test",meta);assert.equal(h.data.youtubeRequests.length,1);
+ await next.handle("yt:start",null,"test");await next.handle(null,address,"test",meta);assert.equal(h.data.youtubeRequests.length,1);
+});
+test("WhatsApp channel permission is independent of Telegram and never binds a manager",async()=>{
+ const h=setup();h.r.allowPersonalInvite=false;h.r.youtubeFamilyAuto.enabled=false;
+ assert.equal(h.engine.directPackage("123").code,"paid:yt");
+ const {order}=await h.engine.submit(request("paid:yt","a".repeat(32),25));
+ assert.equal(order.waManager,null);assert.equal(managerAllowed(order,h.data.youtubeFamilyManagers[1],whatsappPolicy(h.data,order)),true);
+ h.r.whatsappYoutubeAuto.enabled=false;assert.equal(h.engine.directPackage("123"),null);assert.equal(whatsappPolicy(h.data,order),null);
 });
 function realRunnerFixture(){
  const token="test-worker-token-"+"x".repeat(40),old=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
  const now=Date.now(),id={id:"123",membership:"2025-01-01T00:00:00.000Z"};
- const data={resellers:{123:{active:true,createdAt:id.membership,creditAuthorized:true,allowPersonalInvite:true,youtubeFamilyAuto:{enabled:true,since:now-10000,adminChatId:99}}},youtubeFamilyManagers:[{email:manager,initialUsed:0,personalOwnerId:"123"},{email:"production@example.com",initialUsed:0}],youtubeRequests:[],ledger:[],youtubeFamilyInvites:[]};
+ const data={resellers:{123:{active:true,createdAt:id.membership,creditAuthorized:true,allowPersonalInvite:true,youtubeFamilyAuto:{enabled:true,since:now-10000,adminChatId:99},whatsappYoutubeAuto:{enabled:true,since:now-10000,adminChatId:99}}},youtubeFamilyManagers:[{email:manager,initialUsed:0,personalOwnerId:"123"},{email:"production@example.com",initialUsed:0}],youtubeRequests:[],ledger:[],youtubeFamilyInvites:[]};
  const routes=new Map(),notices=[];
  const app={post:(p,fn)=>routes.set(p,fn)};
  const bot={command:()=>{},telegram:{sendMessage:async()=>({})}};
@@ -108,4 +115,13 @@ test("actual EH logo renders to a PNG media header without SVG fonts",async()=>{
  const sharp=require("sharp"),{renderBanner}=require("../lib/whatsapp-brand-banner");
  const output=await renderBanner(),meta=await sharp(output).metadata();
  assert.equal(meta.format,"png");assert.equal(meta.width,960);assert.equal(meta.height,480);
+});
+
+test("direct reseller submission uses an existing shared manager's final free slot",async()=>{
+ const h=realRunnerFixture(),mgr=h.data.youtubeFamilyManagers[1];mgr.initialUsed=4;
+ h.data.resellers["123"].youtubeFamilyAuto.enabled=false;
+ const {order}=await h.engine.submit({...request("paid:yt","a".repeat(32),25),identity:h.id});
+ assert.equal(order.waManager,null);assert.equal(mgr.personalOwnerId,undefined);
+ const res=await h.post("claim",mgr.email);assert.equal(res.status,200);assert.equal(res.result.job.email,address);
+ const job=res.result.job;await h.post("result",mgr.email,{id:job.id,claim:job.claim,outcome:"sent"});assert.equal(order.status,"Completed");assert.equal(h.data.ledger.length,1);
 });
