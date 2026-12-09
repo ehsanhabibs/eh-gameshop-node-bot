@@ -33,7 +33,7 @@ test("WhatsApp opens email entry directly and submitting once creates one order"
  const h=setup(),menu=await h.handler.handle("yt:start",null,"test");
  assert.equal(menu.header.text,"YOUTUBE FAMILY INVITE");assert.match(menu.body.text,/25\.00/);
  assert.equal(h.data.youtubeRequests.length,0);
- const out=await h.handler.handle(null,address,"test",{id:"msg-1",timestamp:t});assert.match(out.header.text,/INVITATION SUBMITTED/);
+ const out=await h.handler.handle(null,address,"test",{id:"msg-1",timestamp:t});assert.match(out.header.text,/INVITATION PROCESSING/);assert.match(out.body.text,/25%/);
  await h.handler.handle("yt:start",null,"test");
  await h.handler.handle(null,address,"test",{id:"msg-1",timestamp:t});assert.equal(h.data.youtubeRequests.length,1);assert.equal(h.data.ledger.length,1);
 });
@@ -141,4 +141,32 @@ test("a cancelled historical invitation does not block an otherwise valid new su
  h.data.youtubeFamilyInvites.push({orderId:"old",itemId:"old-item",email:address,state:"cancelled"});
  const {order}=await h.engine.submit(request("paid:yt","a".repeat(32),25));
  assert.equal(order.price,25);assert.equal(h.data.ledger.length,1);
+});
+
+test("progress cards reflect real milestones and media does not contain private details",async()=>{
+ const {progressCard}=require("../lib/whatsapp-invite-progress");
+ for(const [phase,pct] of [["waiting",25],["queued",50],["sending",50],["prepared",75],["sent",100]]){
+  const card=progressCard("YT1234",phase,{media:true});assert.match(card.body.text,new RegExp(pct+"%"));assert.equal(card.header.type,phase==="sent"?"image":"text");
+  assert.equal(card.action.buttons.length,2);
+  if(phase!=="sent")assert.doesNotMatch(card.body.text,/Invitation sent successfully/);
+ }
+ const sharp=require("sharp"),{renderSuccessBanner}=require("../lib/whatsapp-brand-banner");
+ const meta=await sharp(await renderSuccessBanner()).metadata();assert.equal(meta.format,"png");assert.equal(meta.width,960);assert.equal(meta.height,480);
+});
+test("prepared notification is gated by accepted initial card and emitted at most once before the final result",async()=>{
+ const {notifyProgress,initialAccepted,notify}=require("../lib/whatsapp-youtube-notify");
+ const order={id:"YT-progress-test",resellerId:"123",waMembership:identity.membership,createdAt:new Date(t).toISOString(),status:"In Progress"};
+ const out=[],opts={order,identity:()=>identity,env:{WHATSAPP_PHONE_NUMBER_ID:"1234567890",WHATSAPP_TEST_RECIPIENT:"8801700000000",WHATSAPP_ACCESS_TOKEN:"fake",WHATSAPP_MEDIA_HEADER:"1"},now:()=>t,fetcher:async(u,o)=>{out.push(JSON.parse(o.body));return {ok:true,json:async()=>({messages:[{id:"mock"}]})};},log:()=>{}};
+ const progress={...opts,job:{state:"sending",preparedAt:t},phase:"prepared"};
+ assert.equal(await notifyProgress(progress),false);initialAccepted(order.id,t);
+ assert.equal(await notifyProgress(progress),true);assert.equal(await notifyProgress(progress),false);
+ assert.equal(await notify({...opts,job:{state:"sent"}}),true);
+ assert.equal(await notifyProgress(progress),false);assert.equal(out.length,2);
+ assert.match(out[0].interactive.body.text,/75%/);assert.match(out[1].interactive.body.text,/100%/);assert.equal(out[1].interactive.header.type,"image");
+});
+test("definite media rejection falls back to a native text header",async()=>{
+ const {notify}=require("../lib/whatsapp-youtube-notify");const out=[];
+ const order={id:"YT-media-test",resellerId:"123",waMembership:identity.membership,createdAt:new Date(t).toISOString()};
+ const opts={order,job:{state:"sent"},identity:()=>identity,env:{WHATSAPP_PHONE_NUMBER_ID:"1234567890",WHATSAPP_TEST_RECIPIENT:"8801700000000",WHATSAPP_ACCESS_TOKEN:"fake",WHATSAPP_MEDIA_HEADER:"1"},now:()=>t,fetcher:async(u,o)=>{out.push(JSON.parse(o.body));return out.length===1?{ok:false,status:400,json:async()=>({error:{code:131053}})}:{ok:true,json:async()=>({messages:[{id:"mock"}]})};},log:()=>{}};
+ assert.equal(await notify(opts),true);assert.equal(out.length,2);assert.equal(out[0].interactive.header.type,"image");assert.equal(out[1].interactive.header.text,"✅ INVITATION SENT");
 });
