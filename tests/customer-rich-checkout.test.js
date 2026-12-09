@@ -1,0 +1,36 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const checkout=require('../lib/customer-rich-checkout'),queue=require('../lib/restock-fulfillment'),domain=require('../lib/domain');
+test('customer rich menu has six product buttons in the requested order',()=>{
+ assert.deepEqual(checkout.homeRows().map(r=>r.length),[3,3]);
+ assert.deepEqual(checkout.products.map(p=>p[1]),['YouTube Premium','Spotify','Crunchyroll','Amazon Prime','Gemini Pro','Disney Plus']);
+ assert.equal(checkout.group({name:'Prime Video'}),'prime');
+ assert.equal(checkout.catalogue([{id:'1',name:'Spotify',price:0},{id:'2',name:'Spotify',price:100,active:false}],'spotify').length,0);
+});
+test('native checkout validates ownership, price, duplicate tap, and transaction format',async()=>{
+ const previous=process.env.BKASH_NUMBER;process.env.BKASH_NUMBER='01234567890';
+ try{
+ const data={resellers:{},orders:[]};let middleware,creates=0,submits=0,log=[];
+ let catalogue=[{id:'prime',name:'Amazon Prime',price:100,package:'1 Month',durationDays:30}];
+ checkout.register({use:f=>middleware=f},{data,isAdmin:()=>false,getCatalog:()=>catalogue,
+  createOrder:async(u,b)=>{creates++;const p=catalogue[0];assert.equal(b.expectedQuote,checkout.quote(p));const o=domain.createCustomerSubscriptionOrder(data,{customerId:u.id,product:p.name,priceEach:p.price});Object.assign(o,{source:'customer_telegram',nativePaymentMethod:b.method});return {status:201,body:{order:o}};},
+  submitPayment:async(u,id,b)=>{submits++;assert.equal(u.id,'123456');assert.equal(id,data.orders[0].id);assert.equal(b.transactionId,'ABC12345');return {status:202,body:{order:{id,paymentStatus:'Pending Verification'}}};}});
+ const tap=(action,id=123456,text)=>middleware({chat:{id,type:'private'},from:{id},callbackQuery:action?{data:action}:undefined,message:text===undefined?undefined:{text},answerCbQuery:async()=>{},telegram:{callApi:async(_,args)=>log.push(args.rich_message.html)},reply:async(t)=>log.push(t)},async()=>log.push('NEXT'));
+ await tap('cc:product:prime');let pick=log.at(-1).match(/data="(cc:pick:[^"]+)"/)[1];await tap(pick,987654);assert.equal(creates,0);await tap(pick);
+ let pay=log.at(-1).match(/data="(cc:method:[^"]+:bKash)"/)[1];catalogue=[{...catalogue[0],price:110}];await tap(pay);assert.equal(creates,0);
+ await tap('cc:product:prime');pick=log.at(-1).match(/data="(cc:pick:[^"]+)"/)[1];await tap(pick);pay=log.at(-1).match(/data="(cc:method:[^"]+:bKash)"/)[1];
+ await Promise.all([tap(pay),tap(pay)]);assert.equal(creates,1);await tap(null,123456,'bad');assert.equal(submits,0);await tap(null,123456,'ABC12345');assert.equal(submits,1);
+ await tap('cc:resume:'+data.orders[0].id,987654);assert.match(log.at(-1),/no longer awaiting/);
+ }finally{if(previous===undefined)delete process.env.BKASH_NUMBER;else process.env.BKASH_NUMBER=previous;}
+});
+test('verified native customer order can use matching stock, never unpaid or twice',async()=>{
+ const data={orders:[],stocks:[],resellers:{},ledger:[]};
+ const o=domain.createCustomerSubscriptionOrder(data,{customerId:'123456',product:'Amazon Prime',priceEach:100,durationDays:30});
+ Object.assign(o,{source:'customer_telegram',deliveryMode:'Auto'});const i=o.items[0],today=()=> '2026-12-09';
+ assert.equal(queue.eligible(data,o,i),false);o.paymentStatus='Verified';assert.equal(queue.eligible(data,o,i),true);
+ assert.equal(queue.choice(data,o,i,today()),null);
+ data.stocks.push({id:'st',product:'Prime',originalExpiry:'2027-01-09',status:'Available',lifecycleStatus:'Active',email:'sample@example.com',password:'sample',profiles:[{id:'p',profile:'Profile 1',active:true,status:'Available'}]});
+ const delivery=require('../lib/customer-delivery');let sends=0;
+ const deps={today,assign:async(o,i,s,p)=>delivery.assign(o,i,s,p,today()),deliver:async(o,i)=>{sends++;i.status='Completed';i.deliveredAt='now';}};
+ assert.equal(queue.ordered(data)[0],o);await queue.fulfill(data,o,deps);await queue.fulfill(data,o,deps);assert.equal(sends,1);assert.equal(data.ledger.length,0);
+});
