@@ -59,3 +59,26 @@ test('already matched receipt succeeds immediately without waiting, legacy pendi
  assert.equal(due.verificationState({status:'Pending'},now),'Pending Review');
  assert.equal(due.verificationState({status:'Rejected',autoVerifyUntil:new Date(now+45000).toISOString()},now),'Rejected');
 });
+
+test('WhatsApp reuses the shared receipt, ledger and duplicate guard with membership binding',async()=>{
+ const data=fixture();data.resellers['12345'].createdAt='membership';
+ await assert.rejects(due.submit(data,{...input,source:'whatsapp',waMembership:'other'},opts),/membership changed/);
+ const r=await due.submit(data,{...input,source:'whatsapp',waMembership:'membership'},opts);
+ assert.equal(r.item.source,'whatsapp');assert.equal(r.item.waMembership,'membership');assert.equal(r.item.status,'Confirmed');assert.equal(r.due,200);
+ await assert.rejects(due.submit(data,input,opts),/already been submitted/);
+ assert.equal(data.ledger.length,2);
+});
+test('WhatsApp payment handler submits exactly to the linked reseller and existing service',async()=>{
+ const data=fixture();data.resellers['12345'].createdAt='membership';
+ const {createPayment}=require('../lib/whatsapp-due-payment');
+ const p=createPayment({data,identity:from=>from==='linked'?{id:'12345',membership:'membership'}:null,submit:i=>due.submit(data,i,opts),dueFor:id=>domain.dueForReseller(data,id),env:{BKASH_NUMBER:'01700000000'},now:()=>now,saveData:opts.save});
+ assert.equal(await p.handle('pay:start',null,'other'),null);
+ assert.equal((await p.handle('pay:start',null,'linked')).header.text,'CLEAR DUE');
+ assert.equal((await p.handle(null,'100','linked')).header.text,'PAYMENT METHOD');
+ assert.equal((await p.handle('pay:method:bKash',null,'linked')).header.text,'PAYMENT INSTRUCTIONS');
+ assert.equal((await p.handle(null,tx,'linked')).header.text,'✓ PAYMENT VERIFIED');
+ assert.equal(domain.dueForReseller(data,'12345'),200);
+ assert.equal(data.dueClearanceRequests.length,1);
+ assert.equal((await p.handle('pay:status',null,'linked')).header.text,'✓ PAYMENT VERIFIED');
+ assert.equal(await p.handle('pay:status',null,'other'),null);
+});
