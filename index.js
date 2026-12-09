@@ -1174,7 +1174,10 @@ function verifyWebAppInitData(initData) {
   try { const user=JSON.parse(params.get("user")||"{}"); return user && user.id ? user : null; } catch { return null; }
 }
 const app=express();
-require("./lib/whatsapp-webhook").mount(app,express,{linkPilot:whatsappLinkPilot});
+const whatsappPersonal=require("./lib/whatsapp-personal-invite").createPersonalInvite({data,saveData,identity:whatsappLinkPilot.personalIdentity,notifyAdmin:async r=>{for(const id of ADMIN_IDS)try{await bot.telegram.sendMessage(Number(id),"Personal household invitation request "+r.id+"\nReview eligibility before sending any invitation. Use /wapersonalrequests in private chat.");}catch{}}});
+bot.command("wapersonalrequests",async ctx=>{if(ctx.chat?.type!=="private"||!isAdmin(ctx))return;const rows=whatsappPersonal.pending();return ctx.reply(rows.length?rows.map(r=>r.id+" · "+r.email).join("\n")+"\n\nAfter verifying eligibility and manually sending: /wapersonalreview ID sent\nOr /wapersonalreview ID declined":"No pending personal requests.");});
+bot.command("wapersonalreview",async ctx=>{if(ctx.chat?.type!=="private"||!isAdmin(ctx))return;const [,id,outcome]=ctx.message.text.trim().split(/\s+/);try{return ctx.reply(await whatsappPersonal.review(id,outcome)?"Review status saved.":"Pending request not found or invalid outcome.");}catch{return ctx.reply("Review could not be saved.");}});
+require("./lib/whatsapp-webhook").mount(app,express,{linkPilot:whatsappLinkPilot,personal:whatsappPersonal});
 app.use(express.json({limit:"5mb"}));
 // Authenticated API and HTML must not reuse an old role, catalogue, or checkout screen.
 app.use((req,res,next)=>{
