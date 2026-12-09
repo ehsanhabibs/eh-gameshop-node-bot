@@ -1175,7 +1175,7 @@ function verifyWebAppInitData(initData) {
 }
 const app=express();
 const whatsappYoutubeEngine=require("./lib/shared-youtube-invite-engine").createSharedYoutubeInvite({data,saveData,getCatalog:()=>resellerProductCatalog(),quote:(id,p)=>tierPrice(data.resellers[id],p.name,Number(p.price||stockPrices[p.name]||0)),classifyOrder:o=>youtubeFamilyInvites.classifyOrder(o),startOrderProgress:o=>youtubeFamilyInvites.startOrderProgress(o),refreshNotice:o=>youtubeFamilyInvites.refreshNotice(o)});
-const whatsappYoutube=require("./lib/whatsapp-youtube-invite-handler").createHandler({engine:whatsappYoutubeEngine,identity:whatsappLinkPilot.youtubeIdentity});
+const whatsappYoutube=require("./lib/whatsapp-youtube-invite-handler").createHandler({engine:whatsappYoutubeEngine,identity:whatsappLinkPilot.youtubeIdentity,data,saveData});
 require("./lib/whatsapp-webhook").mount(app,express,{linkPilot:whatsappLinkPilot,youtube:whatsappYoutube});
 app.use(express.json({limit:"5mb"}));
 // Authenticated API and HTML must not reuse an old role, catalogue, or checkout screen.
