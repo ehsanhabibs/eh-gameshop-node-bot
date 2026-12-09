@@ -530,6 +530,24 @@ bot.command('yt_individual', async ctx => {
   return ctx.reply(['YOUTUBE INDIVIDUAL · YOUR REQUESTS', '', ...lines,
     '', 'Queue positions are estimates. Complete Google sign-in and payment only on official Google/YouTube screens. Never send passwords, OTPs or backup codes to this bot.'].join('\n'));
 });
+const ytIndividualSettlement = require('./lib/youtube-individual-settlement');
+bot.command('yt_individual_refund', async ctx => {
+  if (ctx.chat?.type !== 'private' || !await requireAdmin(ctx)) return;
+  const args=String(ctx.message?.text || '').trim().split(/\s+/);
+  if(args.length!==3 || args[2]!=='CONFIRMED_FAILED') return ctx.reply('Use /yt_individual_refund REQUEST_ID CONFIRMED_FAILED only after confirming activation did not complete and no external payment or activation is in flight.');
+  const order=(data.youtubeRequests||[]).find(x=>x.id===args[1]);
+  let settlement;
+  try {
+    settlement=ytIndividualSettlement.settleVerifiedFailure(data,order,ctx.from.id);
+    await saveData({strict:true});
+  } catch(e) {
+    if(settlement)settlement.rollback();
+    return ctx.reply('Settlement not saved: '+e.message);
+  }
+  try { await notifyYoutubeRequestOwner(order); }
+  catch(e) { console.error('Individual settlement notice failed:',order.id); }
+  return ctx.reply('Verified failed request '+order.id+' cancelled. Due adjusted by ৳'+settlement.refund.credit+'.');
+});
 bot.command('yt_individual_queue', async ctx => {
   if (ctx.chat?.type !== 'private' || !await requireAdmin(ctx)) return;
   const queue = ytIndividualQueue.individualQueue(data.youtubeRequests, Date.now(), data);
