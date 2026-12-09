@@ -194,5 +194,5 @@ test("cancellation notification distinguishes verified release from uncertain ca
 test("progress card has an inline code reference and compact footer",()=>{
  const {progressCard}=require("../lib/whatsapp-invite-progress");const card=progressCard("YT1234","waiting");
  assert.ok(card.body.text.includes(String.fromCharCode(96)+"YT1234"+String.fromCharCode(96)));
- assert.ok(card.body.text.includes("⚙︎"));assert.ok(!card.body.text.includes("🤖"));assert.ok(card.footer.text.length<25);
+ assert.ok(card.body.text.includes("⚙︎"));assert.ok(!card.body.text.includes("🤖"));assert.equal(card.footer.text,"ᴇʜ ɢᴀᴍᴇꜱʜᴏᴘ • ᴀᴜᴛᴏ ᴅᴇʟɪᴠᴇʀʏ");
 });
