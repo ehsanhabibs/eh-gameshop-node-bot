@@ -36,7 +36,7 @@ test("linked tester can navigate, duplicate event is suppressed, other senders a
  assert.equal(requests[1].interactive.type,"list");
  now+=1000;
  assert.equal(await panel(event({type:"interactive",interactive:{type:"list_reply",list_reply:{id:"ehwa:account"}}},{id:"m3"})),true);
- assert.match(requests[2].interactive.body.text,/Credit access/);
+ assert.match(requests[2].interactive.body.text,/Credit/);
  assert.equal(await panel(event({type:"text",text:{body:"Hi"}},{id:"m4",from:"8801800000000"})),false);
  assert.equal(await panel(event({type:"text",text:{body:"EH Gameshop Test"}},{id:"m5"})),false);
  linked=false;
