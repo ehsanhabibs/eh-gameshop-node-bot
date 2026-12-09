@@ -517,13 +517,13 @@ const STOCK_PRODUCTS = ["Prime", "YouTube", "VPN", "Crunchyroll"];
 const ytIndividualQueue = require('./lib/youtube-individual-queue');
 bot.command('yt_individual', async ctx => {
   if (ctx.chat?.type !== 'private') return ctx.reply('Please use this command in a private chat.');
-  const requests = ytIndividualQueue.ownerRequests(data.youtubeRequests, ctx.from?.id);
+  const requests = ytIndividualQueue.ownerRequests(ytIndividualQueue.allIndividualRequests(data), ctx.from?.id);
   if (!requests.length) return ctx.reply('No Individual requests found. Use the existing order menu to place a request.');
-  const queue = ytIndividualQueue.individualQueue(data.youtubeRequests, Date.now(), data);
+  const queue = ytIndividualQueue.individualQueue(ytIndividualQueue.allIndividualRequests(data), Date.now(), data);
   const lines = requests.slice(0, 10).map(p => {
     const itemLines = (p.items || []).map(it => {
       const q = queue.find(x => x.requestId === String(p.id) && x.itemId === String(it.id));
-      return String(it.status || 'Pending Review') + (q?.queuePosition ? ' · Queue #' + q.queuePosition : '') + (q?.funding === 'PAYMENT_LINK_REQUIRED' ? ' · Payment verification link required' : q?.funding && q.funding !== 'CREDIT_DUE_RECORDED' ? ' · Admin review required' : '');
+      return String(it.status || 'Pending Review') + (q?.queuePosition ? ' · Queue #' + q.queuePosition : '') + (q?.funding === 'PAYMENT_LINK_REQUIRED' ? ' · Payment verification link required' : q?.funding === 'PAYMENT_PENDING' ? ' · Payment pending' : q?.funding && !['CREDIT_DUE_RECORDED','CUSTOMER_PAYMENT_VERIFIED'].includes(q.funding) ? ' · Admin review required' : '');
     });
     return String(p.id) + ' — ' + itemLines.join(', ');
   });
@@ -550,7 +550,7 @@ bot.command('yt_individual_refund', async ctx => {
 });
 bot.command('yt_individual_queue', async ctx => {
   if (ctx.chat?.type !== 'private' || !await requireAdmin(ctx)) return;
-  const queue = ytIndividualQueue.individualQueue(data.youtubeRequests, Date.now(), data);
+  const queue = ytIndividualQueue.individualQueue(ytIndividualQueue.allIndividualRequests(data), Date.now(), data);
   const rawPage = Number(String(ctx.message?.text || '').trim().split(/\s+/)[1] || 1);
   const pages = Math.max(1, Math.ceil(queue.length / 10));
   const page = Number.isSafeInteger(rawPage) ? Math.min(pages, Math.max(1, rawPage)) : 1;
@@ -561,7 +561,7 @@ bot.command('yt_individual_queue', async ctx => {
     .map(x => [{text:'OPEN ' + x.requestId, callback_data:'ytadm:notice:' + x.requestId}]);
   return ctx.reply(['YOUTUBE INDIVIDUAL · QUEUE', 'Open: ' + queue.length + ' | Review: ' + queue.filter(x=>x.needsReview).length,
     'Page ' + page + '/' + pages, '', ...(lines.length ? lines : ['No open Individual requests.']),
-    '', 'Review flags do not change order status or issue refunds. Next page: /yt_individual_queue ' + Math.min(pages,page+1)].join('\n'),
+    '', 'Customer checkout orders are managed in /serviceorders. Review flags do not change order status or issue refunds. Next page: /yt_individual_queue ' + Math.min(pages,page+1)].join('\n'),
     {reply_markup:{inline_keyboard:buttons}});
 });
 
