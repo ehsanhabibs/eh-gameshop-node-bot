@@ -24,5 +24,5 @@ test("signature uses original bytes and rejects missing or mismatched secrets",(
 test("mount registers both diagnostic routes",()=>{
  const routes=[];const app={get:(p)=>routes.push(["GET",p]),post:(p)=>routes.push(["POST",p])};
  mount(app,{raw:()=>()=>{}});
- assert.deepEqual(routes,[["GET","/webhook/whatsapp"],["POST","/webhook/whatsapp"]]);
+ assert.deepEqual(routes,[["GET","/whatsapp/reseller-banner.png"],["GET","/webhook/whatsapp"],["POST","/webhook/whatsapp"]]);
 });
