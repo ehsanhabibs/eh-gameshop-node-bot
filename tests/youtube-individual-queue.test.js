@@ -43,3 +43,22 @@ test('funding uses existing quoted reseller rate and exactly one sale-due entry'
   data.resellers['1'].creditAuthorized=false;
   assert.equal(fundingStatus(data,order),'CREDIT_NOT_AUTHORIZED');
 });
+
+test('customer checkout enters queue only after canonical payment verification',()=>{
+  const {allIndividualRequests}=require('../lib/youtube-individual-queue');
+  const order={id:'EHG-TEST',orderType:'Subscription',product:'YouTube Premium Individual',packageName:'1 Month',fulfillmentType:'activation',customerId:'42',serviceTarget:'customer@example.com',price:160,status:'Pending Purchase',paymentStatus:'Pending',createdAt:at(0),items:[{id:'EHG-TEST-01',price:160,customerId:'42',serviceTarget:'customer@example.com'}]};
+  const data={orders:[order],youtubeRequests:[],ledger:[]};
+  let rows=individualQueue(allIndividualRequests(data),now,data);
+  assert.equal(rows[0].funding,'PAYMENT_PENDING');
+  assert.equal(rows[0].queuePosition,null);
+  order.paymentStatus='Verified';order.status='Manual Delivery';
+  rows=individualQueue(allIndividualRequests(data),now,data);
+  assert.equal(rows[0].funding,'CUSTOMER_PAYMENT_VERIFIED');
+  assert.equal(rows[0].queuePosition,1);
+  assert.equal(ownerRequests(allIndividualRequests(data),'other').length,0);
+  assert.equal(ownerRequests(allIndividualRequests(data),'42').length,1);
+  order.product='YouTube Premium';
+  assert.equal(allIndividualRequests(data).length,0);
+  order.product='YouTube Premium Individual';order.sandbox=true;
+  assert.equal(allIndividualRequests(data).length,0);
+});
