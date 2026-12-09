@@ -513,6 +513,58 @@ bot.use(async (ctx, next) => {
   return next();
 });
 const STOCK_PRODUCTS = ["Prime", "YouTube", "VPN", "Crunchyroll"];
+// Credential-free individual status and queue; existing order creation and billing remain authoritative.
+const ytIndividualQueue = require('./lib/youtube-individual-queue');
+bot.command('yt_individual', async ctx => {
+  if (ctx.chat?.type !== 'private') return ctx.reply('Please use this command in a private chat.');
+  const requests = ytIndividualQueue.ownerRequests(ytIndividualQueue.allIndividualRequests(data), ctx.from?.id);
+  if (!requests.length) return ctx.reply('No Individual requests found. Use the existing order menu to place a request.');
+  const queue = ytIndividualQueue.individualQueue(ytIndividualQueue.allIndividualRequests(data), Date.now(), data);
+  const lines = requests.slice(0, 10).map(p => {
+    const itemLines = (p.items || []).map(it => {
+      const q = queue.find(x => x.requestId === String(p.id) && x.itemId === String(it.id));
+      return String(it.status || 'Pending Review') + (q?.queuePosition ? ' · Queue #' + q.queuePosition : '') + (q?.funding === 'PAYMENT_LINK_REQUIRED' ? ' · Payment verification link required' : q?.funding === 'PAYMENT_PENDING' ? ' · Payment pending' : q?.funding && !['CREDIT_DUE_RECORDED','CUSTOMER_PAYMENT_VERIFIED'].includes(q.funding) ? ' · Admin review required' : '');
+    });
+    return String(p.id) + ' — ' + itemLines.join(', ');
+  });
+  return ctx.reply(['YOUTUBE INDIVIDUAL · YOUR REQUESTS', '', ...lines,
+    '', 'Queue positions are estimates. Complete Google sign-in and payment only on official Google/YouTube screens. Never send passwords, OTPs or backup codes to this bot.'].join('\n'));
+});
+const ytIndividualSettlement = require('./lib/youtube-individual-settlement');
+bot.command('yt_individual_refund', async ctx => {
+  if (ctx.chat?.type !== 'private' || !await requireAdmin(ctx)) return;
+  const args=String(ctx.message?.text || '').trim().split(/\s+/);
+  if(args.length!==3 || args[2]!=='CONFIRMED_FAILED') return ctx.reply('Use /yt_individual_refund REQUEST_ID CONFIRMED_FAILED only after confirming activation did not complete and no external payment or activation is in flight.');
+  const order=(data.youtubeRequests||[]).find(x=>x.id===args[1]);
+  let settlement;
+  try {
+    settlement=ytIndividualSettlement.settleVerifiedFailure(data,order,ctx.from.id);
+    await saveData({strict:true});
+  } catch(e) {
+    if(settlement)settlement.rollback();
+    return ctx.reply('Settlement not saved: '+e.message);
+  }
+  try { await notifyYoutubeRequestOwner(order); }
+  catch(e) { console.error('Individual settlement notice failed:',order.id); }
+  return ctx.reply('Verified failed request '+order.id+' cancelled. Due adjusted by ৳'+settlement.refund.credit+'.');
+});
+bot.command('yt_individual_queue', async ctx => {
+  if (ctx.chat?.type !== 'private' || !await requireAdmin(ctx)) return;
+  const queue = ytIndividualQueue.individualQueue(ytIndividualQueue.allIndividualRequests(data), Date.now(), data);
+  const rawPage = Number(String(ctx.message?.text || '').trim().split(/\s+/)[1] || 1);
+  const pages = Math.max(1, Math.ceil(queue.length / 10));
+  const page = Number.isSafeInteger(rawPage) ? Math.min(pages, Math.max(1, rawPage)) : 1;
+  const visible = queue.slice((page - 1) * 10, page * 10);
+  const lines = visible.map(x => x.requestId + ' · ' + x.status +
+    (x.queuePosition ? ' · #' + x.queuePosition : '') + ' · ' + x.funding + (x.needsReview ? ' · REVIEW REQUIRED' : ''));
+  const buttons = visible.filter(x => /^(YT\d{4,10}|YT(?:P)?-[A-Za-z0-9-]+)$/.test(x.requestId) && ('ytadm:notice:' + x.requestId).length <= 64)
+    .map(x => [{text:'OPEN ' + x.requestId, callback_data:'ytadm:notice:' + x.requestId}]);
+  return ctx.reply(['YOUTUBE INDIVIDUAL · QUEUE', 'Open: ' + queue.length + ' | Review: ' + queue.filter(x=>x.needsReview).length,
+    'Page ' + page + '/' + pages, '', ...(lines.length ? lines : ['No open Individual requests.']),
+    '', 'Customer checkout orders are managed in /serviceorders. Review flags do not change order status or issue refunds. Next page: /yt_individual_queue ' + Math.min(pages,page+1)].join('\n'),
+    {reply_markup:{inline_keyboard:buttons}});
+});
+
 bot.command("cancel", async ctx => { stockFlows.delete(ctx.from.id); return ctx.reply("✅ Current input step cancelled. You can choose another menu or start again.", stockMenu()); });
 bot.action('stock_cancel_flow',async ctx=>{await ctx.answerCbQuery('Cancelled');if(!await requireAdmin(ctx))return;stockFlows.delete(ctx.from.id);return showStockRichScreen(ctx,'<h2>❌ STOCK INPUT CANCELLED</h2><p>No Stock information was saved.</p><tg-button-row><tg-button type="callback_data" style="primary" data="stock_menu">BACK TO STOCK CENTER</tg-button></tg-button-row>');});
 
@@ -1980,6 +2032,13 @@ async function startApplication() {
     console.info('LEGACY_RESTOCK_VERIFIED_20261207',JSON.stringify(recovered));
   } catch(e) { console.error('Legacy restock verification failed:',e.message); }
   await youtubeFamilyInvites.initialize().catch(() => console.error('YOUTUBE_FAMILY_MANAGER_NOT_SAVED'));
+  await require('./lib/youtube-individual-recovery').recoverOnStartup({
+    data,save:saveData,notifyAdmins:async ids=>{
+      for(const adminId of ADMIN_IDS)try{
+        await bot.telegram.sendMessage(Number(adminId),'YouTube Individual: '+ids.length+' processing order(s) need result verification after restart. Use /yt_individual_queue. No automatic refund was made.');
+      }catch(e){console.error('Individual recovery notice failed:',e.message);}
+    }
+  }).catch(e=>console.error('Individual recovery failed:',e.message));
   if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));
   bot.launch().catch(e => console.error("Telegram bot launch failed:", e.message));
