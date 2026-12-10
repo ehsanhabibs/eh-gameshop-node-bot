@@ -12,6 +12,7 @@ const domain = require('./lib/domain');
 const resellerAdmin = require('./lib/reseller-admin-tools');
 const finance=require('./lib/reseller-finance');
 const financeView=require('./lib/reseller-finance-view');
+const adminLedger=require('./lib/admin-ledger-view');
 const sandbox=require('./lib/sandbox-reseller');
 const { syncTrackedMessages } = require('./lib/telegram-message-sync');
 const youtubeRequests = require('./lib/youtube-requests');
@@ -332,7 +333,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     const c=data.customers?.[String(id)]||{},active=Boolean(r.active),credit=Boolean(r.creditAuthorized),due=domain.dueForReseller(data,id);
     const date=v=>v?formatDhaka(v):'Not available';
     const summary=finance.financialSummary(data,id);
-    return `<table compact><tr><td align="center"><b>WELCOME</b></td></tr><tr><td align="center"><b>TO</b></td></tr></table><aside><b>✨ RESELLER NETWORK ✨</b></aside><table bordered compact><caption>RESELLER INFORMATION</caption><tr><th>NAME</th><td><b>${safe(r.name||c.name||id)}</b></td></tr><tr><th>USERNAME</th><td>${safe(r.username||c.username?'@'+(r.username||c.username):'Not set')}</td></tr><tr><th>RESELLER ID</th><td><code>R-${safe(id)}</code></td></tr><tr><th>ACCOUNT STATUS</th><td><tg-button type="disabled" style="${active?'success':'danger'}">${active?'ACTIVE':'INACTIVE'}</tg-button></td></tr><tr><th>CREDIT STATUS</th><td><tg-button type="disabled" style="${credit?'success':'danger'}">${credit?'CREDIT ON':'CREDIT OFF'}</tg-button></td></tr><tr><th>TIER</th><td>${safe(r.tier||'Rate 1')}</td></tr><tr><th>OUTSTANDING DUE</th><td><b>${money(due)}</b></td></tr><tr><th>TODAY'S PURCHASE</th><td>${money(summary.daily.sales)}</td></tr><tr><th>MONTHLY PURCHASE</th><td>${money(summary.monthly.sales)}</td></tr><tr><th>JOINED</th><td>${safe(date(r.createdAt))}</td></tr><tr><th>LAST SEEN</th><td>${safe(date(c.lastSeen||r.lastSeen||c.joinedAt))}</td></tr></table><h3>RESELLER PRIORITY PRIVILEGES</h3><blockquote><b>⚡ Priority Order Processing</b></blockquote><blockquote><b>⏱ 30-Minute Delivery Guarantee</b></blockquote><blockquote><b>🏷 Special Reseller Pricing</b></blockquote><blockquote><b>💳 Credit Purchase Facility</b></blockquote><blockquote><b>📊 Personal Order History &amp; Reports</b></blockquote>${whatsappLinkPilot?`<tg-button-row><tg-button type="callback_data" style="primary" data="walink:open:${safe(id)}">🔗 WHATSAPP ACCOUNT</tg-button></tg-button-row>`:""}<tg-button-row><tg-button type="callback_data" style="primary" data="rs:rate:${safe(id)}:0">💰 SPECIAL PRODUCT RATE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="ra:open:${safe(id)}">💵 PRICE ADJUSTMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rf:remind:${safe(id)}">SEND DUE REMINDER</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rm:open:${safe(id)}">REMOVE RESELLER</tg-button></tg-button-row><p><tg-button type="callback_data" style="link" data="rs:listpage:${page}">← BACK TO DIRECTORY</tg-button></p>`;
+    return `<table compact><tr><td align="center"><b>WELCOME</b></td></tr><tr><td align="center"><b>TO</b></td></tr></table><aside><b>✨ RESELLER NETWORK ✨</b></aside><table bordered compact><caption>RESELLER INFORMATION</caption><tr><th>NAME</th><td><b>${safe(r.name||c.name||id)}</b></td></tr><tr><th>USERNAME</th><td>${safe(r.username||c.username?'@'+(r.username||c.username):'Not set')}</td></tr><tr><th>RESELLER ID</th><td><code>R-${safe(id)}</code></td></tr><tr><th>ACCOUNT STATUS</th><td><tg-button type="disabled" style="${active?'success':'danger'}">${active?'ACTIVE':'INACTIVE'}</tg-button></td></tr><tr><th>CREDIT STATUS</th><td><tg-button type="disabled" style="${credit?'success':'danger'}">${credit?'CREDIT ON':'CREDIT OFF'}</tg-button></td></tr><tr><th>TIER</th><td>${safe(r.tier||'Rate 1')}</td></tr><tr><th>OUTSTANDING DUE</th><td><b>${money(due)}</b></td></tr><tr><th>TODAY'S PURCHASE</th><td>${money(summary.daily.sales)}</td></tr><tr><th>MONTHLY PURCHASE</th><td>${money(summary.monthly.sales)}</td></tr><tr><th>JOINED</th><td>${safe(date(r.createdAt))}</td></tr><tr><th>LAST SEEN</th><td>${safe(date(c.lastSeen||r.lastSeen||c.joinedAt))}</td></tr></table><h3>RESELLER PRIORITY PRIVILEGES</h3><blockquote><b>⚡ Priority Order Processing</b></blockquote><blockquote><b>⏱ 30-Minute Delivery Guarantee</b></blockquote><blockquote><b>🏷 Special Reseller Pricing</b></blockquote><blockquote><b>💳 Credit Purchase Facility</b></blockquote><blockquote><b>📊 Personal Order History &amp; Reports</b></blockquote>${whatsappLinkPilot?`<tg-button-row><tg-button type="callback_data" style="primary" data="walink:open:${safe(id)}">🔗 WHATSAPP ACCOUNT</tg-button></tg-button-row>`:""}<tg-button-row><tg-button type="callback_data" style="primary" data="rs:rate:${safe(id)}:0">💰 SPECIAL PRODUCT RATE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="al:view:${safe(id)}:all:0">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="ra:open:${safe(id)}">💵 PRICE ADJUSTMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rf:remind:${safe(id)}">SEND DUE REMINDER</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rm:open:${safe(id)}">REMOVE RESELLER</tg-button></tg-button-row><p><tg-button type="callback_data" style="link" data="rs:listpage:${page}">← BACK TO DIRECTORY</tg-button></p>`;
   }
   async function sendRichDirectory(ctx,html,fallbackText) {
     try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
@@ -440,6 +441,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     const rows=finance.financialRows(data),view=financeView.renderPage(rows,formatDhakaDateTime(dateKey()),page),kb=[];
     for(const r of view.list){
       const buttons=[];
+      buttons.push(styledCallback('Ledger · '+shortLabel(r.name,18),'al:view:'+r.id+':all:0','primary'));
       if(r.daily.orders)buttons.push(styledCallback('Orders · '+shortLabel(r.name,18),'rf:orders:'+r.id+':0:'+view.page,'primary'));
       if(r.daily.products.length>5)buttons.push(styledCallback('Products · '+shortLabel(r.name,18),'rf:products:'+r.id+':0:'+view.page,'primary'));
       if(finance.reminderRecipients(data,r.id).length)buttons.push(styledCallback('Remind · '+shortLabel(r.name,20),'rf:remind:'+r.id,'primary'));
@@ -451,6 +453,41 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     kb.push([styledCallback('← Management','rs:manage','primary'),styledCallback('REMIND ALL WITH DUE','rf:remind:all','danger')]);
     return financeScreen(ctx,view.html,kb);
   }
+  function ledgerDate(value){try{return value?safe(formatDhaka(value)):'Date unavailable';}catch{return 'Date unavailable';}}
+  function ledgerRow(row){
+    return '<blockquote><b>'+safe(shortLabel(row.type.replaceAll('_',' '),48))+'</b>\n'+(row.orderId?'Order: <code>'+safe(shortLabel(row.orderId,64))+'</code>\n':'')+ledgerDate(row.at)+'\nDebit: '+money(row.debit)+' · Credit: '+money(row.credit)+'\n<b>Balance: '+money(row.balance)+'</b></blockquote>';
+  }
+  function statementButtons(rid,filter,page,pages){
+    const cb=(f,p)=>'al:view:'+rid+':'+f+':'+p;
+    const filters=['all','debit','credit'].map(f=>styledCallback((f===filter?'✓ ':'')+({all:'ALL',debit:'DEBITS',credit:'CREDITS'}[f]),cb(f,0),f===filter?'success':'primary'));
+    const nav=[];if(page>0)nav.push(styledCallback('‹ Previous',cb(filter,page-1),'primary'));nav.push(styledCallback('Refresh',cb(filter,page),'primary'));if(page+1<pages)nav.push(styledCallback('Next ›',cb(filter,page+1),'primary'));
+    return [filters,nav,[styledCallback('← Reseller details','rs:detail:'+rid,'primary'),styledCallback('Purchase & Due','rf:list:0','primary')]];
+  }
+  async function showAdminLedger(ctx,rid,filter='all',page=0){
+    const account=adminLedger.resellerLedger(data,rid),r=data.resellers?.[rid];
+    if(!r&&!account.rows.length)return ctx.reply('Reseller not found.');
+    const view=adminLedger.statementPage(account.rows,filter,page);
+    const name=safe(shortLabel(r?.name||data.customers?.[rid]?.name||rid,64));
+    const html='<b>💳 ACCOUNT STATEMENT</b>\n<code>R-'+safe(rid)+'</code> · '+name+'\n\n<blockquote>OUTSTANDING DUE\n<b>'+money(account.due)+'</b>\nTotal debit: '+money(account.debit)+'\nTotal credit: '+money(account.credit)+'</blockquote>\n<b>'+({all:'ALL TRANSACTIONS',debit:'DEBIT ENTRIES',credit:'CREDIT ENTRIES'}[filter])+'</b>\n\n'+(view.rows.map(ledgerRow).join('\n\n')||'No matching ledger entries.')+'\n\nPage '+(view.page+1)+' / '+view.pages+' · '+view.count+' entries\nOrder search: <code>/ledger ORDER_ID</code>\nRead-only · Balance follows stored ledger order.';
+    return financeScreen(ctx,html,statementButtons(rid,filter,view.page,view.pages));
+  }
+  bot.action(/^al:view:(\d+):(all|debit|credit):(\d+)$/,async ctx=>{
+    await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
+    return showAdminLedger(ctx,ctx.match[1],ctx.match[2],Number(ctx.match[3]));
+  });
+  bot.command('ledger',async ctx=>{
+    if(!await financeAdmin(ctx))return;
+    const [key,extra]=String(ctx.message?.text||'').trim().split(/\s+/).slice(1);
+    if(!key||extra)return ctx.reply('Usage: /ledger ORDER_ID or /ledger R-RESELLER_ID');
+    if(/^R-\d+$/i.test(key))return showAdminLedger(ctx,key.slice(2));
+    const v=adminLedger.orderLedger(data,key);
+    if(!v)return ctx.reply('No unique real reseller order or linked ledger found. Verify the Order ID.');
+    const rows=v.rows.slice(-8);
+    const reversal=v.cancellationCredit>0?'Recorded cancellation/refund credit: '+money(v.cancellationCredit):'No ORDER_CANCELLATION or SALE_REFUND credit recorded.';
+    const html='<b>🔎 ORDER LEDGER</b>\n<code>'+safe(v.id)+'</code> · '+safe(shortLabel(v.product,48))+'\nReseller: <code>R-'+safe(v.rid)+'</code>\nOrder status: '+safe(v.status)+(v.invitationStatuses.length?'\nInvitation history: '+safe(v.invitationStatuses.map(s=>s.replaceAll('_',' ')).join(' · ')):'')+'\n\n<blockquote>Original debit total: <b>'+money(v.debit)+'</b>\nLinked credit total: <b>'+money(v.credit)+'</b>\nNet order charge: <b>'+money(v.net)+'</b>\n'+reversal+'\nCurrent reseller due: <b>'+money(v.due)+'</b></blockquote>\n'+(rows.map(ledgerRow).join('\n\n')||'No linked ledger entries found.')+(v.rows.length>rows.length?'\nShowing latest '+rows.length+' of '+v.rows.length+' entries. Totals include all.':'')+'\n\nRead-only · Account-wide payments may not link to this order.';
+    const kb=/^\d+$/.test(v.rid)?[[styledCallback('ACCOUNT STATEMENT','al:view:'+v.rid+':all:0','primary')]]:[];
+    return financeScreen(ctx,html,kb);
+  });
   bot.action(/^rf:orders:(\d+):(\d+):(\d+)$/,async ctx=>{
     await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
     const [,id,p,back]=ctx.match,r=finance.financialSummary(data,id);
