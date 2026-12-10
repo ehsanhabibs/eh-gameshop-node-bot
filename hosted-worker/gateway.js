@@ -73,6 +73,7 @@ async function openServiceTab(port,key,request=fetch){
   return tab.id;
 }
 const { profileStorageUsage } = require('./chrome-storage');
+const { passwordForManager } = require('./google-login');
 const { memoryPressure,createIdleMemoryGuard } = require('./memory-guard');
 // Read Linux container cgroup counters (not host-wide free memory).
 function runtimeMemory(read=fs.readFileSync){
@@ -359,6 +360,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       env: { PATH: process.env.PATH, HOME: home, YOUTUBE_FAMILY_WORKER_TOKEN: familyToken,
         YOUTUBE_FAMILY_MANAGER_EMAIL: familyManager, YOUTUBE_FAMILY_BOT_URL: botUrl,
         YOUTUBE_FAMILY_FOCUS_ON_START: focus ? '1' : '',
+        YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: pendingFamilySetup?.manager===familyManager ? passwordForManager(process.env.YOUTUBE_FAMILY_LOGIN_VAULT, familyManager) : '',
         YOUTUBE_FAMILY_CHROME_DEBUG_PORT: String(chromeDebugPort),
         YOUTUBE_FAMILY_OVERVIEW_FILE:familyFile('youtube-family-overview-url'),
         YOUTUBE_FAMILY_MANUAL_FILE:familyWindowFile,
@@ -505,7 +507,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     queueHadJob = false;crDisplayJob=false;
     chromeEmail = '';
     worker = spawn(process.execPath, ['/app/scripts/crunchyroll-worker.js'], {
-      env: { ...process.env, EH_RUNNER_SINGLE_TURN:exclusiveMode?'':'1', YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
+      env: { ...process.env, YOUTUBE_FAMILY_LOGIN_VAULT: undefined, YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: undefined, EH_RUNNER_SINGLE_TURN:exclusiveMode?'':'1', YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
         CRUNCHYROLL_CHROME_DEBUG_PORT: String(chromeDebugPort), CRUNCHYROLL_BOT_URL: botUrl },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });
@@ -1155,7 +1157,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { 'X-Cr-Profile-Bridge': bridge, 'Content-Type': 'application/json' },
         body: JSON.stringify({ version: workerVersion, after, activeStockId: stockId,
-          waitingForLogin: canRefreshSignIn(), waitingForProfile: waitingForProfile(),
+          waitingForLogin: canRefreshSignIn(), verificationRequired: status==='WAITING_FOR_CRUNCHYROLL_APPROVAL', waitingForProfile: waitingForProfile(),
           workerPresent: Boolean(worker || stoppingWorker),
           loginReady: status === 'BROWSER_WORKER_READY', handledLogin })
       }).catch(() => null);
