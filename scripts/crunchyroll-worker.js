@@ -407,7 +407,7 @@ function controller(page) {
         if(locked) continue;
       }
       if(await pinPrompt.count() || await profilePicker.count() !== 1 || await tile.count() !== 1) return 'unmatched';
-      if(!authorizeClick(isPinned))continue;
+      if(!authorizeClick(isPinned)){console.log('CR_PROFILE_STEP_RECOVERY_BUDGET_USED');continue;}
       console.log(isPinned?'CR_PROFILE_STEP_SAVED_PIN':'CR_PROFILE_STEP_UNLOCKED');
       await tile.click({timeout:4000});
       for(let i=0;i<20;i++){
@@ -1094,6 +1094,7 @@ async function run() {
           const avoidProfiles=[...new Set([avoidProfile,...(options.avoidProfiles||[])])];
           const filtered = { names: (options.names || []).filter(name=>!avoidProfiles.includes(name)),
             pinned: (options.pinned || []).filter(name=>!avoidProfiles.includes(name)),avoidProfiles };
+          console.log('CR_PROFILE_STEP_RECOVERY_CHECK');
           pinResult = await session.selectRecoveryProfile(filtered, async profile=>{
             if(!pinBridge)return [];
             try { const result=await post('profile-pin',{profile});return result.pins||result.pin||''; }
@@ -1112,7 +1113,8 @@ async function run() {
             if (Array.isArray(options.names)) options.names = options.names.filter(name => !excluded.has(name));
             if (Array.isArray(options.pinned)) options.pinned = options.pinned.filter(name => !excluded.has(name));
             if (Array.isArray(options.selectionCandidates)) options.selectionCandidates = options.selectionCandidates.filter(name => !excluded.has(name));
-            if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) continue;
+            console.log('CR_PROFILE_STEP_STOCK_MATCH');
+            if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) {console.log('CR_PROFILE_STEP_UNLOCKED_SELECTED');continue;}
             if (pinBridge && Array.isArray(options.pinned) && Array.isArray(options.roster)) {
               try {
                 pinResult = await session.selectPinnedProfile({ ...options,
@@ -1177,7 +1179,7 @@ async function run() {
   // Wait for an operator's reload/new Crunchyroll tab (or a deliberate stop/start).
   async function waitForManualRecovery() {
     ready = false;
-    console.log('WAITING_FOR_CRUNCHYROLL_PROFILE');
+    console.log('WAITING_FOR_CRUNCHYROLL_BROWSER_RESPONSE');
     const previous = page;
     const context = previous.context();
     let navigated = false;
