@@ -55,15 +55,18 @@ test('ordinary product notices do not expose customer or account email fields',(
  assert.doesNotMatch(resellerOrderNotice(o),/private@example.com|stock@example.com|CUSTOMER EMAIL/);
 });
 
-test('rich preview retains diff and copyable order ID, separate callbacks and small footer',()=>{
+test('rich preview uses native diff block, copyable order ID, separate callbacks and small footer',()=>{
  const {renderNotice}=require('../lib/reseller-order-notice');
  const v=renderNotice(order,{name:'Sample < Sales'});
- const h=v.rich_message.html;
- assert.match(h,/🛒/);assert.match(h,/data="rn:sales:12345">Sample &lt; Sales/);
- assert.match(h,/<code>EH-12ABC3<\/code> · <tg-button[^>]*data="rn:detail:EH-12ABC3"/);
- assert.match(h,/<footer>03 Dec 2026 · 09:00 PM<\/footer>/);
- assert.match(h,/<pre><code class="language-diff">/);
- assert.match(h,/\+ Mode: Auto\n\+ DELIVERY COMPLETED · 2\/2/);
+ const blocks=v.rich_message.blocks;
+ assert.equal(blocks[0].text[0],'🛒 ');
+ assert.deepEqual(blocks[0].text[3],{type:'button',button:{text:'Sample < Sales',style:'link',callback_data:'rn:sales:12345'}});
+ assert.deepEqual(blocks[1].text[0],{type:'code',text:'EH-12ABC3'});
+ assert.equal(blocks[1].text[2].button.callback_data,'rn:detail:EH-12ABC3');
+ assert.deepEqual(blocks[2],{type:'footer',text:'03 Dec 2026 · 09:00 PM'});
+ assert.equal(blocks[3].type,'pre');assert.equal(blocks[3].language,'diff');
+ assert.match(blocks[3].text,/\+ Mode: Auto\n\+ DELIVERY COMPLETED · 2\/2/);
+ assert.equal(v.rich_message.skip_entity_detection,true);
 });
 test('pending and partial YouTube retain OPEN REQUEST; full completion disables it with Unicode check',()=>{
  const {renderNotice,requestKeyboard}=require('../lib/reseller-order-notice');
@@ -72,14 +75,14 @@ test('pending and partial YouTube retain OPEN REQUEST; full completion disables 
  assert.equal(v.options.reply_markup.inline_keyboard[0][0].text,'OPEN REQUEST');
  o.items[1].status='Completed';v=renderNotice(o,{},[],requestKeyboard(o));
  assert.deepEqual(v.options.reply_markup.inline_keyboard[0][0],{text:'✓ DELIVERED',style:'success',disabled:{}});
- assert.match(v.rich_message.html,/\+ Mode: Manual\n\+ DELIVERY COMPLETED · 2\/2/);
+ assert.match(v.rich_message.blocks[3].text,/\+ Mode: Manual\n\+ DELIVERY COMPLETED · 2\/2/);
 });
 test('tracked notification is edited in original format and message id, with regular fallback actions',async()=>{
  const {refreshNotice,requestKeyboard}=require('../lib/reseller-order-notice');
  const o={...order,id:'YT1234',type:'individual',items:[{status:'Completed',email:'a@example.test'}],telegramMessages:[{kind:'youtube_admin_request',chatId:'42',messageId:7,noticeFormat:'rich'},{kind:'youtube_admin_request',chatId:'42',messageId:8},{kind:'delivery',chatId:'9',messageId:10}]};
  const calls=[];const result=await refreshNotice({callApi:async(...x)=>calls.push(x)},o,{},[],{kind:'youtube_admin_request',keyboardFor:()=>requestKeyboard(o)});
  assert.equal(result.edited,2);assert.deepEqual(calls.map(x=>x[1].message_id),[7,8]);
- assert.ok(calls[0][1].rich_message.html.includes('language-diff'));
+ assert.equal(calls[0][1].rich_message.blocks.find(b=>b.type==='pre').language,'diff');
  assert.match(calls[1][1].text,/language-diff/);
  assert.equal(calls[1][1].reply_markup.inline_keyboard.at(-1)[0].text,'✓ DELIVERED');
 });
@@ -90,4 +93,25 @@ test('rich send falls back only on definite formatting rejection and not ambiguo
  assert.equal(calls[0][2].reply_markup.inline_keyboard[0][0].text,'Details');
  tg.callApi=async()=>{throw Error('network failure')};
  await assert.rejects(sendResellerOrderNotice(tg,42,order,{}),/network failure/);assert.equal(calls.length,1);
+});
+
+test('new native notification sends typed blocks and records rich response without fallback',async()=>{
+ const calls=[];
+ const tg={callApi:async(method,payload)=>{calls.push({method,payload});return {message_id:11,chat:{id:42},rich_message:{blocks:payload.rich_message.blocks}};},sendMessage:async()=>{throw Error('Unexpected regular fallback');}};
+ const sent=await sendResellerOrderNotice(tg,42,order,{name:'Sample'});
+ assert.equal(sent.noticeFormat,'rich');assert.equal(calls.length,1);
+ assert.equal(calls[0].method,'sendRichMessage');
+ assert.equal(calls[0].payload.rich_message.blocks[3].language,'diff');
+ assert.ok(!calls[0].payload.rich_message.html);
+});
+test('both stock callback cleanup guards preserve VPN credential choice without preserving unrelated actions',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const source=fs.readFileSync(path.join(__dirname,'../index.js'),'utf8');
+ const guards=[...source.matchAll(/!\/(\^\(\?:stockprice:[^/]+)\/\.test\(/g)];
+ assert.equal(guards.length,2);
+ for(const g of guards){
+  const re=new RegExp(g[1]);for(const action of ['vs:type:login','vs:type:code','stockprice:default','stockprice:custom'])assert.ok(re.test(action));
+  for(const action of ['stock_menu','stockprod:VPN','vs:type:bad','stock_cancel_flow'])assert.ok(!re.test(action));
+ }
+ assert.ok(source.includes('f.mode!=="add"||f.step!=="vpnType"||String(f.chatId)!==String(ctx.chat.id)'));
 });

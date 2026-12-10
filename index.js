@@ -189,7 +189,7 @@ function answerOnceMiddleware(ctx, next) {
 }
 bot.use(answerOnceMiddleware);
 // Cancel stock input even when an earlier registered reseller handler consumes the tap.
-bot.use((ctx,next)=>{const id=ctx.from?.id;if(id&&ctx.message?.text&&isMenuInput(ctx.message.text,screenMenuLabels,new Set(["Back","⬅️ Back","Cancel","❌ Cancel","Main Menu"])))stockFlows.delete(id);if(id&&ctx.callbackQuery?.data&&!/^stockprice:(?:default|custom)$/.test(ctx.callbackQuery.data)&&!/^link_customer_/.test(ctx.callbackQuery.data))stockFlows.delete(id);return next();});
+bot.use((ctx,next)=>{const id=ctx.from?.id;if(id&&ctx.message?.text&&isMenuInput(ctx.message.text,screenMenuLabels,new Set(["Back","⬅️ Back","Cancel","❌ Cancel","Main Menu"])))stockFlows.delete(id);if(id&&ctx.callbackQuery?.data&&!/^(?:stockprice:(?:default|custom)|vs:type:(?:login|code))$/.test(ctx.callbackQuery.data)&&!/^link_customer_/.test(ctx.callbackQuery.data))stockFlows.delete(id);return next();});
 require("./lib/widget-demo").registerWidgetDemo(bot,{isAdmin});
 const adminTopics=require("./lib/production-navigation").registerProductionNavigation(bot,{isAdmin,data,saveData,adminIds:ADMIN_IDS,getCatalog:()=>((data.products||[]).length?portalCatalog().filter(p=>(data.products||[]).some(x=>x.active!==false&&String(x.id||x.name)===p.id)):portalCatalog()),baseUrl:()=>process.env.WEB_APP_URL});
 const whatsappLinkPilot=require("./lib/whatsapp-reseller-link").createLinkPilot({data,saveData});
@@ -524,7 +524,7 @@ bot.use(async (ctx, next) => {
   const id = ctx.from?.id;
   if (id && ctx.callbackQuery?.data) {
     const action = String(ctx.callbackQuery.data);
-    if (!/^stockprice:(?:default|custom)$/.test(action) && !/^link_customer_/.test(action)) stockFlows.delete(id);
+    if (!/^(?:stockprice:(?:default|custom)|vs:type:(?:login|code))$/.test(action) && !/^link_customer_/.test(action)) stockFlows.delete(id);
   }
   if (id && ctx.message?.text) {
     const input = String(ctx.message.text).trim();
@@ -660,7 +660,7 @@ bot.action("stock_set_price", async ctx => { await ctx.answerCbQuery(); if (!awa
 bot.action("reminder_menu", async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; refreshAllStockLifecycle(); return showStockRichScreen(ctx, expiryReminderMenuHtml()); });
 bot.action("reminder_toggle_repeat", async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; data.settings ||= {}; data.settings.expiredRepeatReminderEnabled = data.settings.expiredRepeatReminderEnabled === false; await saveData(); return showStockRichScreen(ctx, expiryReminderMenuHtml()); });
 function startStockAddFlow(ctx,product,catalogRef){if(topup.isTopup(product))return ctx.reply("Free Fire is a UID Top-up service. Use /topup for package management.");const flow={mode:"add",step:"email",product,catalogRef,chatId:ctx.chat.id,messageId:ctx.callbackQuery.message?.message_id};stockFlows.set(ctx.from.id,flow);if(direct.vpn(product,data)){flow.step="vpnType";return ctx.reply("Choose VPN credential type. Stocked units require an actual expiry date.",{reply_markup:{inline_keyboard:[[{text:"LOGIN / PASSWORD",callback_data:"vs:type:login"},{text:"ACTIVATION CODE",callback_data:"vs:type:code"}]]}});}return updateStockFlowRich(ctx,flow,stockInputProgressHtml(flow,'EMAIL / ACCOUNT ID')).then(()=>ctx.reply(`📧 ${esc(product)} · Email / Account ID পাঠাও:`));}
-bot.action(/^vs:type:(login|code)$/,async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=="private"||!await requireAdmin(ctx))return;const f=stockFlows.get(ctx.from.id);if(!f||f.step!=="vpnType")return ctx.reply("Stock session expired.");f.credentialType=ctx.match[1];f.step=f.credentialType==="code"?"vpnCode":"email";return ctx.reply(f.step==="vpnCode"?"Send activation code.":"Send account ID / email.");});
+bot.action(/^vs:type:(login|code)$/,async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=="private"||!await requireAdmin(ctx))return;const f=stockFlows.get(ctx.from.id);if(!f||f.mode!=="add"||f.step!=="vpnType"||String(f.chatId)!==String(ctx.chat.id))return ctx.reply("Stock session expired. Reopen Add Stock and select the VPN package again.");f.credentialType=ctx.match[1];f.step=f.credentialType==="code"?"vpnCode":"email";return ctx.reply(f.step==="vpnCode"?"Send activation code.":"Send account ID / email.");});
 bot.action(/^stockprod:(.+)$/, async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; const product=ctx.match[1]; if(product==="VPN"&&vpnCatalog.hasBrandCatalog(data)) return showStockRichScreen(ctx,vpnStockBrandHtml()); return startStockAddFlow(ctx,product); });
 function catalogStockPageHtml(number){
  const pg=catalogStock.page(catalogStock.stockProducts(data.products),number);
