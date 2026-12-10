@@ -125,7 +125,7 @@ async function openChrome(environment) {
 
 function controller(page) {
   let tabCrashed = false;
-  page.on('crash', () => { tabCrashed = true; });
+  page.on('crash', () => { tabCrashed = true; console.warn('CHROME_TAB_CRASH_EVENT'); });
   const text = label => page.getByText(label, { exact: true }).filter({ visible: true });
   const deleteProfile = text(/^delete profile$/i);
   const field = page.getByLabel(/^profile name$/i).or(text(/^profile name$/i)
@@ -151,9 +151,9 @@ function controller(page) {
     let timer;
     const deadline = new Promise((_resolve, reject) => {
       timer = setTimeout(() => {
-        tabCrashed = true;
-        reject(Error('CHROME_TAB_CRASHED'));
-      }, 8000);
+        if(tabCrashed||page.isClosed())reject(Error('CHROME_TAB_CRASHED'));
+        else reject(Error('CHROME_OPERATION_TIMEOUT'));
+      }, 15000);
     });
     try { return await Promise.race([operation, deadline]); }
     finally { clearTimeout(timer); }
@@ -1179,10 +1179,20 @@ async function run() {
     } finally { previous.off('framenavigated', onNavigation); }
   }
   async function checkAccount() {
+    let responseTimeout=false;
     for (;;) {
+      stopUnless(!draining,'WORKER_DRAINING');
       try {
-        if (!session.hasCrashed()) return await confirmAccount();
+        if (!session.hasCrashed()) return await confirmAccount(true,{autoSignIn:!responseTimeout});
       } catch (error) {
+        if(error.message==='CHROME_OPERATION_TIMEOUT'&&!session.hasCrashed()){
+          if(once)throw error;
+          if(!responseTimeout)console.warn('WAITING_FOR_CRUNCHYROLL_BROWSER_RESPONSE');
+          responseTimeout=true;
+          // Keep the same tab and re-check read-only state. Never repeat a
+          // potentially submitted login or destructive action on a timeout.
+          await delay(2500);continue;
+        }
         if (!session.hasCrashed() && !chromeCrash(error)) throw error;
       }
       try {
