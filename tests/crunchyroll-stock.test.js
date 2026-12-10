@@ -161,12 +161,13 @@ test('stock button and /rep share the current email and wait for verified worker
     account.profiles[2].pin = '';
     account.profiles[0].customerLinked = true;
     const profileOptions = await call('profile-options', {}, scoped);
-    assert.deepEqual(profileOptions.body, { names: ['Chris', 'Alicia'] });
+    assert.deepEqual(profileOptions.body, { names: ['Chris', 'Alicia'], avoidProfiles: ['Bela'] });
     assert.equal((await call('profile-options', {}, token)).code, 403);
     assert.equal((await call('profile-options', {}, 'wrong-token')).code, 401);
     const pinOptions = (await call('profile-options', {}, scoped, bridge)).body;
     assert.deepEqual(pinOptions.roster, ['Alicia', 'Bela', 'Chris', 'Drew', 'Elin']);
     assert.deepEqual(pinOptions.pinned, ['Bela', 'Drew', 'Elin']);
+    assert.deepEqual(pinOptions.avoidProfiles, ['Bela']);
     assert.equal((await call('profile-pin', { profile: 'Bela' }, scoped)).code, 403);
     assert.equal((await call('profile-pin', { profile: 'Bela' }, token, bridge)).code, 403);
     assert.equal((await call('profile-pin', { profile: 'Unknown' }, scoped, bridge)).code, 404);
