@@ -141,7 +141,7 @@ async function main() {
   start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5901', '-forever', '-shared', '-nopw']);
   start('websockify', ['--web', '/usr/share/novnc', '127.0.0.1:6080', '127.0.0.1:5901']);
   // Separate server-enforced read-only display: no keyboard, pointer or clipboard input.
-  start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5902', '-forever', '-shared', '-nopw', '-viewonly', '-nosel'], true);
+  start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5902', '-forever', '-shared', '-nopw', '-viewonly', '-nosel', '-noremote'], true);
   start('websockify', ['127.0.0.1:6081', '127.0.0.1:5902'], true);
   process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'cr-browser-cache-'));
   try { redirectBrowserCaches(chromeDir, process.env.XDG_CACHE_HOME); }
