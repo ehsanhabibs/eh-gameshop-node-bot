@@ -134,15 +134,19 @@ function resetRequestedProfiles(volume) {
     // Never follow a symlink or delete a whole account/home directory.
     if(directoryExists(profile)) rmSync(profile,{recursive:true,force:true});
     const home=join(root,'home');
-    if(directoryExists(home)) rmSync(join(home,'crunchyroll-last-verified'),{force:true});
+    if(directoryExists(home)) for(const name of ['crunchyroll-last-verified','crunchyroll-worker-key','crunchyroll-worker-paused','crunchyroll-chrome-recovery','crunchyroll-selected']) {
+      rmSync(join(home,name),{force:true});
+      rmSync(join(home,name+'.tmp'),{force:true});
+    }
   }
   for (const entry of readdirSync(state,{withFileTypes:true})) {
-    if (entry.isFile() && /^youtube-family-(?:chrome(?:-[a-f0-9]{24})?|last-verified(?:-[a-f0-9]{24})?|selected-manager|active-manager|manual-until|overview-url(?:-[a-f0-9]{24})?)$/.test(entry.name)) {
+    if (entry.isFile() && /^(?:youtube-family-(?:chrome(?:-[a-f0-9]{24})?|last-verified(?:-[a-f0-9]{24})?|selected-manager|active-manager|manual-until|overview-url(?:-[a-f0-9]{24})?)|selection|exclusive-service-mode)(?:\.tmp)?$/.test(entry.name)) {
       rmSync(join(state,entry.name),{force:true});
     }
   }
   // After a reset, wait for the administrator to choose and verify a service.
-  writeFileSync(join(state,'exclusive-service-mode'),'youtube\n',{mode:0o600});
+  writeFileSync(join(state,'browser-reset-clean-slate'),'1\n',{mode:0o600});
+  writeFileSync(join(state,'browser-reset-hold'),'1\n',{mode:0o600});
   rmSync(request,{force:true});
   console.log('BROWSER_PROFILES_RESET_COMPLETE', 'roots='+roots.length);
   return true;
