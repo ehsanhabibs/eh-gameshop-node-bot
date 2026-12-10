@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { browserStorage } = require('../hosted-worker/chrome-storage');
-const { adaptiveSignIn, enterLogin, classifyLoginFailure } = require('../hosted-worker/cr-adaptive-login');
+const { adaptiveSignIn, enterLogin, classifyLoginFailure, watchAuthNetwork } = require('../hosted-worker/cr-adaptive-login');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const profileEditRoute = /^\/profiles\/manage\/[\w-]{1,128}$/;
@@ -578,25 +578,31 @@ function controller(page) {
 
   async function signIn(credentials, beforeSubmit = () => {}) {
     stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
-    await enterLogin(page,{knownLogin,verification:requiresVerification,read:tabRead,delay,trace:code=>console.log(code)});
-    await adaptiveSignIn(page,credentials,{
-      allowed:knownLogin,verification:requiresVerification,read:tabRead,delay,beforeSubmit,
-      trace:code=>console.log(code)
-    });
-    console.log('CR_LOGIN_STEP_WAIT_REDIRECT');
-    const deadline = Date.now() + 25000;
-    do {
-      stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
-      const url=new URL(page.url());
-      stopUnless(authOrigin(url),'CRUNCHYROLL_LOGIN_REDIRECT_UNEXPECTED');
-      if (!needsSignIn()) {console.log('CR_LOGIN_STEP_REDIRECTED');return;}
-      const alerts=page.getByRole('alert').or(page.locator('[aria-live="assertive"], [data-t*="error"], [data-testid*="error"]')).filter({visible:true});
-      const alertText=await tabRead(alerts.allTextContents()).catch(error=>{if(chromeCrash(error))throw error;return [];});
-      const errorCode=classifyLoginFailure(alertText.join(' '));
-      if(errorCode)throw Error(errorCode);
-      await delay(500);
-    } while (Date.now() < deadline);
-    throw Error('CRUNCHYROLL_LOGIN_REDIRECT_TIMEOUT');
+    // A previous failed auth flow can retain an expired return context.
+    // Start the site's normal first-party login journey once per permitted attempt.
+    await enterLogin(page,{knownLogin,verification:requiresVerification,read:tabRead,delay,fresh:true,trace:code=>console.log(code)});
+    const network=watchAuthNetwork(page,code=>console.log(code));
+    try{
+      await adaptiveSignIn(page,credentials,{
+        allowed:knownLogin,verification:requiresVerification,read:tabRead,delay,
+        beforeSubmit:async()=>{await beforeSubmit();network.arm();},
+        trace:code=>console.log(code)
+      });
+      console.log('CR_LOGIN_STEP_WAIT_REDIRECT');
+      const deadline = Date.now() + 30000;
+      do {
+        stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
+        const url=new URL(page.url());
+        stopUnless(authOrigin(url),'CRUNCHYROLL_LOGIN_REDIRECT_UNEXPECTED');
+        if (!needsSignIn()) {console.log('CR_LOGIN_STEP_REDIRECTED');return;}
+        const alerts=page.getByRole('alert').or(page.locator('[aria-live="assertive"], [data-t*="error"], [data-testid*="error"]')).filter({visible:true});
+        const alertText=await tabRead(alerts.allTextContents()).catch(error=>{if(chromeCrash(error))throw error;return [];});
+        const errorCode=classifyLoginFailure(alertText.join(' '));
+        if(errorCode)throw Error(errorCode);
+        await delay(500);
+      } while (Date.now() < deadline);
+      throw Error(network.failure());
+    }finally{network.finish();}
   }
 
   async function renameProfiles(job, emit, progress) {
