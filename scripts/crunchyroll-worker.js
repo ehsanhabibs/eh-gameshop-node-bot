@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { browserStorage } = require('../hosted-worker/chrome-storage');
+const { adaptiveSignIn } = require('../hosted-worker/cr-adaptive-login');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const profileEditRoute = /^\/profiles\/manage\/[\w-]{1,128}$/;
@@ -11,12 +12,12 @@ const isAdd = mode => mode === 'add' || mode === 'add-live';
 const isRemove = mode => mode === 'remove' || mode === 'remove-live';
 const createProgress = () => ({ added: new Map(), removed: new Map(), renamed: new Map(), completed: new Map() });
 const loginOrigin = 'https://sso.crunchyroll.com';
-const loginPath = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome\/)?(?:login|signin)\/?$/i;
+const loginPath = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome(?:\/(?:login|signin))?|login|signin)(?:\/(?:password|email))?\/?$/i;
 const authOrigin = url => [origin, loginOrigin].includes(url.origin);
 const knownLogin = url => authOrigin(url) && loginPath.test(url.pathname);
 const verificationPath = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:verify-?email|verify-?device|device-verification|security-verification|mfa)(?:\/|$)/i;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-const signedInUrl = url => url.origin === origin &&
+const signedInUrl = url => url.origin === origin && !knownLogin(url) &&
   !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:welcome\/)?(?:login|signin)(?:\/|$)/i.test(url.pathname);
 const chromeCrash = error => /CHROME_TAB_CRASHED|page crashed|target crashed|target page, context or browser has been closed|(?:target|session) closed/i.test(error?.message || '');
 
@@ -576,45 +577,12 @@ function controller(page) {
   }
 
   async function signIn(credentials, beforeSubmit = () => {}) {
-    const userSelector = 'input[type="email"], input[autocomplete="username"], input[name="email"]';
-    const user = page.locator(userSelector).filter({ visible: true });
-    const password = page.locator('input[type="password"]').filter({ visible: true });
-    for (let attempt = 0; attempt < 2; attempt++) {
-      stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
-      if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
-      await password.waitFor({ timeout: 6000 }).catch(() => {});
-      stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
-      if (knownLogin(new URL(page.url())) && await count(user) === 1 && await count(password) === 1) break;
-      if (attempt === 1) throw Error('CRUNCHYROLL_LOGIN_FORM_MISSING');
-      await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded' });
-      await delay(750);
-    }
-    stopUnless(knownLogin(new URL(page.url())) && await count(user) === 1 && await count(password) === 1,
-      'CRUNCHYROLL_LOGIN_FORM_MISSING');
-    const form = password.locator('xpath=ancestor::form[1]');
-    const hasForm = await count(form) === 1;
-    stopUnless(!hasForm || await count(form.locator(userSelector).filter({ visible: true })) === 1,
-      'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
-    const safeForm = await tabRead(password.evaluate(input => {
-      if (!input.form) return true;
-      return ['https://www.crunchyroll.com', 'https://sso.crunchyroll.com'].includes(new URL(input.form.action, location.href).origin);
-    }));
-    stopUnless(safeForm && knownLogin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
-    await user.fill(credentials.email);
-    stopUnless(knownLogin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
-    await password.fill(credentials.password);
-    // The site describes the disabled button with an aria-label that replaces "Log In".
-    // Use the submit control in the verified password form after filling the fields.
-    const loginButton = form.locator('button[data-t="login-button"][type="submit"]').filter({ visible: true });
-    const submitByType = form.locator('button[type="submit"], input[type="submit"]').filter({ visible: true });
-    const named = (hasForm ? form : page).getByRole('button', { name: signInLabel }).filter({ visible: true });
-    let submit = loginButton;
-    if (!await count(submit)) submit = await count(submitByType) === 1 ? submitByType : named;
-    stopUnless(await count(submit) === 1 && knownLogin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_SUBMIT_MISSING');
-    await submit.click({ trial: true, timeout: 6000 });
-    await beforeSubmit();
-    stopUnless(knownLogin(new URL(page.url())), 'CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
-    await submit.click({ timeout: 5000 });
+    stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
+    if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await adaptiveSignIn(page,credentials,{
+      allowed:knownLogin,verification:requiresVerification,read:tabRead,delay,beforeSubmit,
+      trace:code=>console.log(code)
+    });
     const deadline = Date.now() + 12000;
     do {
       stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
