@@ -34,7 +34,7 @@ test('verified native customer order can use matching stock, never unpaid or twi
  const data={orders:[],stocks:[],resellers:{},ledger:[]};
  const o=domain.createCustomerSubscriptionOrder(data,{customerId:'123456',product:'Amazon Prime',priceEach:100,durationDays:30});
  Object.assign(o,{source:'customer_telegram',deliveryMode:'Auto'});const i=o.items[0],today=()=> '2026-12-09';
- assert.equal(queue.eligible(data,o,i),false);o.paymentStatus='Verified';assert.equal(queue.eligible(data,o,i),true);
+ assert.equal(queue.eligible(data,o,i),false);Object.assign(o,{paymentStatus:'Verified',transactionId:'VERIFIED123',paymentVerifiedAt:'2026-12-09T01:00:00Z',paymentVerifiedBy:'SMS Activity'});assert.equal(queue.eligible(data,o,i),true);
  assert.equal(queue.choice(data,o,i,today()),null);
  data.stocks.push({id:'st',product:'Prime',originalExpiry:'2027-01-09',status:'Available',lifecycleStatus:'Active',email:'sample@example.com',password:'sample',profiles:[{id:'p',profile:'Profile 1',active:true,status:'Available'}]});
  const delivery=require('../lib/customer-delivery');let sends=0;
