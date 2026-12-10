@@ -16,6 +16,7 @@ const adminLedger=require('./lib/admin-ledger-view');
 const sandbox=require('./lib/sandbox-reseller');
 const { syncTrackedMessages } = require('./lib/telegram-message-sync');
 const youtubeRequests = require('./lib/youtube-requests');
+const supportLinks=require('./lib/support-order-links');
 const { paymentNumbers, paymentInstructions, sendPaymentCard, sendPaymentDiff, sendPaymentWidget, syncDueMessages, isMenuInput } = require('./lib/v1216-corrections');
 const {activationHandoffHtml}=require('./lib/activation-handoff');
 
@@ -660,6 +661,14 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     ]) });
   });
 
+  bot.action(/^rs:ticket:([A-Za-z0-9_-]{1,45})$/,async ctx=>{
+    if(ctx.chat?.type!=='private'||!data.resellers?.[String(ctx.from.id)]?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});
+    const order=supportLinks.ownedOrder(data,ctx.match[1],ctx.from.id);
+    if(!order)return ctx.answerCbQuery('Order unavailable.',{show_alert:true});
+    flows.set(ctx.from.id,{mode:'ticket',step:'issue',orderId:order.id});
+    await ctx.answerCbQuery();
+    return ctx.reply('🛟 <b>SUPPORT · '+safe(order.id)+'</b>\n'+safe(order.product||'YouTube Premium')+'\n\nসমস্যাটি লিখে পাঠাও।\nঅন্য Menu বা /cancel দিয়ে বাতিল করতে পারবে।',{parse_mode:'HTML'});
+  });
   bot.command('support', async ctx => {
     flows.delete(ctx.from.id);
     flows.set(ctx.from.id, { mode: 'ticket', step: 'order' });
@@ -854,8 +863,13 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
 
   bot.on('text', async (ctx, next) => {
     const f = flows.get(ctx.from.id);
-    if (!f) return next();
     const input = String(ctx.message.text || '').trim();
+    if (!f) {
+      if(ctx.chat?.type!=='private'||isAdmin(ctx)||!data.resellers?.[String(ctx.from.id)]?.active||!/^(?:EHG-|EH-|YT(?:P)?-?|ORDER-)[A-Za-z0-9-]+$/i.test(input))return next();
+      const order=supportLinks.ownedOrder(data,input,ctx.from.id);
+      if(!order||! /^[A-Za-z0-9_-]{1,45}$/.test(String(order.id)))return next();
+      return ctx.reply('<b>ORDER FOUND</b>\n<code>'+safe(order.id)+'</code> · '+safe(order.product||'YouTube Premium')+'\nStatus: '+safe(order.status||'Pending')+'\n\nNeed help with this order?',{parse_mode:'HTML',reply_markup:{inline_keyboard:[[{text:'CONTACT SUPPORT',callback_data:'rs:ticket:'+order.id,style:'primary'}]]}});
+    }
     if (input.startsWith('/')) return next();
     if(f.mode==='resellerServiceTarget'){
       const r=data.resellers?.[String(ctx.from.id)];if(ctx.chat?.type!=='private'||!r?.active||!r.creditAuthorized){flows.delete(ctx.from.id);return ctx.reply('Active reseller credit access required.');}
@@ -879,16 +893,19 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
       }catch(e){f.submitting=false;console.error('YouTube reseller email submission failed:',e.stack||e.message);if(f.mode==='youtubeFamilyEmails'&&flows.get(ctx.from.id)===f)return ctx.reply('Email not accepted: '+String(e.message||'Email validation failed.')+'\nCheck the quantity and send the corrected emails.');return editResellerRich(ctx,`<h2>⚠️ EMAIL NOT ACCEPTED</h2><p>${safe(e.message||'Email validation failed.')}</p><p>তথ্য ঠিক করে আবার Email পাঠাও।</p><p><tg-button type="callback_data" style="link" data="rs:youtube:back">← BACK</tg-button></p>`);}
     }
     if (f.mode === 'ticket') {
-      if (f.step === 'order') { f.orderId = input; f.step = 'issue'; return ctx.reply('সমস্যাটি সংক্ষেপে লিখো:'); }
+      if(ctx.chat?.type!=='private')return next();
+      if (f.step === 'order') { const order=supportLinks.ownedOrder(data,input,ctx.from.id);if(!order)return ctx.reply('নিজের সঠিক Order ID পাঠাও।');f.orderId=order.id; f.step = 'issue'; return ctx.reply('সমস্যাটি সংক্ষেপে লিখো:'); }
       if (f.step === 'issue') {
+        const order=supportLinks.ownedOrder(data,f.orderId,ctx.from.id);if(!order){flows.delete(ctx.from.id);return ctx.reply('Order unavailable. Reopen /support.');}
+        if(!input||input.length>2000)return ctx.reply('সমস্যাটি ১–২০০০ অক্ষরের মধ্যে লিখো।');
         const issue = input.toLowerCase();
         let ticket = (data.tickets || []).find(t => String(t.orderId).toLowerCase() === String(f.orderId).toLowerCase() && String(t.customerId) === String(ctx.from.id) && t.issueKey === issue && t.status !== 'Resolved');
         if (!ticket) {
           ticket = { id: `EH-${data.nextTicketId++}`, orderId: f.orderId, customerId: String(ctx.from.id), customerName: [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' '), issue: input, issueKey: issue, status: 'Open', messages: [], createdAt: new Date().toISOString() };
           data.tickets.push(ticket);
         }
-        ticket.messages.push({ from: String(ctx.from.id), text: input, at: new Date().toISOString() }); persist(); flows.delete(ctx.from.id);
-        for (const adminId of (process.env.ADMIN_IDS || '').split(/[ ,]+/).filter(Boolean)) { try { await adminTopicTelegram('support').sendMessage(Number(adminId), `🛟 <b>SUPPORT TICKET ${ticket.id}</b>\nOrder: ${safe(ticket.orderId)}\nCustomer: ${safe(ticket.customerName)} (<code>${ticket.customerId}</code>)\nStatus: ${ticket.status}\nIssue: ${safe(ticket.issue)}`, { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('💬 Reply', `ticket:reply:${ticket.id}`), Markup.button.callback('⏸ Hold', `ticket:hold:${ticket.id}`)], [Markup.button.callback('✅ Resolve', `ticket:resolve:${ticket.id}`), Markup.button.callback('🔁 Reopen', `ticket:reopen:${ticket.id}`)]]) }); } catch { /* ignore unavailable admin chat */ } }
+        ticket.messages.push({ from: String(ctx.from.id), text: input, at: new Date().toISOString() }); await persist(); flows.delete(ctx.from.id);
+        for (const adminId of (process.env.ADMIN_IDS || '').split(/[ ,]+/).filter(Boolean)) { try { await supportLinks.sendTicketNotice(adminTopicTelegram('support'),adminId,data,ticket,{message:input}); } catch { console.warn('SUPPORT_NOTICE_SEND_FAILED',ticket.id); } }
         return ctx.reply(`✅ আপনার Support Ticket তৈরি/আপডেট হয়েছে।\nTicket ID: <code>${ticket.id}</code>\nOrder ID: <code>${safe(ticket.orderId)}</code>\nStatus: ${ticket.status}\nএই Ticket-এ উত্তর দিতে /support আবার ব্যবহার করে Order ID দিন।`, { parse_mode: 'HTML' });
       }
     }
@@ -951,6 +968,7 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
 
   bot.action(/^duepay:(confirm|reject):(DCR-\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await adminOnly(ctx))return;const [,action,id]=ctx.match;const r=(data.dueClearanceRequests||[]).find(x=>x.id===id);if(!r)return ctx.reply('Payment request not found.');if(ctx.callbackQuery?.message?.chat?.id&&ctx.callbackQuery?.message?.message_id)domain.trackTelegramMessage(r,{chatId:ctx.callbackQuery.message.chat.id,messageId:ctx.callbackQuery.message.message_id,kind:'admin_due_review'});if(r.status!=='Pending'){await updateDueRequestMessages(r);return;}if(require('./lib/reseller-due-payment').awaitingAuto(r))return ctx.reply('Automatic verification is in progress.');if(action==='confirm'){try{require('./lib/sms-activity').assertUnusedPayment(data,r,'reseller_due');r.previousDue=domain.dueForReseller(data,r.resellerId);const row=domain.settleResellerDue(data,r.resellerId,r.amount,{transactionId:r.transactionId,paymentMethod:r.paymentMethod,confirmedBy:String(ctx.from.id),requestId:r.id});r.status='Confirmed';r.confirmedAt=new Date().toISOString();r.confirmedBy=String(ctx.from.id);r.ledgerId=row.id;r.remainingDue=domain.dueForReseller(data,r.resellerId);await persist();await updateDueRequestMessages(r);return;}catch(e){return ctx.reply(`❌ Cannot confirm: ${safe(e.message)}`,{parse_mode:'HTML'});}}r.status='Rejected';r.rejectedAt=new Date().toISOString();r.rejectedBy=String(ctx.from.id);r.adminNote='Payment could not be verified';await persist();await updateDueRequestMessages(r);return;});
 
+  supportLinks.registerAdmin(bot,{data,isAdmin});
   bot.action(/^ticket:(reply|hold|resolve|reopen):(EH-\d+)$/, async ctx => {
     await ctx.answerCbQuery(); if (!await adminOnly(ctx)) return;
     const [, action, id] = ctx.match; const ticket = (data.tickets || []).find(t => t.id === id); if (!ticket) return ctx.reply('Ticket পাওয়া যায়নি।');
