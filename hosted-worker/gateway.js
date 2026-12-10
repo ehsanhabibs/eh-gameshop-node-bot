@@ -514,6 +514,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     });
     const output = line => {
       // Forward only fixed event codes: no DOM text, URL query, or credentials.
+      if(/^CR_LOGIN_NETWORK_(?:REQUEST|FAILED|HTTP_[1-5][0-9][0-9]|NOT_OBSERVED)$/.test(line)){console.log(line);return;}
       if(/^CR_LOGIN_(?:STEP|STATE)_[A-Z_]{1,40}$/.test(line)){
         if(!stoppingWorker)crLoginStep=line.replace(/^CR_LOGIN_(?:STEP|STATE)_/,'');
         console.log(line);return;
@@ -1181,7 +1182,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { 'X-Cr-Profile-Bridge': bridge, 'Content-Type': 'application/json' },
         body: JSON.stringify({ version: workerVersion, after, activeStockId: stockId,
-          waitingForLogin: canRefreshSignIn(), verificationRequired: status==='WAITING_FOR_CRUNCHYROLL_APPROVAL', waitingForProfile: waitingForProfile(),
+          waitingForLogin: canRefreshSignIn(), verificationRequired: status==='WAITING_FOR_CRUNCHYROLL_APPROVAL', loginFailureCode:crLoginError, waitingForProfile: waitingForProfile(),
           workerPresent: Boolean(worker || stoppingWorker),
           loginReady: status === 'BROWSER_WORKER_READY', handledLogin })
       }).catch(() => null);
