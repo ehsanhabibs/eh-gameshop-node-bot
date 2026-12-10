@@ -143,6 +143,30 @@ async function openChrome(environment) {
   return tabs[0];
 }
 
+// Interpret explicit membership fields only; never infer expiry from a billing date.
+function parseMembership(text){
+ const lines=String(text||'').split(/\r?\n/).map(v=>v.trim().replace(/\s+/g,' ')).filter(Boolean).slice(0,250);
+ const valueFor=(labels)=>{
+  for(let i=0;i<lines.length;i++){
+   const line=lines[i];
+   for(const label of labels){
+    if(line.toLowerCase()===label.toLowerCase())return lines[i+1]||'';
+    if(line.toLowerCase().startsWith(label.toLowerCase()+':'))return line.slice(label.length+1).trim();
+   }
+  }
+  return '';
+ };
+ const status=valueFor(['Membership status','Subscription status','Current membership status']);
+ const plan=valueFor(['Current plan','Membership plan','Plan','Membership type','Your plan','Current membership']);
+ const renewal=valueFor(['Auto renewal','Auto-renewal','Automatic renewal','Auto renew']);
+ const date=v=>/^(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4}|[A-Za-z]{3,9} \d{1,2},? \d{4}|\d{1,2} [A-Za-z]{3,9} \d{4})$/.test(v)?v:'Unavailable';
+ const knownPlan=['Fan','Mega Fan','Ultimate Fan','Free'].find(p=>p.toLowerCase()===plan.toLowerCase())||'Unavailable';
+ return {status:/^active$/i.test(status)?'Active':/^(inactive|expired|no active membership|free)$/i.test(status)?'Inactive':'Unavailable',
+  plan:knownPlan,expiry:date(valueFor(['Membership expiry','Membership expiration date','Expiration date','Membership ends','Membership ends on','Access ends','Expires on','Subscription ends','Valid until'])),
+  billing:date(valueFor(['Next billing date','Next payment date','Next charge date','Billing date'])),
+  renewal:/^(on|enabled|yes)$/i.test(renewal)?'On':/^(off|disabled|no)$/i.test(renewal)?'Off':'Unavailable'};
+}
+
 function controller(page) {
   let tabCrashed = false;
   page.on('crash', () => { tabCrashed = true; console.warn('CHROME_TAB_CRASH_EVENT'); });
@@ -231,6 +255,44 @@ function controller(page) {
       .filter(word => /^[a-z\d.!#$%&'+/=?^_`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(word)));
     stopUnless(addresses.size === 1, 'ACCOUNT_EMAIL_NOT_VISIBLE_OR_AMBIGUOUS');
     return [...addresses][0];
+  }
+
+  async function membershipInfo(expected){
+    stopUnless(await accountEmail()===expected,'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
+    const links=page.getByRole('link',{name:/^membership info$/i}).filter({visible:true});
+    let destination=origin+'/account/membership';
+    if(await count(links)===1){
+      const href=await links.getAttribute('href');
+      if(href){
+        const url=new URL(href,origin);
+        stopUnless(url.origin===origin&&/^\/account\/(?:membership|membership-info)\/?$/.test(url.pathname),'MEMBERSHIP_PAGE_UNVERIFIED');
+        destination=url.href;
+      }
+    }
+    await guard();
+    await page.goto(destination,{waitUntil:'domcontentloaded',timeout:15000});
+    await guard();
+    stopUnless(!await needsProfile(),'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
+    const url=new URL(page.url());
+    stopUnless(url.origin===origin&&/^\/account\/(?:membership|membership-info)\/?$/.test(url.pathname),'MEMBERSHIP_PAGE_UNVERIFIED');
+    const heading=page.getByRole('heading',{name:/^(?:membership info|membership information|membership|subscription)$/i}).filter({visible:true});
+    const main=page.getByRole('main').filter({visible:true});
+    await heading.or(main).first().waitFor({timeout:10000}).catch(()=>{});
+    await guard();
+    stopUnless(!await needsProfile(),'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
+    const landed=new URL(page.url());
+    stopUnless(landed.origin===origin&&/^\/account\/(?:membership|membership-info)\/?$/.test(landed.pathname),'MEMBERSHIP_PAGE_UNVERIFIED');
+    // Wait for a recognized field to render; missing/ambiguous values stay unavailable.
+    let result;
+    for(let i=0;i<10;i++){
+      const scope=await count(main)===1?main:page.locator('body');
+      result=parseMembership(await tabRead(scope.innerText()));
+      if(Object.values(result).some(v=>v!=='Unavailable'))break;
+      await delay(400);
+    }
+    // Return only allowlisted membership fields. Never transmit raw page text or billing credentials.
+    stopUnless(await accountEmail()===expected,'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
+    return result;
   }
 
   async function selectUnlockedProfile(names) {
@@ -997,7 +1059,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn,
+  return { accountEmail, membershipInfo, checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn,
     waitForProfile, requiresVerification, refreshSignIn, selectUnlockedProfile, captureBrowserView,
     selectPinnedProfile, selectRecoveryProfile, hasCrashed: () => tabCrashed };
 }
@@ -1038,7 +1100,7 @@ async function run() {
   });
   async function post(action, body) {
     const hosted = hostedQueue && ['queue', 'claim'].includes(action);
-    const bridgeRequest = hosted || (pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login'].includes(action));
+    const bridgeRequest = hosted || (pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login', 'membership-claim', 'membership-result'].includes(action));
     let response;
     try {
       response = await fetch(new URL('/api/cr-worker/' + action, base), {
@@ -1407,6 +1469,30 @@ async function run() {
     const email = await checkAccount();
     confirmedEmail = email;
     claimOrJobInProgress = true;
+    // New API is optional during staggered rollout. The profile job protocol is unchanged.
+    let check=null;
+    if(hostedQueue)try{({check}=await post('membership-claim',{email}));}
+    catch(error){if(error.message!=='WORKER_HTTP_404')throw error;}
+    if(check){
+      console.log('CR_MEMBERSHIP_CHECK_STARTED');
+      let result;
+      try{result=await session.membershipInfo(email);}
+      catch(error){
+        console.warn('CR_MEMBERSHIP_CHECK_UNAVAILABLE',startupFailure(error));
+        if(session.hasCrashed()||chromeCrash(error)||error.message==='CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY')throw error;
+        // An unavailable result never guesses premium status.
+        stopUnless(await session.accountEmail()===email,'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
+        result=parseMembership('');
+      }
+      await post('membership-result',{...check,...result});
+      console.log('CR_MEMBERSHIP_CHECK_FINISHED');
+      claimOrJobInProgress=false;
+      if(!ready){console.log('BROWSER_WORKER_READY');ready=true;}
+      if(process.connected)process.send('cr-display-idle');
+      if(priorityTurn)break;
+      if(!draining)await delay(1000);
+      continue;
+    }
     const { job } = await post('claim', { email, version: workerVersion });
     if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
     console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
@@ -1490,4 +1576,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { controller, scopedEmail, maskEmail, workerVersion, recoveryGuard, recoveryEntryCandidates };
+module.exports = { controller, scopedEmail, maskEmail, workerVersion, recoveryGuard, recoveryEntryCandidates, parseMembership };
