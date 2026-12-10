@@ -17,4 +17,4 @@ jobs:
       - run: node --check hosted-worker/gateway.js
       - run: node --check scripts/youtube-family-worker.js
       - run: node --test tests/hosted-family-*.test.js
-      - run: node --test tests/runner-memory-guard.test.js
+      - run: node --test tests/runner-memory-guard.test.js tests/runner-full-reset.test.js tests/hosted-worker-account-profile.test.js tests/hosted-worker-chrome-storage.test.js
