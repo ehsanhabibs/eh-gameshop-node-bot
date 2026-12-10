@@ -17,6 +17,7 @@ RUN node /app/hosted-worker/fix-novnc-touch.js /usr/share/novnc/core/input/gestu
 RUN cat /app/hosted-worker/mobile-view.css >> /usr/share/novnc/app/styles/base.css
 COPY scripts/crunchyroll-worker.js /app/scripts/crunchyroll-worker.js
 COPY scripts/youtube-family-worker.js /app/scripts/youtube-family-worker.js
+COPY scripts/prime-profile-name-worker.js /app/scripts/prime-profile-name-worker.js
 ENV HOME=/data/home DISPLAY=:99 PORT=8080
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/hosted-worker/entrypoint.sh"]
