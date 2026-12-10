@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {decideLogin,adaptiveSignIn,enterLogin,hasLoginContext,classifyLoginFailure}=require('../hosted-worker/cr-adaptive-login');
+const {decideLogin,adaptiveSignIn,enterLogin,hasLoginContext,classifyLoginFailure,watchAuthNetwork}=require('../hosted-worker/cr-adaptive-login');
 test('recognizes staged login and legacy combined form',()=>{
  const base={email:0,password:0,login:0,continueCount:0,passwordMode:0,emailEntered:false};
  for(const [s,expected] of [
@@ -82,4 +82,50 @@ test('existing dashboard relays only fixed login step codes and keeps verificati
  assert.ok(worker.includes('await enterLogin(page,'));
  assert.ok(worker.includes('CR_LOGIN_STEP_ACCOUNT_VERIFIED'));
  assert.ok(worker.includes("stopUnless(!expectedEmail || email === expectedEmail"));
+});
+
+test('network diagnostics observe only bounded first-party auth status and remove listeners',()=>{
+ const {EventEmitter}=require('node:events');
+ const page=new EventEmitter(),events=[];
+ const network=watchAuthNetwork(page,x=>events.push(x));
+ const request=(url,method='POST')=>({url:()=>url,method:()=>method});
+ const safe=request('https://sso.crunchyroll.com/api/login?private=fixture');
+ const other=request('https://example.test/login');
+ const asset=request('https://sso.crunchyroll.com/assets/logo');
+ page.emit('request',safe);assert.equal(events.length,0);
+ network.arm();page.emit('request',other);page.emit('request',asset);page.emit('request',safe);
+ page.emit('response',{request:()=>other,status:()=>403});
+ page.emit('response',{request:()=>safe,status:()=>401});
+ assert.deepEqual(events,['CR_LOGIN_NETWORK_REQUEST','CR_LOGIN_NETWORK_HTTP_401']);
+ assert.equal(network.failure(),'CRUNCHYROLL_LOGIN_HTTP_REJECTED');
+ network.finish();assert.equal(page.listenerCount('request'),0);
+ assert.equal(page.listenerCount('response'),0);
+ assert.equal(page.listenerCount('requestfailed'),0);
+});
+test('no observed request, network failure, security rejection, rate limit and redirect timeout are distinct',()=>{
+ const {EventEmitter}=require('node:events');
+ const run=(status,failed=false)=>{
+  const page=new EventEmitter(),net=watchAuthNetwork(page);
+  net.arm();
+  const req={url:()=> 'https://api.crunchyroll.com/auth/v1/token',method:()=> 'POST'};
+  if(status!==null||failed)page.emit('request',req);
+  if(status!==null)page.emit('response',{request:()=>req,status:()=>status});
+  if(failed)page.emit('requestfailed',req);
+  const result=net.failure();net.finish();return result;
+ };
+ assert.equal(run(null),'CRUNCHYROLL_LOGIN_REQUEST_NOT_OBSERVED');
+ assert.equal(run(null,true),'CRUNCHYROLL_LOGIN_NETWORK_FAILED');
+ assert.equal(run(403),'CRUNCHYROLL_LOGIN_ACCESS_DENIED');
+ assert.equal(run(429),'CRUNCHYROLL_LOGIN_RATE_LIMITED');
+ assert.equal(run(503),'CRUNCHYROLL_LOGIN_SITE_ERROR');
+ assert.equal(run(200),'CRUNCHYROLL_LOGIN_REDIRECT_TIMEOUT');
+});
+test('runner dispatch shares sanitized failure reason and fresh login uses network observation',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const gateway=fs.readFileSync(path.join(__dirname,'../hosted-worker/gateway.js'),'utf8');
+ const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
+ assert.ok(gateway.includes('loginFailureCode:crLoginError'));
+ assert.ok(gateway.includes('CR_LOGIN_NETWORK_(?:REQUEST|FAILED|HTTP_'));
+ assert.ok(worker.includes('fresh:true'));
+ assert.ok(worker.includes('finally{network.finish();}'));
 });
