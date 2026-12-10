@@ -134,7 +134,7 @@ function resetRequestedProfiles(volume) {
     // Never follow a symlink or delete a whole account/home directory.
     if(directoryExists(profile)) rmSync(profile,{recursive:true,force:true});
     const home=join(root,'home');
-    if(directoryExists(home)) for(const name of ['crunchyroll-last-verified','crunchyroll-worker-key','crunchyroll-worker-paused','crunchyroll-chrome-recovery','crunchyroll-selected']) {
+    if(directoryExists(home)) for(const name of ['crunchyroll-last-verified','crunchyroll-worker-key','crunchyroll-worker-paused','crunchyroll-chrome-recovery','crunchyroll-recovery-hold','crunchyroll-selected']) {
       rmSync(join(home,name),{force:true});
       rmSync(join(home,name+'.tmp'),{force:true});
     }
