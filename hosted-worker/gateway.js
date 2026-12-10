@@ -512,7 +512,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     queueHadJob = false;crDisplayJob=false;
     chromeEmail = '';
     worker = spawn(process.execPath, ['/app/scripts/crunchyroll-worker.js'], {
-      env: { ...process.env, YOUTUBE_FAMILY_LOGIN_VAULT: undefined, YOUTUBE_FAMILY_DEFAULT_PASSWORD: undefined, YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: undefined, EH_RUNNER_SINGLE_TURN:exclusiveMode?'':'1', YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
+      env: { ...process.env, YOUTUBE_FAMILY_LOGIN_VAULT: undefined, YOUTUBE_FAMILY_DEFAULT_PASSWORD: undefined, YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: undefined, EH_RUNNER_SINGLE_TURN:'1', YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
         CRUNCHYROLL_CHROME_DEBUG_PORT: String(chromeDebugPort), CRUNCHYROLL_BOT_URL: botUrl },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });
@@ -545,11 +545,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
         else if (line === 'RECOVERING_CHROME_TAB' && status !== 'CHROME_PROFILE_REVIEW') status = line;
       }
-      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|SIGNING_IN_TO_CRUNCHYROLL|SIGN_IN_ATTEMPT_FAILED|SIGN_IN_RECOVERY_RETRY_REQUIRED|SIGN_IN_REFRESH_FAILED|CHROME_TAB_CRASH_EVENT|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|QUEUE_POLL_RETRY|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|SIGNING_IN_TO_CRUNCHYROLL|SIGN_IN_ATTEMPT_FAILED|SIGN_IN_RECOVERY_RETRY_REQUIRED|SIGN_IN_REFRESH_FAILED|CHROME_TAB_CRASH_EVENT|CR_PROFILE_STEP_|CHROME_RECOVERY_PROFILE_|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|QUEUE_POLL_RETRY|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
     };
     createInterface({ input: worker.stdout }).on('line', output);
     createInterface({ input: worker.stderr }).on('line', output);
+    const launchedWorker=worker;
     worker.on('message', message => {
+      if(worker!==launchedWorker||stoppingWorker||switching||shuttingDown)return;
       if(message==='cr-display-idle')crDisplayJob=false;
       if (message?.type === 'account' && typeof message.email === 'string' &&
           /^[a-z\d._+-]{1,2}\*\*\*@[a-z\d.-]+$/i.test(message.email)) {
@@ -558,6 +560,14 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           const identity = workerIdentity(readSavedKey());
           if (identity?.stockId === stockId && maskEmail(identity.email) === chromeEmail) {
             writePrivateFile(join(home, 'crunchyroll-last-verified'), JSON.stringify({ email: identity.email, at: Date.now() }));
+            if(exclusiveMode==='crunchyroll'&&exclusiveRun&&!modeChanging){
+              // Explicit Verify & Run has now passed exact account verification.
+              // Preserve the worker and queue; close only input-enabled viewers.
+              disconnectAdmin();for(const socket of scopedViewerSockets)socket.destroy();
+              fs.rmSync(exclusiveFile,{force:true});fs.rmSync(resetHoldFile,{force:true});fs.rmSync(familyWindowFile,{force:true});
+              exclusiveMode='';exclusiveRun=false;resetHold=false;
+              console.log('CR_ACCOUNT_VERIFIED_AUTO_RESUMED');
+            }
           }
         } catch {}
       }
@@ -635,7 +645,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       WAITING_FOR_TELEGRAM_JOB: 'Telegram-এ কাজ কিউতে গেলে runner নিজে চালু হবে।',
       SWITCHING_ACCOUNT: 'নতুন অ্যাকাউন্টের Chrome খোলা হচ্ছে।',
       RESETTING_CHROME_TABS: 'পুরোনো ট্যাব বন্ধ করে নতুন Chrome খোলা হচ্ছে।',
-      WAITING_FOR_CRUNCHYROLL_PROFILE: 'Crunchyroll লগইন আছে। Chrome ডেস্কটপে একটি প্রোফাইল বেছে নাও। PIN চাইলে সেখানে দাও। তারপর runner নিজেই কিউ দেখবে।',
+      WAITING_FOR_CRUNCHYROLL_PROFILE: 'Profile selection যাচাই চলছে। নিরাপদে মিল না পেলে বিস্তারিত status দেখাবে।',
       WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE: 'বটের Stock তালিকায় মেলে এমন PIN-ছাড়া প্রোফাইল খুলতে পারেনি। একটি PIN-ছাড়া প্রোফাইল থাকলে পরেরবার runner নিজেই সেটি খুলতে পারবে।',
       WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE: 'Crunchyroll-এর প্রোফাইলগুলো Stock-এর নামের সঙ্গে মিলিয়ে দেখা দরকার। runner কোনো PIN দেয়নি।',
       WAITING_FOR_CRUNCHYROLL_CORRECT_PIN: 'Crunchyroll চেষ্টা করা প্রোফাইলগুলোর সেভ করা PIN গ্রহণ করেনি। Stock-এ সঠিক PIN আপডেট করো।',
@@ -654,6 +664,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       'WORKER_STOPPED WORKER_HTTP_401': 'Telegram বট এই key গ্রহণ করছে না। নতুন key দিয়ে ড্যাশবোর্ডে ঢোকো।',
     };
     let detail = info[status] || '';
+    if(exclusiveMode==='crunchyroll'&&exclusiveRun&&status==='CONNECTING_TO_CHROME')detail='Automatic account verification চলছে; সফল হলে Queue নিজে resume হবে।';
     if(status==='WAITING_FOR_CRUNCHYROLL_SIGN_IN'&&crLoginError){
       const reasons={
         CRUNCHYROLL_LOGIN_CREDENTIALS_REJECTED:'সাইট Email/Password গ্রহণ করেনি। Stock credentials পরীক্ষা করুন।',
@@ -683,7 +694,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const selectedWorkerStatus=exclusiveMode==='youtube'?familyStatus:status;
     const selectedReady=exclusiveRun&&(exclusiveMode==='youtube'?familyStatus==='WORKER_READY':status==='BROWSER_WORKER_READY');
     return { status: exclusiveMode ? (modeChanging?'SWITCHING_SERVICE':exclusiveRun?(selectedReady?'SELECTED_SERVICE_READY':selectedWorkerStatus):'SERVICE_MANUAL_MODE') : familyManual ? 'GOOGLE_FAMILY_MANUAL_MODE' : status,
-      overviewMode:exclusiveMode||familyManual||resetHold?'MANUAL MODE':'AUTO MODE',
+      overviewMode:(exclusiveMode&&!exclusiveRun)||familyManual||(resetHold&&!exclusiveRun)?'MANUAL MODE':'AUTO MODE',
       overview:resetHold&&!exclusiveMode?{text:'LOGIN REQUIRED · QUEUE PAUSED',tone:'warn',active:false}:overviewBadge({familyJob:familyDisplayJob,crJob:crDisplayJob,mode:exclusiveMode,run:exclusiveRun,raw:status,family:familyStatus,desktopState:desktop(),changing:modeChanging||switching,manual:familyManual}),
       exclusiveMode,exclusiveRun,selectedReady,serviceBusy:modeChanging||switching||familyBusy||Boolean(worker&&queueHadJob)||stoppingWorker,
       detail: pendingFamilySetup?(familyStatus==='WAITING_FOR_GOOGLE_SIGN_IN'?'Google Login করুন · সঠিক Gmail যাচাই হলে Auto Queue চালু হবে।':familyStatus==='WAITING_FOR_MANAGER_VERIFICATION'?'নির্বাচিত Gmail মিলছে না · সঠিক Account নির্বাচন করুন।':familyStatus==='WORKER_START_FAILED'||familyStatus==='DISCONNECTED'?'Verification থেমেছে · Manager আবার Select করুন।':'Manager যাচাই চলছে · সফল হলে Auto Queue নিজে চালু হবে।'):resetHold&&!exclusiveMode?'Reset সম্পন্ন। নতুন Account Login ও Verify করে Resume চাপুন।':exclusiveMode ? services[exclusiveMode].name+' selected · অন্য Service-এর কাজ অপেক্ষায় থাকবে।'+(exclusiveRun&&exclusiveMode==='crunchyroll'?' '+detail:'') : familyManual ? (priorityNotice||'Google Family browsing · নতুন reseller order নিরাপদ জায়গায় এলে অগ্রাধিকার পাবে।') : priorityActive()?(priorityNotice||'Reseller order priority · Browser automation চলছে।'):detail,
