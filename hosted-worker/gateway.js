@@ -360,7 +360,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       env: { PATH: process.env.PATH, HOME: home, YOUTUBE_FAMILY_WORKER_TOKEN: familyToken,
         YOUTUBE_FAMILY_MANAGER_EMAIL: familyManager, YOUTUBE_FAMILY_BOT_URL: botUrl,
         YOUTUBE_FAMILY_FOCUS_ON_START: focus ? '1' : '',
-        YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: pendingFamilySetup?.manager===familyManager ? passwordForManager(process.env.YOUTUBE_FAMILY_LOGIN_VAULT, familyManager) : '',
+        YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: pendingFamilySetup?.manager===familyManager ? passwordForManager(process.env.YOUTUBE_FAMILY_LOGIN_VAULT, familyManager, process.env.YOUTUBE_FAMILY_DEFAULT_PASSWORD) : '',
         YOUTUBE_FAMILY_CHROME_DEBUG_PORT: String(chromeDebugPort),
         YOUTUBE_FAMILY_OVERVIEW_FILE:familyFile('youtube-family-overview-url'),
         YOUTUBE_FAMILY_MANUAL_FILE:familyWindowFile,
@@ -507,7 +507,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     queueHadJob = false;crDisplayJob=false;
     chromeEmail = '';
     worker = spawn(process.execPath, ['/app/scripts/crunchyroll-worker.js'], {
-      env: { ...process.env, YOUTUBE_FAMILY_LOGIN_VAULT: undefined, YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: undefined, EH_RUNNER_SINGLE_TURN:exclusiveMode?'':'1', YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
+      env: { ...process.env, YOUTUBE_FAMILY_LOGIN_VAULT: undefined, YOUTUBE_FAMILY_DEFAULT_PASSWORD: undefined, YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: undefined, EH_RUNNER_SINGLE_TURN:exclusiveMode?'':'1', YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
         CRUNCHYROLL_CHROME_DEBUG_PORT: String(chromeDebugPort), CRUNCHYROLL_BOT_URL: botUrl },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });

@@ -8,6 +8,19 @@ test('credential lookup returns only exact configured manager and fails closed',
  assert.equal(passwordForManager('{"manager@example.test":42}','manager@example.test'),'');
  assert.equal(passwordForManager('{}','constructor'),'');
 });
+test('common password fallback is opt-in, exact override takes priority, malformed configuration fails closed',()=>{
+ const raw='{"manager@example.test":"individual","disabled@example.test":""}';
+ assert.equal(passwordForManager(raw,'manager@example.test','common'),'individual');
+ assert.equal(passwordForManager(raw,'new@example.test','common'),'common');
+ assert.equal(passwordForManager('', 'new@example.test','common'),'common');
+ assert.equal(passwordForManager(raw,'disabled@example.test','common'),'');
+ assert.equal(passwordForManager('{bad','new@example.test','common'),'');
+ assert.equal(passwordForManager('[]','new@example.test','common'),'');
+ assert.equal(passwordForManager('{}','constructor','common'),'');
+ assert.equal(passwordForManager('{}','new@example.test',''),'');
+ assert.equal(passwordForManager('{}','new@example.test','x'.repeat(1025)),'');
+ assert.equal(passwordForManager('{}','new@example.test','  literal  '),'  literal  ');
+});
 function mockPage({initial='https://accounts.google.com/v3/signin/identifier',identity='manager@example.test',after='https://accounts.google.com/v3/signin/challenge/pwd'}={}){
  let url=initial;const events=[];
  const page={url:()=>url,locator(selector){
