@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const fs=require('node:fs');
+const {attemptGoogleSignIn}=require('../hosted-worker/google-login');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const familyUrl = 'https://myaccount.google.com/family/details?hl=en';
@@ -896,6 +897,8 @@ async function main() {
     result=undefined;resultAction=undefined;
   }
   let waiting;
+  let autoLoginPassword=process.env.YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD||'';
+  delete process.env.YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD;
   const manualFile=process.env.YOUTUBE_FAMILY_MANUAL_FILE;
   let tabAnnounced = false;
   let lastPrune=0;
@@ -936,6 +939,12 @@ async function main() {
         tabAnnounced = true;
       }
       if (new URL(page.url()).origin === auth) {
+        if(autoLoginPassword){
+          const password=autoLoginPassword;autoLoginPassword='';
+          const outcome=await attemptGoogleSignIn(page,manager,password);
+          console.log(outcome==='SUBMITTED'?'YOUTUBE_FAMILY_AUTO_LOGIN_SUBMITTED':'YOUTUBE_FAMILY_AUTO_LOGIN_MANUAL_REQUIRED');
+          if(outcome==='SUBMITTED'){await delay(2000);tabAnnounced=false;continue;}
+        }
         if (waiting !== 'login') console.log('YOUTUBE_FAMILY_WAITING_FOR_GOOGLE_SIGN_IN');
         waiting = 'login';
         await delay(5000);

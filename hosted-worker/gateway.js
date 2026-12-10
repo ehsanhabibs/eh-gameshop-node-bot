@@ -73,6 +73,7 @@ async function openServiceTab(port,key,request=fetch){
   return tab.id;
 }
 const { profileStorageUsage } = require('./chrome-storage');
+const { passwordForManager } = require('./google-login');
 const { memoryPressure,createIdleMemoryGuard } = require('./memory-guard');
 // Read Linux container cgroup counters (not host-wide free memory).
 function runtimeMemory(read=fs.readFileSync){
@@ -139,6 +140,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const primaryFamilyManager = (process.env.YOUTUBE_FAMILY_MANAGER_EMAIL || '').trim().toLowerCase();
   let familyManager=primaryFamilyManager;
   let familySelecting=false;
+  let pendingFamilySetup=null;
   let familyRouting=false;
   let familyPreferred=primaryFamilyManager;
   const familyKinds=new Map([[primaryFamilyManager,'PRIMARY']]);
@@ -331,6 +333,20 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     if (familyWorker?.connected) familyWorker.send(message, () => {});
   }
 
+  function finishFamilySetup(child) {
+    const setup=pendingFamilySetup;
+    if(!setup||setup.child!==child||setup.manager!==familyManager||setup.stock!==stockId||familyStatus!=='WORKER_READY'||exclusiveMode!=='youtube'||!exclusiveRun||switching||shuttingDown||modeChanging||familySelecting||familyBusy)return false;
+    try {
+      // Persist the newly verified binding before releasing the worker's order-claim hold.
+      writePrivateFile(familyFile('youtube-family-chrome',setup.manager),JSON.stringify({manager:setup.manager,stock:setup.stock,key:setup.key}));
+      writePrivateFile(familyFile('youtube-family-last-verified',setup.manager),JSON.stringify({manager:setup.manager,stock:setup.stock,at:Date.now()}));
+      fs.rmSync(exclusiveFile,{force:true});fs.rmSync(resetHoldFile,{force:true});
+      fs.rmSync(familyWindowFile,{force:true});
+      resetHold=false;exclusiveMode='';exclusiveRun=false;pendingFamilySetup=null;handoffAt=0;priorityNotice='';
+      console.log('YOUTUBE_FAMILY_SETUP_AUTO_RESUMED');
+      return true;
+    }catch(error){console.warn('YOUTUBE_FAMILY_SETUP_SAVE_FAILED',error.code||error.name);return false;}
+  }
   function startFamilyTab(focus = false, immediate = focus) {
     if ((exclusiveMode&&!(exclusiveMode==='youtube'&&exclusiveRun))||modeChanging||worker||stoppingWorker||desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown || familySelecting) return;
     if (familyWorker) {
@@ -344,13 +360,17 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       env: { PATH: process.env.PATH, HOME: home, YOUTUBE_FAMILY_WORKER_TOKEN: familyToken,
         YOUTUBE_FAMILY_MANAGER_EMAIL: familyManager, YOUTUBE_FAMILY_BOT_URL: botUrl,
         YOUTUBE_FAMILY_FOCUS_ON_START: focus ? '1' : '',
+        YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: pendingFamilySetup?.manager===familyManager ? passwordForManager(process.env.YOUTUBE_FAMILY_LOGIN_VAULT, familyManager) : '',
         YOUTUBE_FAMILY_CHROME_DEBUG_PORT: String(chromeDebugPort),
         YOUTUBE_FAMILY_OVERVIEW_FILE:familyFile('youtube-family-overview-url'),
         YOUTUBE_FAMILY_MANUAL_FILE:familyWindowFile,
         YOUTUBE_FAMILY_ROUTING_PRIMARY:!exclusiveMode&&familyBinding(primaryFamilyManager)?primaryFamilyManager:'' },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });
+    const setupChild=familyWorker;
+    if(pendingFamilySetup&&pendingFamilySetup.manager===familyManager)pendingFamilySetup.child=setupChild;
     const output = line => {
+      if(familyWorker!==setupChild)return;
       if (/^YOUTUBE_FAMILY_INVITE_CONTROL role=\d+ text=\d+ disabled=(?:true|false)$/.test(line)) return console.log(line);
       // Forward only bounded, non-sensitive inspection diagnostics.
       if(/^YOUTUBE_FAMILY_SCOPED_SEND_(?:READY|BLOCKED) \{[A-Za-z0-9_":,{} -]{1,500}\}$/.test(line))return console.log(line);
@@ -360,7 +380,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (!/^YOUTUBE_FAMILY_[A-Z0-9_]+$/.test(line)) return;
       if (/^YOUTUBE_FAMILY_(?:WAITING_FOR_GOOGLE_SIGN_IN|WAITING_FOR_MANAGER_VERIFICATION|WORKER_READY|WORKER_START_FAILED)$/.test(line)) {
         familyStatus = line.slice('YOUTUBE_FAMILY_'.length);
-        if (familyStatus === 'WORKER_READY' && familyBinding()?.stock === stockId) {
+        if (familyStatus === 'WORKER_READY' && pendingFamilySetup) {finishFamilySetup(setupChild);}
+        else if (familyStatus === 'WORKER_READY' && familyBinding()?.stock === stockId) {
           try { writePrivateFile(familyVerifiedFile(), JSON.stringify({ manager: familyManager, stock: stockId, at: Date.now() })); } catch {}
         }
       }
@@ -382,6 +403,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       familyBusy = false;familyDisplayJob='';
       familyTabOpen = false;
       if (familyStatus !== 'WORKER_START_FAILED') familyStatus = 'DISCONNECTED';
+      if(pendingFamilySetup?.child===setupChild)pendingFamilySetup.child=null;
     });
     if (focus) familyMessage('focus');
   }
@@ -485,7 +507,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     queueHadJob = false;crDisplayJob=false;
     chromeEmail = '';
     worker = spawn(process.execPath, ['/app/scripts/crunchyroll-worker.js'], {
-      env: { ...process.env, EH_RUNNER_SINGLE_TURN:exclusiveMode?'':'1', YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
+      env: { ...process.env, YOUTUBE_FAMILY_LOGIN_VAULT: undefined, YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: undefined, EH_RUNNER_SINGLE_TURN:exclusiveMode?'':'1', YOUTUBE_FAMILY_WORKER_TOKEN: undefined, CRUNCHYROLL_WORKER_TOKEN: key, CRUNCHYROLL_CHROME_DIR: chromeDir,
         CRUNCHYROLL_CHROME_DEBUG_PORT: String(chromeDebugPort), CRUNCHYROLL_BOT_URL: botUrl },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });
@@ -632,8 +654,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       overviewMode:exclusiveMode||familyManual||resetHold?'MANUAL MODE':'AUTO MODE',
       overview:resetHold&&!exclusiveMode?{text:'LOGIN REQUIRED · QUEUE PAUSED',tone:'warn',active:false}:overviewBadge({familyJob:familyDisplayJob,crJob:crDisplayJob,mode:exclusiveMode,run:exclusiveRun,raw:status,family:familyStatus,desktopState:desktop(),changing:modeChanging||switching,manual:familyManual}),
       exclusiveMode,exclusiveRun,selectedReady,serviceBusy:modeChanging||switching||familyBusy||Boolean(worker&&queueHadJob)||stoppingWorker,
-      detail: resetHold&&!exclusiveMode?'Reset সম্পন্ন। নতুন Account Login ও Verify করে Resume চাপুন।':exclusiveMode ? services[exclusiveMode].name+' selected · অন্য Service-এর কাজ অপেক্ষায় থাকবে।'+(exclusiveRun&&exclusiveMode==='crunchyroll'?' '+detail:'') : familyManual ? (priorityNotice||'Google Family browsing · নতুন reseller order নিরাপদ জায়গায় এলে অগ্রাধিকার পাবে।') : priorityActive()?(priorityNotice||'Reseller order priority · Browser automation চলছে।'):detail,
-      resetHold, stockId:crChosen()?stockId:'', chromeEmail, memory, storageView, ramView, storageText, freeMiB: space?.freeMiB ?? null, totalMiB: space?.totalMiB ?? null, stockEmail: crChosen()&&key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
+      detail: pendingFamilySetup?(familyStatus==='WAITING_FOR_GOOGLE_SIGN_IN'?'Google Login করুন · সঠিক Gmail যাচাই হলে Auto Queue চালু হবে।':familyStatus==='WAITING_FOR_MANAGER_VERIFICATION'?'নির্বাচিত Gmail মিলছে না · সঠিক Account নির্বাচন করুন।':familyStatus==='WORKER_START_FAILED'||familyStatus==='DISCONNECTED'?'Verification থেমেছে · Manager আবার Select করুন।':'Manager যাচাই চলছে · সফল হলে Auto Queue নিজে চালু হবে।'):resetHold&&!exclusiveMode?'Reset সম্পন্ন। নতুন Account Login ও Verify করে Resume চাপুন।':exclusiveMode ? services[exclusiveMode].name+' selected · অন্য Service-এর কাজ অপেক্ষায় থাকবে।'+(exclusiveRun&&exclusiveMode==='crunchyroll'?' '+detail:'') : familyManual ? (priorityNotice||'Google Family browsing · নতুন reseller order নিরাপদ জায়গায় এলে অগ্রাধিকার পাবে।') : priorityActive()?(priorityNotice||'Reseller order priority · Browser automation চলছে।'):detail,
+      familySetupPending:Boolean(pendingFamilySetup), resetHold, stockId:crChosen()?stockId:'', chromeEmail, memory, storageView, ramView, storageText, freeMiB: space?.freeMiB ?? null, totalMiB: space?.totalMiB ?? null, stockEmail: crChosen()&&key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       priorityNotice, priorityActive:priorityActive(), handoffChecking:Boolean(handoffAt),
       familyStatus:familyChosen()?familyStatus:'NOT_SELECTED', familyManager:familyChosen()?familyManager:'', familyManagerKind:familyChosen()?familyKind(familyManager):'', familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
       familyWaitingForCrunchyroll: Boolean(worker && queueHadJob), resetBlock: resetBlockReason(),
@@ -767,6 +789,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(priorityActive()||handoffAt||modeChanging||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser busy</h1><p>চলমান কাজ শেষ হলে আবার Login চাপুন।</p><a class="button" href="/">Back</a>');
         modeChanging=true;let timer;
         try{
+          pendingFamilySetup=null;
           writePrivateFile(exclusiveFile,key+'\n');exclusiveMode=key;exclusiveRun=false;stopGeneration++;
           fs.rmSync(familyWindowFile,{force:true});
           for(const socket of scopedViewerSockets)socket.destroy();
@@ -783,6 +806,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if(route==='/service/resume'&&req.method==='POST'){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(pendingFamilySetup)return html(res,409,'<h1>Google login verification pending</h1><p>সঠিক Gmail দিয়ে Login করুন। যাচাই সফল হলে Auto Queue নিজেই চালু হবে।</p><a class="button" href="/">Back</a>');
         if(!exclusiveMode&&!resetHold)return redirect(res);
         if(modeChanging||switching||shuttingDown||familyBusy||(worker&&queueHadJob)||stoppingWorker)return html(res,409,'<h1>Finish current work first</h1><a class="button" href="/">Back</a>');
         modeChanging=true;let timer;
@@ -801,6 +825,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if(route==='/service/run'&&req.method==='POST'){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(pendingFamilySetup)return redirect(res);
         if(!['crunchyroll','youtube'].includes(exclusiveMode)||modeChanging||worker||familyWorker||switching||shuttingDown||desktop()!=='DESKTOP_RUNNING'||!storageReady())return redirect(res);
         const chosen=exclusiveMode;modeChanging=true;
         try{
@@ -839,17 +864,17 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         resumeLogin('retry');
         return redirect(res);
       }
-      if((exclusiveMode||modeChanging)&&req.method==='POST'&&['/switch','/youtube-family/select','/youtube-family/open','/youtube-family/done'].includes(route)&&!((route==='/youtube-family/select'&&exclusiveMode==='youtube'||route==='/switch'&&exclusiveMode==='crunchyroll')&&!exclusiveRun&&!modeChanging&&!worker&&!familyWorker))return html(res,409,'<h1>Selected service active</h1><p>Resume automatic queue করে আগের account controls ব্যবহার করুন।</p><a class="button" href="/">Back</a>');
+      if((exclusiveMode||modeChanging)&&req.method==='POST'&&['/switch','/youtube-family/select','/youtube-family/open','/youtube-family/done'].includes(route)&&!((route==='/youtube-family/select'&&exclusiveMode==='youtube'&&(!exclusiveRun&&!familyWorker||pendingFamilySetup&&!familyBusy)||route==='/switch'&&exclusiveMode==='crunchyroll'&&!exclusiveRun&&!familyWorker)&&!modeChanging&&!worker))return html(res,409,'<h1>Selected service active</h1><p>Resume automatic queue করে আগের account controls ব্যবহার করুন।</p><a class="button" href="/">Back</a>');
       if(route==='/youtube-family/select'&&req.method==='POST'&&familyEnabled){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
-        if(priorityActive()||handoffAt||familySelecting||familyBusy||switching||shuttingDown)return html(res,409,'<h1>Family worker busy</h1><p>Finish the current invite or cancellation before changing accounts.</p><a href="/">Back</a>');
+        if(priorityActive()||handoffAt||familySelecting||familyBusy||switching||shuttingDown||modeChanging||familyRouting||stoppingWorker||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING'||!storageReady())return html(res,409,'<h1>Family worker busy</h1><p>Finish the current invite or cancellation before changing accounts.</p><a href="/">Back</a>');
         familySelecting=true;
         try{
           const form=await body(req),chosen=(form.get('manager')||'').trim().toLowerCase();
           const next=chosen==='primary'?primaryFamilyManager:chosen;
           const register=form.get('register')==='yes',used=(form.get('usedSlots')||'').trim();
           if(register&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next)||next.length>254||used&&!/^[0-5]$/.test(used)))return html(res,400,'<h1>Invalid Gmail or slots</h1><p>Used slots: blank or 0–5.</p><a href="/">Back</a>');
-          if(next===familyManager&&!register){writePrivateFile(familySelectionFile,next);familyPreferred=next;return redirect(res);}
+          if(!await keyWorks(session.key,stockId))return login(res,401);
           if(next!==primaryFamilyManager){
             const response=await fetch(botUrl+'/api/youtube-family/manager-options',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager})});
             const options=response.ok?await response.json():null;
@@ -864,7 +889,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             if(!entry)return html(res,400,'<h1>Family manager not registered</h1><p>Use Add &amp; select manager to register directly here.</p><a href="/">Back</a>');
             familyKinds.set(next,entry.testOnly?'TEST ONLY':'FAMILY MANAGER');
           }
-          if(familyBusy||switching||shuttingDown)return html(res,409,'<h1>Family worker busy</h1><a href="/">Back</a>');
+          if(familyBusy||switching||shuttingDown||worker&&queueHadJob||priorityActive())return html(res,409,'<h1>Family worker busy</h1><a href="/">Back</a>');
+          // Pause dispatch before draining; setup never claims an order before verification.
+          writePrivateFile(familyWindowFile,'smart:'+Date.now());
+          writePrivateFile(exclusiveFile,'youtube\n');exclusiveMode='youtube';exclusiveRun=false;stopGeneration++;
+          pendingFamilySetup=null;
+          if(worker){const child=worker;let timer;const closed=new Promise(resolve=>child.once('close',()=>resolve(true)));const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve(false),25000)});drainChild();const done=await Promise.race([closed,timeout]);clearTimeout(timer);if(!done||worker)return html(res,409,'<h1>Worker is finishing</h1><a href="/">Back</a>');}
           // Drain the old process before changing its identity or saved Chrome binding.
           if(familyWorker){
             const child=familyWorker;
@@ -878,12 +908,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           writePrivateFile(familySelectionFile,next);
           writePrivateFile(familyActiveFile,next);familyPreferred=next;
           familyManager=next;familyStatus='DISCONNECTED';familyStartedAt=0;familyCheckAt=0;familyTabOpen=false;
-          // Keep the selected manager in place while the administrator binds or signs in.
-          if(!exclusiveMode)writePrivateFile(familyWindowFile,'smart:'+Date.now());
+          pendingFamilySetup={manager:next,stock:stockId,key:session.key,child:null};
+          exclusiveRun=true;
           stopGeneration++;
           return redirect(res);
         }catch{return html(res,503,'<h1>Manager selection unavailable</h1><p>The existing account selection was not changed unless it was saved successfully.</p><a href="/">Back</a>');}
-        finally{familySelecting=false;}
+        finally{familySelecting=false;if(pendingFamilySetup&&!pendingFamilySetup.child&&exclusiveMode==='youtube'&&exclusiveRun)startFamilyTab(true,true);}
       }
       if (route === '/youtube-family/open' && req.method === 'POST' && familyEnabled) {
         if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
@@ -1039,7 +1069,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return html(res, 200, '<section class="panel hero"><div class="eyebrow tech-eyebrow">Runner overview<svg class="circuit-line" viewBox="0 0 160 13" preserveAspectRatio="none" aria-hidden="true"><path d="M0 11h9l10-9h141" stroke="currentColor" fill="none" stroke-width="1"/></svg><span class="tech-stripes" aria-hidden="true">///</span></div><h1><span class="overview-title-bot">'+glyph('bot')+'</span>Automation Center</h1>' + '<span class="overview-status" id="worker-status" role="status" data-service="'+info.overview.tone+'" data-active="'+(info.overview.active?'yes':'no')+'" data-waiting="'+(info.overview.text.endsWith('WAITING FOR ORDER')?'yes':'no')+'"><span class="overview-mode" id="worker-mode" data-mode="'+(info.overviewMode==='AUTO MODE'?'auto':'manual')+'" title="'+escapeHtml(info.overviewMode)+'" aria-label="'+escapeHtml(info.overviewMode)+'">'+glyph('bot')+glyph('operator')+'<span>MODE</span></span><span class="overview-state"><span class="overview-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="worker-state">'+escapeHtml(info.overview.text)+'</span></span></span>' +
           '<p id="worker-detail" role="status" class="muted">' + escapeHtml(info.detail) + '</p><div class="overview-meta"><small class="live-caption" id="live-caption"><i aria-hidden="true"></i><span>Live status · 3s REFRESH</span></small><details class="appearance-menu" id="appearance-menu"><summary aria-label="Change appearance" title="Change appearance"><svg class="appearance-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.5a1.8 1.8 0 0 0 1.3-3c-.8-.8-.2-2 1-2H18a3 3 0 0 0 3-3 9 9 0 0 0-9-10Z"/><path d="M7.5 10h.01M10 6.7h.01M15 7.5h.01M17.5 11h.01" stroke-width="2.8"/></svg><span>Theme</span></summary><div class="appearance-options"><small>Appearance</small><div class="theme-tabs" id="runner-theme" role="group" aria-label="Dashboard appearance"><button type="button" data-theme="classic" aria-pressed="true">Classic</button><button type="button" data-theme="soft" aria-pressed="false">Soft</button><button type="button" data-theme="hybrid" aria-pressed="false">Hybrid</button></div><small class="clock-options-title">Clock style</small><div class="clock-options" id="clock-options" role="group" aria-label="Clock style"><button type="button" data-clock="rail" aria-pressed="true">Precision Rail</button><button type="button" data-clock="terminal" aria-pressed="false">Digital Terminal</button><button type="button" data-clock="segmented" aria-pressed="false">Segmented Clock</button><button type="button" data-clock="warm" aria-pressed="false">Warm Champagne</button></div></div></details></div>'+(session.admin?'<nav class="nav">'+tile('#browser-controls','monitor','Browser Controls','Start · Stop')+tile('/saved-accounts','users','Saved Accounts','Full email · Switch')+(familyEnabled?tile('#family-controls','mail','Google Family','Manager · Login'):'')+tile('#storage-controls','drive','Storage &amp; Cleanup','Cache · Reset')+'</nav>':'')+'</section>' +
           (session.admin?'<section class="panel engine-panel" id="service-logins">'+engineHeading()+Object.keys(services).map(k=>serviceRow(k,info.exclusiveMode)).join(''):'')+
-          (session.admin?'<div class="mode-info"><strong id="service-mode-label">'+escapeHtml(info.exclusiveMode?services[info.exclusiveMode].name+' · Selected':info.resetHold?'Login required · Queue paused':'Automatic queue')+'</strong><small id="service-mode-note">'+(info.resetHold?'Login ও Verify করার পরে Resume করুন।':info.exclusiveMode?'Login first, then run selected service or resume auto.':'YouTube orders have priority.')+'</small></div><div class="global-controls"><form id="service-run" method="post" action="/service/run"'+(!['crunchyroll','youtube'].includes(info.exclusiveMode)||info.exclusiveRun?' hidden':'')+'><button class="success">'+glyph('play')+' Verify &amp; run</button></form><form id="service-resume" method="post" action="/service/resume"'+(!info.exclusiveMode&&!info.resetHold?' hidden':'')+'><button>'+glyph('exit')+' Resume auto</button></form></div>'+'</section>':'') +
+          (session.admin?'<div class="mode-info"><strong id="service-mode-label">'+escapeHtml(info.exclusiveMode?services[info.exclusiveMode].name+' · Selected':info.resetHold?'Login required · Queue paused':'Automatic queue')+'</strong><small id="service-mode-note">'+(info.resetHold?'Login ও Verify করার পরে Resume করুন।':info.exclusiveMode?'Login first, then run selected service or resume auto.':'YouTube orders have priority.')+'</small></div><div class="global-controls"><form id="service-run" method="post" action="/service/run"'+(!['crunchyroll','youtube'].includes(info.exclusiveMode)||info.exclusiveRun||info.familySetupPending?' hidden':'')+'><button class="success">'+glyph('play')+' Verify &amp; run</button></form><form id="service-resume" method="post" action="/service/resume"'+(info.familySetupPending||!info.exclusiveMode&&!info.resetHold?' hidden':'')+'><button>'+glyph('exit')+' Resume auto</button></form></div>'+'</section>':'') +
 
           '<section class="panel account-control-panel" id="account-controls" data-account-tab="crunchyroll"><div class="account-control-heading"><h2>Account Control</h2>'+(session.admin?'<a href="/saved-accounts">Saved accounts</a>':'')+'</div>'+
           (session.admin?'<div class="account-tablist" role="tablist" aria-label="Account services"><button type="button" role="tab" id="account-tab-crunchyroll" aria-controls="browser-controls" aria-selected="true" data-account-select="crunchyroll">Crunchyroll</button><button type="button" role="tab" id="account-tab-youtube" aria-controls="family-controls" aria-selected="false" tabindex="-1" data-account-select="youtube">YouTube</button><button type="button" role="tab" id="account-tab-prime" aria-controls="prime-controls" aria-selected="false" tabindex="-1" data-account-select="prime">Prime</button></div>':'')+
@@ -1074,7 +1104,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             '</div><p id="reset-hint" class="control-hint">'+escapeHtml(info.resetBlock||'Chrome Restart করে সব profile-এর disposable cache পরিষ্কার করা হবে।')+'</p><small>Saved login data মুছে ফেলা হবে না।</small></div></details>'+
             '<details class="compact-disclosure reset-disclosure"><summary>'+glyph('trash')+'<span><strong>Reset browser profiles</strong><small>Advanced · Deletes saved logins</small></span>'+glyph('chevron')+'</summary><div class="disclosure-body"><small>সব saved browser login মুছে নতুন করে শুরু করুন। Confirmation লাগবে।</small><a class="button danger compact-action" href="/browser/reset-all">'+glyph('trash')+' Reset all browser profiles</a></div></details></section>' : '') +
           '<script>setInterval(async()=>{try{const r=await fetch("/status");if(!r.ok)return;const s=await r.json();' +
-          'const overview=document.getElementById("worker-status");const modeBadge=document.getElementById("worker-mode");modeBadge.dataset.mode=s.overviewMode==="AUTO MODE"?"auto":"manual";modeBadge.title=s.overviewMode;modeBadge.setAttribute("aria-label",s.overviewMode);document.getElementById("worker-state").textContent=s.overview.text;overview.dataset.service=s.overview.tone;overview.dataset.active=s.overview.active?"yes":"no";overview.dataset.waiting=s.overview.text.endsWith("WAITING FOR ORDER")?"yes":"no";document.getElementById("worker-detail").textContent=s.detail;const mode=document.getElementById("service-mode-label");if(mode){const names={prime:"Amazon Prime",crunchyroll:"Crunchyroll",youtube:"YouTube Premium"};mode.textContent=s.exclusiveMode?names[s.exclusiveMode]+(s.selectedReady?" · Worker ready":s.exclusiveRun?" · Starting / verifying":" · Selected"):s.resetHold?"Login required · Queue paused":"Automatic queue";document.getElementById("service-mode-note").textContent=s.exclusiveMode?"Other services paused. Login first, then run selected service or resume auto.":"Select a service to pause unrelated automation.";const run=document.getElementById("service-run"),resume=document.getElementById("service-resume");run.hidden=!(["crunchyroll","youtube"].includes(s.exclusiveMode))||s.exclusiveRun;resume.hidden=!s.exclusiveMode&&!s.resetHold;resume.querySelector("button").disabled=!!s.serviceBusy;run.querySelector("button").disabled=!!s.serviceBusy;for(const form of document.querySelectorAll(".service-form,.account-login-form")){const b=form.querySelector("button"),k=form.querySelector("input").value;b.disabled=!!s.serviceBusy;if(form.classList.contains("service-form"))b.classList.toggle("selected",k===s.exclusiveMode);}}' +
+          'const overview=document.getElementById("worker-status");const modeBadge=document.getElementById("worker-mode");modeBadge.dataset.mode=s.overviewMode==="AUTO MODE"?"auto":"manual";modeBadge.title=s.overviewMode;modeBadge.setAttribute("aria-label",s.overviewMode);document.getElementById("worker-state").textContent=s.overview.text;overview.dataset.service=s.overview.tone;overview.dataset.active=s.overview.active?"yes":"no";overview.dataset.waiting=s.overview.text.endsWith("WAITING FOR ORDER")?"yes":"no";document.getElementById("worker-detail").textContent=s.detail;const mode=document.getElementById("service-mode-label");if(mode){const names={prime:"Amazon Prime",crunchyroll:"Crunchyroll",youtube:"YouTube Premium"};mode.textContent=s.exclusiveMode?names[s.exclusiveMode]+(s.selectedReady?" · Worker ready":s.exclusiveRun?" · Starting / verifying":" · Selected"):s.resetHold?"Login required · Queue paused":"Automatic queue";document.getElementById("service-mode-note").textContent=s.exclusiveMode?"Other services paused. Login first, then run selected service or resume auto.":"Select a service to pause unrelated automation.";const run=document.getElementById("service-run"),resume=document.getElementById("service-resume");run.hidden=!!s.familySetupPending||!(["crunchyroll","youtube"].includes(s.exclusiveMode))||s.exclusiveRun;resume.hidden=!!s.familySetupPending||!s.exclusiveMode&&!s.resetHold;resume.querySelector("button").disabled=!!s.serviceBusy;run.querySelector("button").disabled=!!s.serviceBusy;for(const form of document.querySelectorAll(".service-form,.account-login-form")){const b=form.querySelector("button"),k=form.querySelector("input").value;b.disabled=!!s.serviceBusy;if(form.classList.contains("service-form"))b.classList.toggle("selected",k===s.exclusiveMode);}}' +
           'const ram=s.memory,rm=document.getElementById("ram-meter");document.getElementById("ram-text").textContent=s.ramView.main;rm.style.width=(ram?100-ram.percent:0)+"%";rm.dataset.tone=ram&&ram.percent>=95?"bad":ram&&ram.percent>=80?"warn":"neutral";document.getElementById("ram-percent").textContent=s.ramView.left;document.getElementById("ram-remaining").textContent=s.ramView.right;document.getElementById("active-stock").textContent=s.stockId||"—";document.getElementById("stock-email").textContent=s.stockEmail||"No account selected";' +
           'document.getElementById("chrome-account").textContent=s.chromeEmail?"Verified: "+s.chromeEmail:"Login যাচাই বাকি";' +
           'document.getElementById("chrome-storage").textContent=s.storageView.main;document.getElementById("storage-percent").textContent=s.storageView.left;document.getElementById("storage-remaining").textContent=s.storageView.right;const bar=document.getElementById("storage-meter");if(s.totalMiB>0&&Number.isFinite(s.freeMiB)){const v=Math.max(0,Math.min(100,100*s.freeMiB/s.totalMiB));bar.style.width=v+"%";bar.dataset.tone=s.freeMiB<=5?"bad":v<20?"warn":"neutral";}else{bar.style.width="0%";bar.dataset.tone="neutral";}' +
@@ -1127,7 +1157,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { 'X-Cr-Profile-Bridge': bridge, 'Content-Type': 'application/json' },
         body: JSON.stringify({ version: workerVersion, after, activeStockId: stockId,
-          waitingForLogin: canRefreshSignIn(), waitingForProfile: waitingForProfile(),
+          waitingForLogin: canRefreshSignIn(), verificationRequired: status==='WAITING_FOR_CRUNCHYROLL_APPROVAL', waitingForProfile: waitingForProfile(),
           workerPresent: Boolean(worker || stoppingWorker),
           loginReady: status === 'BROWSER_WORKER_READY', handledLogin })
       }).catch(() => null);
