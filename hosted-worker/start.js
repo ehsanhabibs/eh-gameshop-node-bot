@@ -66,11 +66,14 @@ async function requestChromeClose() {
   finally { if (socket.readyState < WebSocket.CLOSING) socket.close(); }
 }
 
-function start(command, args) {
+function start(command, args, optional = false) {
   const env = { ...process.env };
   delete env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
   delete env.CRUNCHYROLL_PRIMARY_PROFILE_PIN;
   delete env.YOUTUBE_FAMILY_WORKER_TOKEN;
+  delete env.YOUTUBE_FAMILY_LOGIN_VAULT;
+  delete env.YOUTUBE_FAMILY_DEFAULT_PASSWORD;
+  delete env.YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD;
   const child = spawn(command, args, { env, stdio: ['ignore', 'inherit', 'pipe'] });
   let detail;
   children.add(child);
@@ -94,6 +97,7 @@ function start(command, args) {
     children.delete(child);
     if (stopping) return;
     console.error(command, 'exited', code);
+    if(optional){console.warn('LIVE_DESKTOP_OBSERVER_EXITED');return;}
     if (command === 'google-chrome-stable' && desktopStatus === 'DESKTOP_RUNNING') return stop(1);
     if (desktopStatus.includes('_FAILED')) return;
     desktopStatus = `${command.toUpperCase().replaceAll('-', '_')}_FAILED_${detail || signal || code}`;
@@ -136,6 +140,9 @@ async function main() {
   start('openbox', []);
   start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5901', '-forever', '-shared', '-nopw']);
   start('websockify', ['--web', '/usr/share/novnc', '127.0.0.1:6080', '127.0.0.1:5901']);
+  // Separate server-enforced read-only display: no keyboard, pointer or clipboard input.
+  start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5902', '-forever', '-shared', '-nopw', '-viewonly', '-nosel'], true);
+  start('websockify', ['127.0.0.1:6081', '127.0.0.1:5902'], true);
   process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'cr-browser-cache-'));
   try { redirectBrowserCaches(chromeDir, process.env.XDG_CACHE_HOME); }
   catch (error) { console.warn('CHROME_TEMP_CACHE_FAILED', error.code || error.name); }
