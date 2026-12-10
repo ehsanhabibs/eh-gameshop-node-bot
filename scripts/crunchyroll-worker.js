@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { browserStorage } = require('../hosted-worker/chrome-storage');
-const { adaptiveSignIn } = require('../hosted-worker/cr-adaptive-login');
+const { adaptiveSignIn, enterLogin, classifyLoginFailure } = require('../hosted-worker/cr-adaptive-login');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const profileEditRoute = /^\/profiles\/manage\/[\w-]{1,128}$/;
@@ -181,7 +181,7 @@ function controller(page) {
         await resend.click({ timeout: 5000 });
         return;
       }
-      await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded', timeout: 15000 });
+      await page.goto(origin + '/', { waitUntil: 'domcontentloaded', timeout: 15000 });
       return;
     }
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
@@ -578,18 +578,25 @@ function controller(page) {
 
   async function signIn(credentials, beforeSubmit = () => {}) {
     stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
-    if (!knownLogin(new URL(page.url()))) await page.goto(loginOrigin + '/login', { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await enterLogin(page,{knownLogin,verification:requiresVerification,read:tabRead,delay,trace:code=>console.log(code)});
     await adaptiveSignIn(page,credentials,{
       allowed:knownLogin,verification:requiresVerification,read:tabRead,delay,beforeSubmit,
       trace:code=>console.log(code)
     });
-    const deadline = Date.now() + 12000;
+    console.log('CR_LOGIN_STEP_WAIT_REDIRECT');
+    const deadline = Date.now() + 25000;
     do {
       stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
-      if (!needsSignIn()) return;
+      const url=new URL(page.url());
+      stopUnless(authOrigin(url),'CRUNCHYROLL_LOGIN_REDIRECT_UNEXPECTED');
+      if (!needsSignIn()) {console.log('CR_LOGIN_STEP_REDIRECTED');return;}
+      const alerts=page.getByRole('alert').or(page.locator('[aria-live="assertive"], [data-t*="error"], [data-testid*="error"]')).filter({visible:true});
+      const alertText=await tabRead(alerts.allTextContents()).catch(error=>{if(chromeCrash(error))throw error;return [];});
+      const errorCode=classifyLoginFailure(alertText.join(' '));
+      if(errorCode)throw Error(errorCode);
       await delay(500);
     } while (Date.now() < deadline);
-    throw Error('CRUNCHYROLL_SIGN_IN_NOT_COMPLETED');
+    throw Error('CRUNCHYROLL_LOGIN_REDIRECT_TIMEOUT');
   }
 
   async function renameProfiles(job, emit, progress) {
@@ -1031,6 +1038,7 @@ async function run() {
       try {
         const email = await session.accountEmail();
         stopUnless(!expectedEmail || email === expectedEmail, 'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
+        if(attemptedSignIn)console.log('CR_LOGIN_STEP_ACCOUNT_VERIFIED');
         if (process.connected) process.send({ type: 'account', email: maskEmail(email) });
         signInRefreshRequested = '';
         recovery.verified();
