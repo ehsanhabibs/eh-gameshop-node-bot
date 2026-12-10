@@ -15,6 +15,8 @@ jobs:
         with:
           node-version: '22'
       - run: node --check hosted-worker/gateway.js
+      - run: node --check scripts/crunchyroll-worker.js
+      - run: node --test tests/cr-adaptive-login.test.js
       - run: node --check scripts/youtube-family-worker.js
       - run: node --test tests/hosted-family-*.test.js
       - run: node --test tests/runner-memory-guard.test.js tests/runner-full-reset.test.js tests/runner-account-tabs.test.js tests/hosted-worker-account-profile.test.js tests/hosted-worker-chrome-storage.test.js
