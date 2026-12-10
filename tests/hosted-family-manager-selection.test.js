@@ -17,6 +17,6 @@ test('registered manager switching preserves primary binding and drains the old 
  const finished=route.indexOf("if(!finished)return html(res,409");
  const change=route.indexOf("familyManager=next;");
  assert.ok(deny>=0&&drain>deny&&finished>drain&&change>finished);
- assert.match(route,/finally\{familySelecting=false;\}/);
+ assert.match(route,/finally\{familySelecting=false;if\(pendingFamilySetup[^}]+startFamilyTab\(true,true\);\}/);
  assert.match(src,/if\(exclusiveMode\|\|modeChanging\|\|familySelecting\|\|familyRouting\|\|switching\|\|shuttingDown\)return;/);
 });
