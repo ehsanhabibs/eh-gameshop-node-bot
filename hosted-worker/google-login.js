@@ -1,11 +1,15 @@
 'use strict';
 // Credentials are supplied by the operator through a private Runner environment
 // variable. Never persist, log, send to Telegram, or pass the entire vault to a child.
-function passwordForManager(raw,manager){
+function passwordForManager(raw,manager,defaultPassword=''){
+ const validPassword=value=>typeof value==='string'&&value.length>0&&value.length<=1024;
+ if(typeof manager!=='string'||manager.length>254||!/^\S+@\S+\.\S+$/.test(manager))return '';
  try{
   const vault=JSON.parse(raw||'{}');
-  if(!vault||Array.isArray(vault)||typeof vault!=='object'||!Object.hasOwn(vault,manager))return '';
-  const value=vault[manager];return typeof value==='string'&&value.length>0&&value.length<=1024?value:'';
+  if(!vault||Array.isArray(vault)||typeof vault!=='object')return '';
+  // An explicit override, even an invalid one, never silently uses the default.
+  if(Object.hasOwn(vault,manager))return validPassword(vault[manager])?vault[manager]:'';
+  return validPassword(defaultPassword)?defaultPassword:'';
  }catch{return '';}
 }
 const googleAuth=page=>{try{return new URL(page.url()).origin==='https://accounts.google.com'}catch{return false}};
