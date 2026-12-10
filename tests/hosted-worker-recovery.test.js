@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
-const { recoveryGuard } = require('../scripts/crunchyroll-worker');
+const { recoveryGuard, recoveryEntryCandidates } = require('../scripts/crunchyroll-worker');
 
 test('recovery guard persists across worker instances, clears only on verified account', () => {
   const root = mkdtempSync(join(tmpdir(), 'cr-recovery-'));
@@ -64,4 +64,15 @@ test('one recovery profile attempt is persisted across restarts and login retrie
   const newCrash=recoveryGuard(marker);newCrash.enter();
   assert.equal(newCrash.allowProfile(),true);
  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('live profile entry candidates survive stale stock names and exclude deletion targets',()=>{
+ const result=recoveryEntryCandidates({names:['Old stock name','Known free'],pinned:['PIN locked'],avoidProfiles:['Delete target']},['Current live name','Known free','Delete target','PIN locked','']);
+ assert.deepEqual(result,[{name:'Old stock name',isPinned:false},{name:'Known free',isPinned:false},{name:'Current live name',isPinned:false},{name:'PIN locked',isPinned:true}]);
+});
+test('rejected saved PIN does not consume independent unlocked recovery attempt',()=>{
+ const g=recoveryGuard(null);g.enter();
+ assert.equal(g.allowProfile(),true);assert.equal(g.allowProfile(),false);
+ assert.equal(g.allowUnlocked(),true);assert.equal(g.allowUnlocked(),false);
+ g.verified();assert.equal(g.pending,false);
 });
