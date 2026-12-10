@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {decideLogin,adaptiveSignIn}=require('../hosted-worker/cr-adaptive-login');
+const {decideLogin,adaptiveSignIn,enterLogin,hasLoginContext,classifyLoginFailure}=require('../hosted-worker/cr-adaptive-login');
 test('recognizes staged login and legacy combined form',()=>{
  const base={email:0,password:0,login:0,continueCount:0,passwordMode:0,emailEntered:false};
  for(const [s,expected] of [
@@ -42,4 +42,44 @@ test('wrong identity, verification challenge and foreign navigation stop before 
   await assert.rejects(adaptiveSignIn(f.page,{email:'owner@example.test',password:'fixture'},f.options),reason);
   assert.ok(!f.events.includes('password'));assert.ok(!f.events.includes('submit'));
  }
+});
+
+test('homepage notice and login link establish real return context without direct SSO navigation',async()=>{
+ let stage=0,url='https://sso.crunchyroll.com/login';const events=[];
+ const knownLogin=u=>u.origin==='https://sso.crunchyroll.com'&&u.pathname==='/login';
+ const loc=(n,click)=>({filter(){return this},or(other){return loc(n+other.n,click)},n,count:async()=>n,evaluate:async()=>true,click:async()=>click?.()});
+ const page={
+  url:()=>url,
+  goto:async address=>{events.push(address);url=address;stage=1},
+  getByText:()=>loc(stage===1?1:0),
+  getByRole:(role,{name})=>name.test('Continue')?loc(role==='button'&&stage===1?1:0,()=>{stage=2;events.push('continue')}):
+    loc(role==='link'&&stage===2?1:0,()=>{}).or(loc(0)),
+ };
+ // The click callback belongs to the returned combined login locator.
+ page.getByRole=(role,{name})=>name.test('Continue')?loc(role==='button'&&stage===1?1:0,()=>{stage=2;events.push('continue')}):
+   loc(role==='button'&&stage===2?1:0,()=>{stage=3;url='https://sso.crunchyroll.com/login?return_url=fixture';events.push('login')});
+ const options={knownLogin,verification:async()=>false,read:x=>x,delay:async()=>{},trace:x=>events.push(x)};
+ await enterLogin(page,options);
+ assert.deepEqual(events,['CR_LOGIN_STEP_OPEN_HOME','https://www.crunchyroll.com/','continue','CR_LOGIN_STEP_CONTINUE','login','CR_LOGIN_STEP_HOME_LOGIN','CR_LOGIN_STEP_CONTEXT_READY']);
+ assert.equal(hasLoginContext(new URL(url),knownLogin),true);
+ assert.equal(hasLoginContext(new URL('https://sso.crunchyroll.com/login'),knownLogin),false);
+ const before=events.length;await enterLogin(page,options);assert.deepEqual(events.slice(before),['CR_LOGIN_STEP_CONTEXT_REUSED']);
+});
+test('classifies only evidence-based errors and emits no raw alert content',()=>{
+ assert.equal(classifyLoginFailure('Incorrect email or password'),'CRUNCHYROLL_LOGIN_CREDENTIALS_REJECTED');
+ assert.equal(classifyLoginFailure('Too many attempts. Try again later.'),'CRUNCHYROLL_LOGIN_RATE_LIMITED');
+ assert.equal(classifyLoginFailure('Account suspended'),'CRUNCHYROLL_LOGIN_ACCOUNT_UNAVAILABLE');
+ assert.equal(classifyLoginFailure('Something went wrong'),'CRUNCHYROLL_LOGIN_SITE_ERROR');
+ assert.equal(classifyLoginFailure('Log in with password'),'');
+ assert.equal(classifyLoginFailure(''),'');
+});
+test('existing dashboard relays only fixed login step codes and keeps verification and queue guards',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const gateway=fs.readFileSync(path.join(__dirname,'../hosted-worker/gateway.js'),'utf8');
+ const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
+ assert.ok(gateway.includes('^CR_LOGIN_(?:STEP|STATE)_[A-Z_]{1,40}$'));
+ assert.ok(gateway.includes('crLoginError=line.split'));
+ assert.ok(worker.includes('await enterLogin(page,'));
+ assert.ok(worker.includes('CR_LOGIN_STEP_ACCOUNT_VERIFIED'));
+ assert.ok(worker.includes("stopUnless(!expectedEmail || email === expectedEmail"));
 });
