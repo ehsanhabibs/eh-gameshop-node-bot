@@ -194,6 +194,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let familyStartedAt = 0;
   let familyCheckAt = 0;
   let status = 'STOPPED';
+  let crLoginStep='',crLoginError='';
   let paused = fs.existsSync(pausedFile);
   let stoppingWorker = false;
   let switching = false;
@@ -512,6 +513,16 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });
     const output = line => {
+      // Forward only fixed event codes: no DOM text, URL query, or credentials.
+      if(/^CR_LOGIN_(?:STEP|STATE)_[A-Z_]{1,40}$/.test(line)){
+        if(!stoppingWorker)crLoginStep=line.replace(/^CR_LOGIN_(?:STEP|STATE)_/,'');
+        console.log(line);return;
+      }
+      if(!stoppingWorker){
+        if(line==='SIGNING_IN_TO_CRUNCHYROLL'){crLoginStep='STARTING';crLoginError='';}
+        if(/^SIGN_IN_ATTEMPT_FAILED [A-Z0-9_]{1,56}$/.test(line))crLoginError=line.split(' ')[1];
+        if(line==='BROWSER_WORKER_READY'){crLoginStep='ACCOUNT_VERIFIED';crLoginError='';}
+      }
       if(line==='QUEUE_PRIORITY_TURN_FINISHED'){queueHadJob=false;console.log('RUNNER_CRUNCHYROLL_TURN_FINISHED');return;}
       if (line === 'QUEUE_CHECK_OK' || line === 'QUEUE_JOB_CLAIMED') {
         const finished = queueHadJob && line === 'QUEUE_CHECK_OK';
@@ -637,6 +648,19 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       'WORKER_STOPPED WORKER_HTTP_401': 'Telegram বট এই key গ্রহণ করছে না। নতুন key দিয়ে ড্যাশবোর্ডে ঢোকো।',
     };
     let detail = info[status] || '';
+    if(status==='WAITING_FOR_CRUNCHYROLL_SIGN_IN'&&crLoginError){
+      const reasons={
+        CRUNCHYROLL_LOGIN_CREDENTIALS_REJECTED:'সাইট Email/Password গ্রহণ করেনি। Stock credentials পরীক্ষা করুন।',
+        CRUNCHYROLL_LOGIN_RATE_LIMITED:'সাইট সাময়িকভাবে Login সীমিত করেছে। বারবার Retry করবেন না।',
+        CRUNCHYROLL_LOGIN_ACCOUNT_UNAVAILABLE:'সাইট Account unavailable দেখাচ্ছে।',
+        CRUNCHYROLL_LOGIN_SITE_ERROR:'সাইট Login error দেখাচ্ছে।',
+        CRUNCHYROLL_LOGIN_REDIRECT_TIMEOUT:'Login submit হয়েছে; সময়ের মধ্যে redirect নিশ্চিত হয়নি।',
+        CRUNCHYROLL_HOME_LOGIN_MISSING:'Homepage-এর Log In control পাওয়া যায়নি।',
+        CRUNCHYROLL_LOGIN_CONTEXT_MISSING:'Login redirect context পাওয়া যায়নি।',
+        CRUNCHYROLL_LOGIN_NAVIGATION_TIMEOUT:'Homepage থেকে Login page সময়মতো খোলেনি।'
+      };
+      detail=(reasons[crLoginError]||'Login ধাপটি সম্পন্ন হয়নি। Browser পরীক্ষা করুন।')+' · '+crLoginError+(crLoginStep?' · Last: '+crLoginStep:'');
+    }else if(status==='SIGNING_IN_TO_CRUNCHYROLL'&&crLoginStep)detail+=' · '+crLoginStep;
     if (status === 'BROWSER_WORKER_READY' && lastQueueCheck) {
       const seconds = Math.floor((Date.now() - lastQueueCheck) / 1000);
       detail = 'Telegram কিউ শেষ দেখা হয়েছে ' + seconds + ' সেকেন্ড আগে। ' +
