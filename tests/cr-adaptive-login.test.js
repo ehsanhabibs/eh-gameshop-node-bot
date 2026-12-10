@@ -167,3 +167,39 @@ test('operation timeout does not mark a healthy tab crashed and recovery reads w
  assert.ok(worker.includes('confirmAccount(true,{autoSignIn:!responseTimeout})'));
  assert.ok(worker.includes("error.message==='CHROME_OPERATION_TIMEOUT'&&!session.hasCrashed()"));
 });
+
+test('legacy crash hold keeps PIN and login budget but permits one safe non-PIN selection across restarts',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {recoveryGuard}=require('../scripts/crunchyroll-worker');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cr-recovery-'));
+ try{
+  const file=path.join(dir,'hold');
+  fs.writeFileSync(file,'login-attempted,profile-attempted\n');
+  let guard=recoveryGuard(file);
+  assert.equal(guard.pending,true);
+  assert.equal(guard.allowLogin(),false);assert.equal(guard.allowProfile(),false);
+  assert.equal(guard.allowUnlocked(),true);assert.equal(guard.allowUnlocked(),false);
+  guard=recoveryGuard(file);
+  assert.equal(guard.allowUnlocked(),false);assert.equal(guard.allowProfile(),false);
+  assert.equal(guard.allowLogin(),false);
+  guard.verified();assert.equal(fs.existsSync(file),false);
+  guard.enter();assert.equal(guard.allowUnlocked(),true);
+  assert.equal(guard.allowProfile(),true);assert.equal(guard.allowProfile(),false);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('automatic entry excludes queued mutation targets and selected-service verification resumes without reloading or draining worker',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
+ const gateway=fs.readFileSync(path.join(__dirname,'../hosted-worker/gateway.js'),'utf8');
+ const storage=fs.readFileSync(path.join(__dirname,'../hosted-worker/chrome-storage.js'),'utf8');
+ assert.ok(worker.includes('...(options.avoidProfiles||[])'));
+ assert.ok(worker.includes('!excluded.has(name)&&!excluded.has(liveName(name))'));
+ assert.ok(worker.includes('isPinned=>isPinned?recovery.allowProfile():recovery.allowUnlocked()'));
+ const handoff=gateway.slice(gateway.indexOf("if(exclusiveMode==='crunchyroll'&&exclusiveRun&&!modeChanging)"),gateway.indexOf("console.log('CR_ACCOUNT_VERIFIED_AUTO_RESUMED')"));
+ assert.ok(handoff.includes("fs.rmSync(exclusiveFile,{force:true})"));
+ assert.ok(handoff.includes("exclusiveMode='';exclusiveRun=false;resetHold=false"));
+ assert.ok(!handoff.includes('drainChild'));
+ assert.ok(gateway.includes('if(worker!==launchedWorker||stoppingWorker||switching||shuttingDown)return'));
+ assert.ok(gateway.includes("overviewMode:(exclusiveMode&&!exclusiveRun)"));
+ assert.ok(storage.includes("'crunchyroll-recovery-hold'"));
+});
