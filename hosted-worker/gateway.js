@@ -829,6 +829,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
         const key=(await body(req)).get('service');
         if(!Object.hasOwn(services,key))return res.writeHead(400).end();
+        // Preserve a selected manager's pending verification.
+        if(key==='youtube'&&pendingFamilySetup&&exclusiveMode==='youtube'){
+          if(modeChanging||switching||shuttingDown||familyBusy)return html(res,409,'<h1>Manager verification in progress</h1><a href="/">Back</a>');
+          if(familyWorker)familyMessage('focus');else startFamilyTab(true,true);
+          return redirect(res,desktopPath);
+        }
         if(priorityActive()||handoffAt||modeChanging||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser busy</h1><p>চলমান কাজ শেষ হলে আবার Login চাপুন।</p><a class="button" href="/">Back</a>');
         modeChanging=true;let timer;
         try{
@@ -846,6 +852,28 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           return redirect(res,desktopPath);
         }catch(error){console.warn('SERVICE_LOGIN_FAILED '+(error.message==='DRAIN_TIMEOUT'?'DRAIN_TIMEOUT':'BROWSER_UNAVAILABLE'));return html(res,503,'<h1>Login tab unavailable</h1><p>Dashboard থেকে আবার Login চেষ্টা করুন অথবা Resume automatic queue চাপুন।</p><a class="button" href="/">Back</a>');}
         finally{clearTimeout(timer);modeChanging=false;}
+      }
+      if(route==='/prime/profile/create'&&req.method==='POST'){
+        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(exclusiveMode!=='prime'||exclusiveRun||modeChanging||worker||familyWorker||switching||shuttingDown||familyBusy||priorityActive()||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Amazon Prime · Browser unavailable</h1><p>Open Amazon Prime using Manual login / control first. Finish any current operation.</p><a class="button" href="/">Back</a>');
+        const params=await body(req),name=String(params.get('profileName')||'').trim();
+        const prime=require('../scripts/prime-profile-name-worker');
+        if(!prime.validName(name)||params.get('confirmAccount')!=='yes')return html(res,400,'<h1>Amazon Prime · Profile details required</h1><p>Enter a profile name and confirm the currently opened account.</p><a class="button" href="/">Back</a>');
+        modeChanging=true;
+        let browser;
+        try{
+          if(!await keyWorks(session.key,stockId))return html(res,401,'<h1>Open a fresh /crlink</h1><a href="/">Back</a>');
+          browser=await require('playwright').chromium.connectOverCDP('http://127.0.0.1:'+chromeDebugPort,{timeout:10000});
+          const pages=browser.contexts().flatMap(c=>c.pages()).filter(p=>!p.isClosed()&&prime.isPrimePage(p.url()));
+          if(pages.length!==1)return html(res,409,'<h1>Amazon Prime · Account selection required</h1><p>Open exactly one authorized Prime Video account tab and its profile picker.</p><a class="button" href="'+desktopPath+'">Open browser</a><a href="/">Back</a>');
+          const page=pages[0],context=page.context();
+          await page.bringToFront();
+          const result=await prime.controller(page,{verifyAccount:async p=>!p.isClosed()&&p===page&&p.context()===context&&prime.isPrimePage(p.url()),report:async event=>console.log('PRIME_PROFILE_STAGE '+event)}).createNamedProfile({name,approved:true});
+          const ok=result.outcome==='verified';
+          const instruction=result.reason==='PRIME_ACCOUNT_PIN_REQUIRED'?'Enter your account PIN yourself in the browser, then submit the same profile name again.':result.submitted?'Save result uncertain. Check the profile list before attempting again.':'Open the correct profile screen in the browser before retrying.';
+          return html(res,ok?200:409,'<section class="panel"><h2>Amazon Prime · '+(ok?'Profile created':'Profile needs review')+'</h2><p><strong>'+escapeHtml(name)+'</strong></p><p>'+escapeHtml(ok?'Profile name saved and found in the profile list.':result.reason||'Review required')+'</p>'+(ok?'':'<p>'+escapeHtml(instruction)+'</p>')+'<a class="button" href="'+desktopPath+'">Open browser</a> <a class="button" href="/">Back to dashboard</a></section>');
+        }catch{console.warn('PRIME_PROFILE_BROWSER_ERROR');return html(res,503,'<h1>Amazon Prime · Browser operation unavailable</h1><p>Check the current profile list before retrying.</p><a href="/">Back</a>');}
+        finally{if(browser)await browser.close().catch(()=>{});modeChanging=false;}
       }
       if(route==='/service/resume'&&req.method==='POST'){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
@@ -1140,7 +1168,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             '<small class="compact-note">যে Gmail-এ Login করেছেন সেটিই লিখুন। Manager ঠিক থাকলে বদলাবেন না। এরপর <a href="#service-logins">Run selected service</a> চাপুন।</small></div>'+
             '<details class="compact-disclosure"><summary>'+glyph('shield')+'<span><strong>Setup &amp; routing help</strong><small>Verification · Automatic routing</small></span>'+glyph('chevron')+'</summary><div class="disclosure-body"><small>STEP 5 · Worker Ready = নির্বাচিত Gmail যাচাই সফল। Waiting for manager verification = Gmail মিলিয়ে দেখুন। Automatic routing: primary first, then other verified production managers with capacity. Sandbox stays separate. Select a registered manager, open Google Family, verify the login, then resume the queue.</small></div></details>':'<p>Google Family manager configuration is unavailable.</p>')+accountLogin('youtube','Manual login / control')+'</article>' : '') +
 
-          (session.admin?'<article class="service-card prime-card" id="prime-controls" role="tabpanel" aria-labelledby="account-tab-prime" data-account-pane="prime" hidden><h3>Amazon Prime</h3><p class="compact-note">Manual login · Account switch, profile name &amp; PIN in Prime Video. Automatic verification is not connected.</p>'+accountLogin('prime','Manual login / control')+'</article>':'')+'</div></section>' +
+          (session.admin?'<article class="service-card prime-card" id="prime-controls" role="tabpanel" aria-labelledby="account-tab-prime" data-account-pane="prime" hidden><h3>Amazon Prime</h3><p class="compact-note">Open your existing signed-in Prime Video account. Create one named profile directly; PIN and avatar settings remain manual.</p>'+accountLogin('prime','Manual login / control')+'<form method="post" action="/prime/profile/create"><label for="prime-profile-name">Profile name</label><input id="prime-profile-name" name="profileName" maxlength="60" required placeholder="Profile name"><label><input type="checkbox" name="confirmAccount" value="yes" required> Confirm the open authorized Prime account</label><button class="account-primary">'+glyph('plus')+' CREATE PROFILE</button></form>'+'</article>':'')+'</div></section>' +
           '<script>'+accountTabsScript+'</script>' +
           '<section class="panel capacity-panel"><div class="capacity-heading">'+glyph('cpu')+'<strong>System capacity</strong><small>Live · 3s</small></div><div class="capacity-grid"><div class="capacity-card"><div class="capacity-title">'+glyph('drive')+' Storage</div><div id="chrome-storage" class="big">'+escapeHtml(info.storageView.main)+'</div><div class="meter"><i id="storage-meter" data-tone="'+(info.totalMiB>0&&info.freeMiB<=5?'bad':free<20?'warn':'neutral')+'" style="width:'+free+'%"></i></div><div class="capacity-free"><span id="storage-percent">'+escapeHtml(info.storageView.left)+'</span><span id="storage-remaining">'+escapeHtml(info.storageView.right)+'</span></div></div><div class="capacity-card memory-card"><div class="capacity-title">'+glyph('cpu')+' RAM</div><div id="ram-text" class="big">'+escapeHtml(info.ramView.main)+'</div><div class="meter"><i id="ram-meter" data-tone="'+(info.memory&&info.memory.percent>=95?'bad':info.memory&&info.memory.percent>=80?'warn':'neutral')+'" style="width:'+(info.memory?100-info.memory.percent:0)+'%"></i></div><div class="capacity-free"><span id="ram-percent">'+escapeHtml(info.ramView.left)+'</span><span id="ram-remaining">'+escapeHtml(info.ramView.right)+'</span></div></div></div></section>'+
           (session.admin ? '<section class="panel compact-controls" id="storage-controls">'+heading('drive','Storage &amp; Maintenance','Cache · Browser profiles')+
