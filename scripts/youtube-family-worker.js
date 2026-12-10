@@ -852,12 +852,20 @@ async function main() {
   let resultAction;
   let rememberedUrl='';
   if(overviewFile)try{const saved=new URL(fs.readFileSync(overviewFile,'utf8'));if(saved.origin===google&&familyPath(saved).replace(/\/$/,'')==='/family/details')rememberedUrl=saved.href;}catch{}
-  const recoveryUrl=rememberedUrl||(()=>{const u=new URL(familyUrl);u.searchParams.set('authuser',manager);return u.href;})();
+  const selectedManagerUrl=(()=>{const u=new URL(familyUrl);u.searchParams.set('authuser',manager);return u.href;})();
+  const recoveryUrl=rememberedUrl||selectedManagerUrl;
   if(hosted&&!await verifyManager(page,manager).catch(()=>false)){
-    // Preserve existing tabs and login; open the saved account in a separate tab.
-    const restored=await context.newPage();
-    try{await restored.goto(recoveryUrl,{waitUntil:'domcontentloaded',timeout:25000});if(isFamilyOverview(restored)&&await verifyManager(restored,manager)){page=restored;console.log('YOUTUBE_FAMILY_ACCOUNT_RESTORED');}}catch{}
-    if(page!==restored)await restored.close().catch(()=>{});
+    // A numeric account index in a remembered URL can change after more Gmail
+    // accounts are added. Prefer the selected email, then independently verify.
+    for(const candidate of [...new Set([selectedManagerUrl,recoveryUrl])]){
+      const restored=await context.newPage();
+      try{
+        await restored.goto(candidate,{waitUntil:'domcontentloaded',timeout:25000});
+        for(let n=0;n<8&&!await verifyManager(restored,manager).catch(()=>false);n++)await delay(250);
+        if(isFamilyOverview(restored)&&await verifyManager(restored,manager)){page=restored;console.log('YOUTUBE_FAMILY_ACCOUNT_RESTORED');break;}
+      }catch{}
+      if(page!==restored)await restored.close().catch(()=>{});
+    }
   }
   let stopped = false;
   let draining = false;
@@ -932,7 +940,7 @@ async function main() {
       }
       const current = new URL(page.url());
       if (current.origin !== auth && !isFamilyTab(page)) {
-        await page.goto(familyUrl, { waitUntil: 'domcontentloaded' });
+        await page.goto(selectedManagerUrl, { waitUntil: 'domcontentloaded' });
       }
       if (hosted && !tabAnnounced && (isFamilyTab(page) || new URL(page.url()).origin === auth)) {
         process.send('family-tab-open');
