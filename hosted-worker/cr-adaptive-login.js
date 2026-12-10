@@ -52,7 +52,11 @@ async function adaptiveSignIn(page,credentials,{allowed,verification,read,delay,
     if(addresses.length&&(!addresses.includes(expected)||addresses.some(x=>x!==expected)))throw Error('CRUNCHYROLL_LOGIN_IDENTITY_UNCONFIRMED');
     if(!emailEntered&&!addresses.includes(expected))throw Error('CRUNCHYROLL_LOGIN_IDENTITY_UNCONFIRMED');
    }
-   await check();await passwords.fill(credentials.password);trace('CR_LOGIN_STEP_PASSWORD_FILLED');
+   await check();await passwords.fill(credentials.password);
+   if(typeof passwords.inputValue==='function'&&await read(passwords.inputValue())!==credentials.password)throw Error('CRUNCHYROLL_LOGIN_PASSWORD_FIELD_MISMATCH');
+   if(email===1&&typeof users.inputValue==='function'&&await read(users.inputValue())!==credentials.email)throw Error('CRUNCHYROLL_LOGIN_IDENTITY_UNCONFIRMED');
+   if(typeof passwords.blur==='function')await passwords.blur();
+   await check();trace('CR_LOGIN_STEP_PASSWORD_FILLED');
    const form=page.locator('form').filter({has:passwords});
    const hasForm=await count(form)===1,scope=hasForm?form:page;
    const semantic=visible(scope.getByRole('button',{name:/^(?:log|sign)\s*in(?: with (?:a |your )?password)?$/i}).or(scope.locator('button[data-t="login-button"], button[data-testid="login-button"], button[data-t="signin-button"]')));
@@ -64,7 +68,10 @@ async function adaptiveSignIn(page,credentials,{allowed,verification,read,delay,
     const n=await count(semantic);
     if(n>1)throw Error('CRUNCHYROLL_LOGIN_SUBMIT_AMBIGUOUS');
     if(n===1)submit=semantic;
-    else if(hasForm&&await count(native)===1)submit=native;
+    else if(hasForm&&await count(native)===1){
+      const namedAsLogin=await read(native.evaluate(el=>/^(?:log|sign)\s*in(?: with (?:a |your )?password)?$/i.test(String(el.innerText||el.value||el.getAttribute('aria-label')||'').trim())));
+      if(namedAsLogin)submit=native;
+    }
     if(submit&&await submit.isEnabled().catch(()=>false))break;
     submit=undefined;await delay(250);
    }
@@ -92,10 +99,10 @@ async function adaptiveSignIn(page,credentials,{allowed,verification,read,delay,
 function hasLoginContext(url,knownLogin){
  return knownLogin(url)&&(url.origin==='https://www.crunchyroll.com'||Boolean(url.searchParams.get('return_url'))||Boolean(url.searchParams.get('returnUrl')));
 }
-async function enterLogin(page,{knownLogin,verification,read,delay,trace=()=>{}}){
+async function enterLogin(page,{knownLogin,verification,read,delay,fresh=false,trace=()=>{}}){
  const check=async()=>{if(await verification())throw Error('VERIFICATION_REQUIRED');const url=new URL(page.url());if(!['https://www.crunchyroll.com','https://sso.crunchyroll.com'].includes(url.origin))throw Error('CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');return url;};
  let url=await check();
- if(hasLoginContext(url,knownLogin)){trace('CR_LOGIN_STEP_CONTEXT_REUSED');return;}
+ if(!fresh&&hasLoginContext(url,knownLogin)){trace('CR_LOGIN_STEP_CONTEXT_REUSED');return;}
  trace('CR_LOGIN_STEP_OPEN_HOME');
  await page.goto('https://www.crunchyroll.com/',{waitUntil:'domcontentloaded',timeout:20000});
  let dismissed=false,clicked=false;
@@ -134,4 +141,25 @@ function classifyLoginFailure(text){
  if(/(?:something went wrong|unable to (?:log|sign) in|service unavailable|unexpected error)/i.test(message))return 'CRUNCHYROLL_LOGIN_SITE_ERROR';
  return '';
 }
-module.exports={decideLogin,adaptiveSignIn,hasLoginContext,enterLogin,classifyLoginFailure};
+function watchAuthNetwork(page,trace=()=>{}){
+ const seen=new Set(),statuses=[];let failed=false,armed=false,requests=0;
+ const relevant=req=>{try{
+  const u=new URL(req.url());
+  return ['https://www.crunchyroll.com','https://sso.crunchyroll.com','https://api.crunchyroll.com','https://beta-api.crunchyroll.com'].includes(u.origin)
+    && req.method()==='POST'&&/(?:^|\/)(?:login|signin|auth|oauth|token|authorize|session)(?:\/|$)/i.test(u.pathname);
+ }catch{return false}};
+ const onRequest=req=>{if(armed&&relevant(req)&&seen.size<20&&!seen.has(req)){seen.add(req);requests++;trace('CR_LOGIN_NETWORK_REQUEST');}};
+ const onResponse=res=>{if(armed&&seen.has(res.request())){const n=res.status();if(Number.isInteger(n)&&n>=100&&n<=599){statuses.push(n);trace('CR_LOGIN_NETWORK_HTTP_'+n);}}};
+ const onFailed=req=>{if(armed&&seen.has(req)){failed=true;trace('CR_LOGIN_NETWORK_FAILED');}};
+ page.on('request',onRequest);page.on('response',onResponse);page.on('requestfailed',onFailed);
+ return {arm(){armed=true;},finish(){page.off('request',onRequest);page.off('response',onResponse);page.off('requestfailed',onFailed);},
+  failure(){if(statuses.includes(429))return 'CRUNCHYROLL_LOGIN_RATE_LIMITED';
+   if(statuses.includes(403))return 'CRUNCHYROLL_LOGIN_ACCESS_DENIED';
+   if(statuses.some(s=>s===400||s===401||s===422))return 'CRUNCHYROLL_LOGIN_HTTP_REJECTED';
+   if(statuses.some(s=>s>=500))return 'CRUNCHYROLL_LOGIN_SITE_ERROR';
+   if(failed)return 'CRUNCHYROLL_LOGIN_NETWORK_FAILED';
+   if(!requests){trace('CR_LOGIN_NETWORK_NOT_OBSERVED');return 'CRUNCHYROLL_LOGIN_REQUEST_NOT_OBSERVED';}
+   return 'CRUNCHYROLL_LOGIN_REDIRECT_TIMEOUT';
+  }};
+}
+module.exports={decideLogin,adaptiveSignIn,hasLoginContext,enterLogin,classifyLoginFailure,watchAuthNetwork};
