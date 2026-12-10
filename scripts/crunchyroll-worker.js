@@ -33,14 +33,17 @@ function startupFailure(error) {
 // A recovery hold survives a hosted worker/Chrome restart. No PINs or account data are stored.
 function recoveryGuard(file) {
   let pending = Boolean(file && fs.existsSync(file));
-  let loginUsed = false, profileUsed = false;
+  let loginUsed = false, profileUsed = false, unlockedUsed = false;
   if (pending) try {
     const value = fs.readFileSync(file, 'utf8').trim();
-    loginUsed = value.includes('login-attempted') || !['recovery','profile-attempted'].includes(value);
-    profileUsed = value.includes('profile-attempted') || !['recovery','login-attempted'].includes(value);
-  } catch { loginUsed = true; profileUsed = true; }
-  function persist(login,profile) {
-    const value = [login?'login-attempted':'',profile?'profile-attempted':''].filter(Boolean).join(',');
+    const parts=value.split(',');
+    const valid=parts.every(p=>['recovery','login-attempted','profile-attempted','unlocked-attempted'].includes(p));
+    loginUsed=!valid||parts.includes('login-attempted');
+    profileUsed=!valid||parts.includes('profile-attempted');
+    unlockedUsed=!valid||parts.includes('unlocked-attempted');
+  } catch { loginUsed = true; profileUsed = true; unlockedUsed=true; }
+  function persist(login,profile,unlocked=unlockedUsed) {
+    const value = [login?'login-attempted':'',profile?'profile-attempted':'',unlocked?'unlocked-attempted':''].filter(Boolean).join(',');
     if(file) try { fs.writeFileSync(file,(value || 'recovery')+'\n',{mode:0o600}); }
     catch(error) { console.warn('CHROME_RECOVERY_HOLD_WRITE_FAILED',error.code || error.name); return false; }
     return true;
@@ -52,6 +55,7 @@ function recoveryGuard(file) {
       pending = true;
       loginUsed = false;
       profileUsed = false;
+      unlockedUsed = false;
       if (file) try { fs.writeFileSync(file, 'recovery\n', { mode: 0o600 }); }
       catch (error) { console.warn('CHROME_RECOVERY_HOLD_WRITE_FAILED', error.code || error.name); }
     },
@@ -68,6 +72,13 @@ function recoveryGuard(file) {
       if (!persist(loginUsed,true)) return false;
       profileUsed = true;
       return true;
+    },
+    // One independent non-PIN entry after recovery. This never replenishes
+    // the login or PIN budget, even when a previous crash used that budget.
+    allowUnlocked() {
+      if(!pending||unlockedUsed)return false;
+      if(!persist(loginUsed,profileUsed,true))return false;
+      unlockedUsed=true;return true;
     },
     verified() {
       if (!pending) return;
@@ -136,7 +147,7 @@ function controller(page) {
   const avatarPicker = page.getByRole('dialog').filter({ has: text(/^avatar selection$/i), visible: true });
   const pinPrompt = page.getByText(/\b(?:enter|type)\b[^\n]{0,45}\bpin\b/i).filter({ visible: true })
     .or(page.getByRole('dialog').filter({ hasText: /\bpin\b/i, visible: true }));
-  const profilePicker = text(/^who['’]s going on an adventure\?$/i);
+  const profilePicker = text(/^(?:who['’]s going on an adventure\?|who['’]s watching\??|choose (?:a|your) profile|select (?:a|your) profile)$/i);
   const profileGate = profilePicker.or(pinPrompt);
   const signInLabel = /^(?:log|sign)\s*in$/i;
   const authControls = label => page.getByRole('button', { name: label })
@@ -160,8 +171,7 @@ function controller(page) {
   }
   const count = locator => tabRead(locator.count());
   const needsSignIn = () => !signedInUrl(new URL(page.url()));
-  const needsProfile = async () => /^\/account\/email\/?$/.test(new URL(page.url()).pathname)
-    ? await count(profileGate) > 0 : await count(pinPrompt) > 0;
+  const needsProfile = async () => await count(profileGate) > 0;
   const waitForProfile = () => profileGate.first().waitFor({ state: 'hidden', timeout: 10000 }).catch(error => {
     if (error.name !== 'TimeoutError') throw error;
   });
@@ -292,7 +302,7 @@ function controller(page) {
   }
 
   async function selectPinnedProfile({ roster, pinned, names, selectionCandidates, renameReview,
-    allowPartialRoster = false, avoidProfile = '' }, primaryPin, fetchPin) {
+    allowPartialRoster = false, avoidProfile = '', avoidProfiles=[] }, primaryPin, fetchPin) {
     async function returnToPicker() {
       await guard();
       if (await pinPrompt.count()) await page.goto(origin + '/discover', { waitUntil: 'domcontentloaded' });
@@ -316,7 +326,7 @@ function controller(page) {
         if (typeof name !== 'string' || !name || await text(liveName(name)).count() !== 1) return 'unmatched';
       }
     }
-    if (useRename && names?.includes(from) && liveName(from) !== avoidProfile) {
+    if (useRename && names?.includes(from) && liveName(from) !== avoidProfile && !avoidProfiles.includes(liveName(from))) {
       if (await selectUnlockedProfile([to])) return 'selected';
       if (!await returnToPicker()) return 'unmatched';
     }
@@ -324,8 +334,9 @@ function controller(page) {
     const livePickerNames = allowPartialRoster ? [...new Set(
       (await page.locator('[data-t="profile-name"]').filter({ visible: true }).allTextContents()).map(name => name.trim())
     )].filter(Boolean).slice(0, 5) : [];
-    const allowed = new Set([...candidateNames, ...livePickerNames].filter(name => liveName(name) !== avoidProfile));
-    if (livePickerNames.length && await selectUnlockedProfile(livePickerNames.filter(name => name !== avoidProfile))) return 'selected';
+    const excluded=new Set([avoidProfile,...avoidProfiles]);
+    const allowed = new Set([...candidateNames, ...livePickerNames].filter(name => !excluded.has(name)&&!excluded.has(liveName(name))));
+    if (livePickerNames.length && await selectUnlockedProfile(livePickerNames.filter(name => !excluded.has(name)))) return 'selected';
     if (!await returnToPicker()) return 'unmatched';
     let primary;
     if (/^\d{4}$/.test(primaryPin)) {
@@ -373,7 +384,10 @@ function controller(page) {
   async function selectRecoveryProfile(options, fetchPin, authorizeClick) {
     await guard();
     if (await pinPrompt.count() || await profilePicker.count() !== 1) return 'unmatched';
-    const allowed = [...new Set([...(options.names || []), ...(options.pinned || [])])].filter(name=>typeof name==='string'&&name);
+    await dismissCookieNotice();
+    const excluded=new Set(options.avoidProfiles||[]);
+    const allowed = [...new Set([...(options.names || []), ...(options.pinned || [])])].filter(name=>typeof name==='string'&&name&&!excluded.has(name));
+    if(!allowed.length)return 'no-safe-profile';
     for (const name of allowed) {
       const tile = text(name);
       if (await tile.count() !== 1) continue;
@@ -392,7 +406,9 @@ function controller(page) {
         });
         if(locked) continue;
       }
-      if(await pinPrompt.count() || await profilePicker.count() !== 1 || await tile.count() !== 1 || !authorizeClick()) return 'unmatched';
+      if(await pinPrompt.count() || await profilePicker.count() !== 1 || await tile.count() !== 1) return 'unmatched';
+      if(!authorizeClick(isPinned)){console.log('CR_PROFILE_STEP_RECOVERY_BUDGET_USED');continue;}
+      console.log(isPinned?'CR_PROFILE_STEP_SAVED_PIN':'CR_PROFILE_STEP_UNLOCKED');
       await tile.click({timeout:4000});
       for(let i=0;i<20;i++){
         await guard();
@@ -1075,13 +1091,15 @@ async function run() {
         if (!signIn && autoSelect && recovery.pending && !recoverySelectionChecked && waitForUser && !Number.isFinite(loginDeadline)) {
           recoverySelectionChecked = true;
           const options = await post('profile-options', {});
-          const filtered = { names: (options.names || []).filter(name=>name!==avoidProfile),
-            pinned: (options.pinned || []).filter(name=>name!==avoidProfile) };
+          const avoidProfiles=[...new Set([avoidProfile,...(options.avoidProfiles||[])])];
+          const filtered = { names: (options.names || []).filter(name=>!avoidProfiles.includes(name)),
+            pinned: (options.pinned || []).filter(name=>!avoidProfiles.includes(name)),avoidProfiles };
+          console.log('CR_PROFILE_STEP_RECOVERY_CHECK');
           pinResult = await session.selectRecoveryProfile(filtered, async profile=>{
             if(!pinBridge)return [];
             try { const result=await post('profile-pin',{profile});return result.pins||result.pin||''; }
             catch(error){if(error.message==='WORKER_HTTP_404')return [];throw error;}
-          },()=>recovery.allowProfile());
+          },isPinned=>isPinned?recovery.allowProfile():recovery.allowUnlocked());
           console.log('CHROME_RECOVERY_PROFILE_' + String(pinResult).toUpperCase());
           if(pinResult==='selected')continue;
         }
@@ -1090,10 +1108,13 @@ async function run() {
           const optionsKey = JSON.stringify(options);
           if (attemptedProfileOptions !== optionsKey) {
             attemptedProfileOptions = optionsKey;
-            if (Array.isArray(options.names)) options.names = options.names.filter(name => name !== avoidProfile);
-            if (Array.isArray(options.pinned)) options.pinned = options.pinned.filter(name => name !== avoidProfile);
-            if (Array.isArray(options.selectionCandidates)) options.selectionCandidates = options.selectionCandidates.filter(name => name !== avoidProfile);
-            if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) continue;
+            const excluded=new Set([avoidProfile,...(options.avoidProfiles||[])]);
+            options.avoidProfiles=[...excluded];
+            if (Array.isArray(options.names)) options.names = options.names.filter(name => !excluded.has(name));
+            if (Array.isArray(options.pinned)) options.pinned = options.pinned.filter(name => !excluded.has(name));
+            if (Array.isArray(options.selectionCandidates)) options.selectionCandidates = options.selectionCandidates.filter(name => !excluded.has(name));
+            console.log('CR_PROFILE_STEP_STOCK_MATCH');
+            if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) {console.log('CR_PROFILE_STEP_UNLOCKED_SELECTED');continue;}
             if (pinBridge && Array.isArray(options.pinned) && Array.isArray(options.roster)) {
               try {
                 pinResult = await session.selectPinnedProfile({ ...options,
@@ -1114,8 +1135,8 @@ async function run() {
             }
           }
         }
-        const status = approval ? 'WAITING_FOR_CRUNCHYROLL_APPROVAL' : signIn ? 'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : autoSelect && !recovery.pending ?
-          ({ rejected: 'WAITING_FOR_CRUNCHYROLL_CORRECT_PIN', form: 'WAITING_FOR_CRUNCHYROLL_PIN_FORM',
+        const status = approval ? 'WAITING_FOR_CRUNCHYROLL_APPROVAL' : signIn ? 'WAITING_FOR_CRUNCHYROLL_SIGN_IN' : autoSelect ?
+          ({ 'no-safe-profile':'WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE', rejected: 'WAITING_FOR_CRUNCHYROLL_CORRECT_PIN', form: 'WAITING_FOR_CRUNCHYROLL_PIN_FORM',
             unmatched: 'WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE' }[pinResult] || 'WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE') :
           'WAITING_FOR_CRUNCHYROLL_PROFILE';
         if (!waitForUser || (!signIn && Number.isFinite(loginDeadline))) {
@@ -1158,7 +1179,7 @@ async function run() {
   // Wait for an operator's reload/new Crunchyroll tab (or a deliberate stop/start).
   async function waitForManualRecovery() {
     ready = false;
-    console.log('WAITING_FOR_CRUNCHYROLL_PROFILE');
+    console.log('WAITING_FOR_CRUNCHYROLL_BROWSER_RESPONSE');
     const previous = page;
     const context = previous.context();
     let navigated = false;
