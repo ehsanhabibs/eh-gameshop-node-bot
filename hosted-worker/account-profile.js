@@ -85,7 +85,7 @@ function savedAccounts(volume) {
 
 // Inventory is intentionally independent of account-directory selection.
 // Missing keys must not make existing browser directories disappear.
-function accountInventory(volume, { activeChrome, activeKey = '', activeVerified = false } = {}) {
+function accountInventory(volume, { activeChrome, activeKey = '', activeVerified = false, verifiedOnly = false } = {}) {
   const root = resolve(volume);
   const directories = new Set([root]);
   let scanErrors = 0;
@@ -118,6 +118,7 @@ function accountInventory(volume, { activeChrome, activeKey = '', activeVerified
       const record = JSON.parse(readFileSync(join(directory,'home','crunchyroll-last-verified'),'utf8'));
       if(identity && record.email === identity.email && Number.isFinite(record.at) && record.at > 0 && record.at <= Date.now()) verifiedAt=record.at;
     } catch(error) { if(error.code !== 'ENOENT') scanErrors++; }
+    if (verifiedOnly && !verifiedAt && !(current && activeVerified && activeIdentity?.email === identity?.email && identity)) { profileCount--; continue; }
     if (!identity) { unidentified.push({label,current}); continue; }
     const verifiedNow = Boolean(current && activeVerified && activeIdentity?.email === identity.email);
     const row = { ...identity, label, current, verifiedNow, verifiedAt, identitySource: keyIdentity ? 'saved-key' : 'active-key' };
