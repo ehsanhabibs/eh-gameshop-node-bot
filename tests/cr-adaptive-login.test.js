@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {decideLogin,adaptiveSignIn,enterLogin,hasLoginContext,classifyLoginFailure,watchAuthNetwork}=require('../hosted-worker/cr-adaptive-login');
+const {decideLogin,adaptiveSignIn,enterLogin,hasLoginContext,classifyLoginFailure,watchAuthNetwork,chooseHomeLogin}=require('../hosted-worker/cr-adaptive-login');
 test('recognizes staged login and legacy combined form',()=>{
  const base={email:0,password:0,login:0,continueCount:0,passwordMode:0,emailEntered:false};
  for(const [s,expected] of [
@@ -128,4 +128,42 @@ test('runner dispatch shares sanitized failure reason and fresh login uses netwo
  assert.ok(gateway.includes('CR_LOGIN_NETWORK_(?:REQUEST|FAILED|HTTP_'));
  assert.ok(worker.includes('fresh:true'));
  assert.ok(worker.includes('finally{network.finish();}'));
+});
+
+test('duplicate login controls choose one trusted header action or identical destination only',()=>{
+ const candidate=(index,header=false,href='',safe=true)=>({index,header,href,safe});
+ const link='https://sso.crunchyroll.com/login?return_url=fixture';
+ assert.equal(chooseHomeLogin([candidate(0),candidate(1,true)]),1);
+ assert.equal(chooseHomeLogin([candidate(0,false,link),candidate(1,false,link)]),0);
+ assert.equal(chooseHomeLogin([candidate(0,true,link,false),candidate(1,false,link)]),1);
+ assert.equal(chooseHomeLogin([candidate(0),candidate(1)]),-1);
+ assert.equal(chooseHomeLogin([candidate(0,true,'https://sso.crunchyroll.com/login'),candidate(1,true,'https://sso.crunchyroll.com/authorize')]),-1);
+ assert.equal(chooseHomeLogin([candidate(0,false,'',false)]),-1);
+});
+test('read-only desktop has a separate admin-only websocket and server-side input protection',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const gateway=fs.readFileSync(path.join(__dirname,'../hosted-worker/gateway.js'),'utf8');
+ const start=fs.readFileSync(path.join(__dirname,'../hosted-worker/start.js'),'utf8');
+ assert.ok(start.includes("'-rfbport', '5902'"));
+ assert.ok(start.includes("'-viewonly', '-nosel', '-noremote'"));
+ assert.ok(start.includes("'127.0.0.1:6081', '127.0.0.1:5902'"));
+ assert.ok(gateway.includes("view_only=1&reconnect=1&path=websockify-live"));
+ const live=gateway.slice(gateway.indexOf("if(path==='/websockify-live')"),gateway.indexOf("if (path !== '/websockify'"));
+ assert.ok(live.includes("!session?.admin"));
+ assert.ok(live.includes("liveProxy.ws(req,socket,head);return"));
+ assert.ok(!live.includes('exclusiveMode='));
+ const route=gateway.slice(gateway.indexOf("if(route==='/live-desktop'"),gateway.indexOf("if (route === '/viewer'"));
+ assert.ok(route.includes('if(!session.admin)'));
+ assert.ok(!route.includes('drainChild'));
+ assert.ok(gateway.includes("if(session.admin&&(handoffAt||priorityActive()))"));
+});
+test('operation timeout does not mark a healthy tab crashed and recovery reads without repeated login',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
+ const read=worker.slice(worker.indexOf('async function tabRead('),worker.indexOf('const count = locator'));
+ assert.ok(read.includes("else reject(Error('CHROME_OPERATION_TIMEOUT'))"));
+ assert.ok(!read.includes('tabCrashed = true'));
+ assert.ok(worker.includes("page.on('crash', () => { tabCrashed = true;"));
+ assert.ok(worker.includes('confirmAccount(true,{autoSignIn:!responseTimeout})'));
+ assert.ok(worker.includes("error.message==='CHROME_OPERATION_TIMEOUT'&&!session.hasCrashed()"));
 });

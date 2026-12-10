@@ -15,6 +15,7 @@ const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
 const cookieName = '__Host-crdesktop';
 const cookieLifetime = 12 * 60 * 60;
 const desktopPath = '/vnc.html?autoconnect=1&resize=scale&path=websockify';
+const liveDesktopPath='/vnc.html?autoconnect=1&resize=scale&view_only=1&reconnect=1&path=websockify-live';
 const viewerLinks = [
   ['noVNC HTML5 · Connect চাপো', '/vnc.html?autoconnect=0&resize=scale&path=websockify'],
   ['noVNC Auto · সরাসরি খুলবে', desktopPath],
@@ -53,7 +54,7 @@ const services=Object.freeze({
  youtube:{name:'YouTube Premium',logo:'/assets/youtube-premium.png',cleanLogo:'https://upload.wikimedia.org/wikipedia/commons/c/c5/YouTube_social_red_squircle_%282024%29.svg',url:'https://families.google.com/families'}
 });
 const engineHeading=()=>'<div class="engine-heading"><svg class="engine-robot" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="engine-metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f5fafb"/><stop offset="1" stop-color="#7b9093"/></linearGradient></defs><path d="M24 7v8" stroke="#b0c8c4" stroke-width="3"/><circle cx="24" cy="6" r="3" fill="#5cffa6"/><rect x="3" y="21" width="7" height="12" rx="3.5" fill="url(#engine-metal)"/><rect x="38" y="21" width="7" height="12" rx="3.5" fill="url(#engine-metal)"/><rect x="7" y="13" width="34" height="28" rx="12" fill="url(#engine-metal)"/><rect x="11" y="17" width="26" height="19" rx="8" fill="#122321" stroke="#54716b"/><circle class="engine-eye" cx="18" cy="26" r="3"/><circle class="engine-eye" cx="30" cy="26" r="3"/><rect x="18" y="38" width="12" height="5" rx="2" fill="#839a9b"/></svg><div class="engine-title"><strong>AUTOMATION SERVICES</strong><small>AUTOMATION ENGINE</small></div><span class="tech-stripes" aria-hidden="true">///</span></div>';
-const serviceRow=(key,active)=>{const item=services[key];return '<form class="service-form" method="post" action="/service/login"><input type="hidden" name="service" value="'+key+'"><button class="service-row service-'+key+(active===key?' selected':'')+'"><span class="service-logo '+key+'"><span aria-hidden="true">'+({prime:'P',crunchyroll:'C',youtube:'▶'}[key])+'</span><img src="'+(item.cleanLogo||botUrl+item.logo)+'" data-fallback="'+botUrl+item.logo+'" alt="" referrerpolicy="no-referrer" onerror="if(this.src!==this.dataset.fallback){this.src=this.dataset.fallback}else{this.remove()}"></span><span class="service-label"><strong>'+(key==='youtube'?'<span class="step-tag">STEP 2</span>':'')+item.name+'</strong><small>Login · Open dedicated tab</small></span>'+glyph('chevron')+'</button></form>';};
+const serviceRow=(key,active)=>{const item=services[key];return '<form class="service-form" method="post" action="/service/login"><input type="hidden" name="service" value="'+key+'"><button class="service-row service-'+key+(active===key?' selected':'')+'"><span class="service-logo '+key+'"><span aria-hidden="true">'+({prime:'P',crunchyroll:'C',youtube:'▶'}[key])+'</span><img src="'+(item.cleanLogo||botUrl+item.logo)+'" data-fallback="'+botUrl+item.logo+'" alt="" referrerpolicy="no-referrer" onerror="if(this.src!==this.dataset.fallback){this.src=this.dataset.fallback}else{this.remove()}"></span><span class="service-label"><strong>'+(key==='youtube'?'<span class="step-tag">STEP 2</span>':'')+item.name+'</strong><small>Manual login · Open dedicated tab</small></span>'+glyph('chevron')+'</button></form>';};
 async function openServiceTab(port,key,request=fetch){
   if(!Object.hasOwn(services,key)||!Number.isInteger(port)||port<1||port>65535)throw Error('INVALID_SERVICE');
   const endpoint='http://127.0.0.1:'+port;
@@ -175,6 +176,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const proxy = createProxyServer({ target: 'http://127.0.0.1:6080', ws: true });
   const scopedViewerSockets = new Set();
   const adminViewerSockets = new Set();
+  const liveViewerSockets = new Set();
+  const liveProxy=createProxyServer({target:'http://127.0.0.1:6081',ws:true});
+  liveProxy.on('error',(_error,_req,socket)=>socket.destroy());
   const priorityFile=join(stateDir,'youtube-family-order-priority');
   let manualSafety={safe:false,at:0},handoffAt=0,priorityNotice='';
   const priorityActive=()=>fs.existsSync(priorityFile);
@@ -441,7 +445,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     if (resetBlockReason(fullReset)) return false;
     switching = true;
     stopGeneration++;
-    disconnectAdmin();for(const socket of scopedViewerSockets)socket.destroy();
+    disconnectAdmin();for(const socket of liveViewerSockets)socket.destroy();for(const socket of scopedViewerSockets)socket.destroy();
     const drains = [];
     if (worker) {
       drains.push(new Promise(resolve => worker.once('close', resolve)));
@@ -541,7 +545,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         else if (/^crrep-[a-f0-9-]+ review(?: [A-Z0-9_]+)?$/.test(line)) status = 'CHROME_PROFILE_REVIEW';
         else if (line === 'RECOVERING_CHROME_TAB' && status !== 'CHROME_PROFILE_REVIEW') status = line;
       }
-      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|SIGNING_IN_TO_CRUNCHYROLL|SIGN_IN_ATTEMPT_FAILED|SIGN_IN_RECOVERY_RETRY_REQUIRED|SIGN_IN_REFRESH_FAILED|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|QUEUE_POLL_RETRY|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
+      if (/^(BROWSER_WORKER_READY|WAITING_FOR_CRUNCHYROLL_|SIGNING_IN_TO_CRUNCHYROLL|SIGN_IN_ATTEMPT_FAILED|SIGN_IN_RECOVERY_RETRY_REQUIRED|SIGN_IN_REFRESH_FAILED|CHROME_TAB_CRASH_EVENT|WAITING_FOR_CHROME_STORAGE|WORKER_STOPPED|RECOVERING_CHROME_TAB|QUEUE_POLL_RETRY|PROFILE_JOB_RECOVERY|DELETE_REAUTH_FAILED|PROGRESS_DELIVERY_FAILED|crrep-|RESULT_NOT_DELIVERED)/.test(line)) console.log(line);
     };
     createInterface({ input: worker.stdout }).on('line', output);
     createInterface({ input: worker.stderr }).on('line', output);
@@ -636,7 +640,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE: 'Crunchyroll-এর প্রোফাইলগুলো Stock-এর নামের সঙ্গে মিলিয়ে দেখা দরকার। runner কোনো PIN দেয়নি।',
       WAITING_FOR_CRUNCHYROLL_CORRECT_PIN: 'Crunchyroll চেষ্টা করা প্রোফাইলগুলোর সেভ করা PIN গ্রহণ করেনি। Stock-এ সঠিক PIN আপডেট করো।',
       WAITING_FOR_CRUNCHYROLL_PIN_FORM: 'Crunchyroll-এর PIN স্ক্রিনে ঢোকা যাচাই হয়নি। Chrome ডেস্কটপে দেখে নাও।',
-      RECOVERING_CHROME_TAB: 'Crunchyroll পেজ ক্র্যাশ করেছে। Chrome নতুন করে পেজ খুলছে।',
+      RECOVERING_CHROME_TAB: 'Chrome tab সংযোগ হারিয়েছে বা crash করেছে। নতুন tab খোলা হচ্ছে।',
+      WAITING_FOR_CRUNCHYROLL_BROWSER_RESPONSE: 'Browser operation সময়মতো সাড়া দেয়নি। বর্তমান tab আবার যাচাই হচ্ছে।',
       WAITING_FOR_CHROME_STORAGE: 'Chrome-এর সেশন সেভ করার মতো জায়গা নেই। ক্যাশ খালি হলে কিউ আবার চলবে।',
       CHROME_PROFILE_REVIEW: 'কাজের ফল যাচাই বাকি। Telegram-এ কাজের অবস্থা দেখে Crunchyroll-এর সাথে মিলিয়ে নাও।',
       SIGNING_IN_TO_CRUNCHYROLL: 'View Stock-এর সেভ করা পাসওয়ার্ড দিয়ে Crunchyroll-এ লগইন হচ্ছে।',
@@ -656,6 +661,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         CRUNCHYROLL_LOGIN_ACCOUNT_UNAVAILABLE:'সাইট Account unavailable দেখাচ্ছে।',
         CRUNCHYROLL_LOGIN_SITE_ERROR:'সাইট Login error দেখাচ্ছে।',
         CRUNCHYROLL_LOGIN_REDIRECT_TIMEOUT:'Login submit হয়েছে; সময়ের মধ্যে redirect নিশ্চিত হয়নি।',
+        CHROME_OPERATION_TIMEOUT:'Browser operation সময়মতো সাড়া দেয়নি; এটি crash-এর প্রমাণ নয়।',
+        CRUNCHYROLL_HOME_LOGIN_AMBIGUOUS:'একাধিক ভিন্ন Login control পাওয়া গেছে। ভুল control না চাপতে থামানো হয়েছে।',
         CRUNCHYROLL_HOME_LOGIN_MISSING:'Homepage-এর Log In control পাওয়া যায়নি।',
         CRUNCHYROLL_LOGIN_CONTEXT_MISSING:'Login redirect context পাওয়া যায়নি।',
         CRUNCHYROLL_LOGIN_NAVIGATION_TIMEOUT:'Homepage থেকে Login page সময়মতো খোলেনি।'
@@ -1083,6 +1090,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           (lookupFailed?'<p class="status" data-tone="warn">Stock lookup unavailable. Open a fresh /crlink dashboard link and try again.</p>':'')+'</section>'+
           '<section class="panel"><h2>Google Family · '+[...managers].filter(m=>familyBinding(m)).length+' linked accounts</h2><ul>'+(google||'<li>কোনো Saved Account নেই · নতুন Manager নির্বাচন করুন</li>')+'</ul><p class="muted">Last verified = সর্বশেষ সফল Login যাচাই। Selected মানে শুধু নির্বাচন; Login নয়।</p></section><a class="button primary" href="/">Back to dashboard</a>');
       }
+      if(route==='/live-desktop'&&req.method==='GET'){
+        if(!session.admin)return res.writeHead(403).end();
+        return redirect(res,liveDesktopPath);
+      }
       if (route === '/viewer' && req.method === 'GET') {
         return html(res, 200, '<h1>Chrome ডেস্কটপ</h1>' + viewerMenu + '<p><a href="/">Runner ড্যাশবোর্ড</a></p>');
       }
@@ -1093,12 +1104,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         const fact = (label,id,value) => '<div class="fact"><span>'+escapeHtml(label)+'</span><strong id="'+id+'">'+escapeHtml(value)+'</strong></div>';
         return html(res, 200, '<section class="panel hero"><div class="eyebrow tech-eyebrow">Runner overview<svg class="circuit-line" viewBox="0 0 160 13" preserveAspectRatio="none" aria-hidden="true"><path d="M0 11h9l10-9h141" stroke="currentColor" fill="none" stroke-width="1"/></svg><span class="tech-stripes" aria-hidden="true">///</span></div><h1><span class="overview-title-bot">'+glyph('bot')+'</span>Automation Center</h1>' + '<span class="overview-status" id="worker-status" role="status" data-service="'+info.overview.tone+'" data-active="'+(info.overview.active?'yes':'no')+'" data-waiting="'+(info.overview.text.endsWith('WAITING FOR ORDER')?'yes':'no')+'"><span class="overview-mode" id="worker-mode" data-mode="'+(info.overviewMode==='AUTO MODE'?'auto':'manual')+'" title="'+escapeHtml(info.overviewMode)+'" aria-label="'+escapeHtml(info.overviewMode)+'">'+glyph('bot')+glyph('operator')+'<span>MODE</span></span><span class="overview-state"><span class="overview-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="worker-state">'+escapeHtml(info.overview.text)+'</span></span></span>' +
           '<p id="worker-detail" role="status" class="muted">' + escapeHtml(info.detail) + '</p><div class="overview-meta"><small class="live-caption" id="live-caption"><i aria-hidden="true"></i><span>Live status · 3s REFRESH</span></small><details class="appearance-menu" id="appearance-menu"><summary aria-label="Change appearance" title="Change appearance"><svg class="appearance-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.5a1.8 1.8 0 0 0 1.3-3c-.8-.8-.2-2 1-2H18a3 3 0 0 0 3-3 9 9 0 0 0-9-10Z"/><path d="M7.5 10h.01M10 6.7h.01M15 7.5h.01M17.5 11h.01" stroke-width="2.8"/></svg><span>Theme</span></summary><div class="appearance-options"><small>Appearance</small><div class="theme-tabs" id="runner-theme" role="group" aria-label="Dashboard appearance"><button type="button" data-theme="classic" aria-pressed="true">Classic</button><button type="button" data-theme="soft" aria-pressed="false">Soft</button><button type="button" data-theme="hybrid" aria-pressed="false">Hybrid</button></div><small class="clock-options-title">Clock style</small><div class="clock-options" id="clock-options" role="group" aria-label="Clock style"><button type="button" data-clock="rail" aria-pressed="true">Precision Rail</button><button type="button" data-clock="terminal" aria-pressed="false">Digital Terminal</button><button type="button" data-clock="segmented" aria-pressed="false">Segmented Clock</button><button type="button" data-clock="warm" aria-pressed="false">Warm Champagne</button></div></div></details></div>'+(session.admin?'<nav class="nav">'+tile('#browser-controls','monitor','Browser Controls','Start · Stop')+tile('/saved-accounts','users','Saved Accounts','Full email · Switch')+(familyEnabled?tile('#family-controls','mail','Google Family','Manager · Login'):'')+tile('#storage-controls','drive','Storage &amp; Cleanup','Cache · Reset')+'</nav>':'')+'</section>' +
-          (session.admin?'<section class="panel engine-panel" id="service-logins">'+engineHeading()+Object.keys(services).map(k=>serviceRow(k,info.exclusiveMode)).join(''):'')+
+          (session.admin?'<section class="panel engine-panel" id="service-logins">'+engineHeading()+Object.keys(services).map(k=>serviceRow(k,info.exclusiveMode)).join('')+'<a class="button success" href="/live-desktop" target="_blank" rel="noopener">'+glyph('monitor')+' LIVE DESKTOP · View only</a><small>Automation চলবে · Keyboard / touch input বন্ধ</small>':'')+
           (session.admin?'<div class="mode-info"><strong id="service-mode-label">'+escapeHtml(info.exclusiveMode?services[info.exclusiveMode].name+' · Selected':info.resetHold?'Login required · Queue paused':'Automatic queue')+'</strong><small id="service-mode-note">'+(info.resetHold?'Login ও Verify করার পরে Resume করুন।':info.exclusiveMode?'Login first, then run selected service or resume auto.':'YouTube orders have priority.')+'</small></div><div class="global-controls"><form id="service-run" method="post" action="/service/run"'+(!['crunchyroll','youtube'].includes(info.exclusiveMode)||info.exclusiveRun||info.familySetupPending?' hidden':'')+'><button class="success">'+glyph('play')+' Verify &amp; run</button></form><form id="service-resume" method="post" action="/service/resume"'+(info.familySetupPending||!info.exclusiveMode&&!info.resetHold?' hidden':'')+'><button>'+glyph('exit')+' Resume auto</button></form></div>'+'</section>':'') +
 
           '<section class="panel account-control-panel" id="account-controls" data-account-tab="crunchyroll"><div class="account-control-heading"><h2>Account Control</h2>'+(session.admin?'<a href="/saved-accounts">Saved accounts</a>':'')+'</div>'+
           (session.admin?'<div class="account-tablist" role="tablist" aria-label="Account services"><button type="button" role="tab" id="account-tab-crunchyroll" aria-controls="browser-controls" aria-selected="true" data-account-select="crunchyroll">Crunchyroll</button><button type="button" role="tab" id="account-tab-youtube" aria-controls="family-controls" aria-selected="false" tabindex="-1" data-account-select="youtube">YouTube</button><button type="button" role="tab" id="account-tab-prime" aria-controls="prime-controls" aria-selected="false" tabindex="-1" data-account-select="prime">Prime</button></div>':'')+
-          '<div class="account-tab-content"><article class="service-card cr-card" id="browser-controls" role="tabpanel" aria-labelledby="account-tab-crunchyroll" data-account-pane="crunchyroll"><h3>Crunchyroll</h3><div class="account-current"><div><strong id="stock-email">'+escapeHtml(info.stockEmail||'No account selected')+'</strong><small id="chrome-account">'+escapeHtml(info.chromeEmail?'Verified: '+info.chromeEmail:'Login যাচাই বাকি')+'</small></div></div>'+(session.admin?accountLogin('crunchyroll','Login / open browser'):'')+
+          '<div class="account-tab-content"><article class="service-card cr-card" id="browser-controls" role="tabpanel" aria-labelledby="account-tab-crunchyroll" data-account-pane="crunchyroll"><h3>Crunchyroll</h3><div class="account-current"><div><strong id="stock-email">'+escapeHtml(info.stockEmail||'No account selected')+'</strong><small id="chrome-account">'+escapeHtml(info.chromeEmail?'Verified: '+info.chromeEmail:'Login যাচাই বাকি')+'</small></div></div>'+(session.admin?accountLogin('crunchyroll','Manual login / control'):'')+
           '<div class="actions">' +
           '<form id="start-worker" method="post" action="/start"><button class="success"' + (info.canStart ? '' : ' disabled') + '>'+glyph('play')+' Verify / start</button></form>' +
           '<form id="stop-worker" method="post" action="/stop"><button class="danger"' + (info.canStop ? '' : ' disabled') + '>'+glyph('stop')+' Stop</button></form>' +
@@ -1116,9 +1127,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             '<form method="post" action="/youtube-family/select"><label for="family-manager">Gmail address</label><input id="family-manager" name="manager" type="email" maxlength="254" required placeholder="Gmail"><label for="used-slots">Used slots · Optional</label><input id="used-slots" name="usedSlots" type="number" inputmode="numeric" min="0" max="5" step="1" placeholder="0–5"><small class="compact-note">নতুন Gmail-এর জন্য। ফাঁকা = প্রাথমিক ৫টি খালি; Google সঠিক সংখ্যা যাচাই করবে।</small><div class="actions"><button class="account-primary">Select manager</button><button class="success" name="register" value="yes">'+glyph('plus')+' Add &amp; select</button></div></form>'+
             '<form method="post" action="/youtube-family/select"><input type="hidden" name="manager" value="primary"><button class="compact-action">'+glyph('swap')+' Switch back to primary</button></form>'+
             '<small class="compact-note">যে Gmail-এ Login করেছেন সেটিই লিখুন। Manager ঠিক থাকলে বদলাবেন না। এরপর <a href="#service-logins">Run selected service</a> চাপুন।</small></div>'+
-            '<details class="compact-disclosure"><summary>'+glyph('shield')+'<span><strong>Setup &amp; routing help</strong><small>Verification · Automatic routing</small></span>'+glyph('chevron')+'</summary><div class="disclosure-body"><small>STEP 5 · Worker Ready = নির্বাচিত Gmail যাচাই সফল। Waiting for manager verification = Gmail মিলিয়ে দেখুন। Automatic routing: primary first, then other verified production managers with capacity. Sandbox stays separate. Select a registered manager, open Google Family, verify the login, then resume the queue.</small></div></details>':'<p>Google Family manager configuration is unavailable.</p>')+accountLogin('youtube','Login / open browser')+'</article>' : '') +
+            '<details class="compact-disclosure"><summary>'+glyph('shield')+'<span><strong>Setup &amp; routing help</strong><small>Verification · Automatic routing</small></span>'+glyph('chevron')+'</summary><div class="disclosure-body"><small>STEP 5 · Worker Ready = নির্বাচিত Gmail যাচাই সফল। Waiting for manager verification = Gmail মিলিয়ে দেখুন। Automatic routing: primary first, then other verified production managers with capacity. Sandbox stays separate. Select a registered manager, open Google Family, verify the login, then resume the queue.</small></div></details>':'<p>Google Family manager configuration is unavailable.</p>')+accountLogin('youtube','Manual login / control')+'</article>' : '') +
 
-          (session.admin?'<article class="service-card prime-card" id="prime-controls" role="tabpanel" aria-labelledby="account-tab-prime" data-account-pane="prime" hidden><h3>Amazon Prime</h3><p class="compact-note">Manual login · Account switch, profile name &amp; PIN in Prime Video. Automatic verification is not connected.</p>'+accountLogin('prime','Login / open Prime Video')+'</article>':'')+'</div></section>' +
+          (session.admin?'<article class="service-card prime-card" id="prime-controls" role="tabpanel" aria-labelledby="account-tab-prime" data-account-pane="prime" hidden><h3>Amazon Prime</h3><p class="compact-note">Manual login · Account switch, profile name &amp; PIN in Prime Video. Automatic verification is not connected.</p>'+accountLogin('prime','Manual login / control')+'</article>':'')+'</div></section>' +
           '<script>'+accountTabsScript+'</script>' +
           '<section class="panel capacity-panel"><div class="capacity-heading">'+glyph('cpu')+'<strong>System capacity</strong><small>Live · 3s</small></div><div class="capacity-grid"><div class="capacity-card"><div class="capacity-title">'+glyph('drive')+' Storage</div><div id="chrome-storage" class="big">'+escapeHtml(info.storageView.main)+'</div><div class="meter"><i id="storage-meter" data-tone="'+(info.totalMiB>0&&info.freeMiB<=5?'bad':free<20?'warn':'neutral')+'" style="width:'+free+'%"></i></div><div class="capacity-free"><span id="storage-percent">'+escapeHtml(info.storageView.left)+'</span><span id="storage-remaining">'+escapeHtml(info.storageView.right)+'</span></div></div><div class="capacity-card memory-card"><div class="capacity-title">'+glyph('cpu')+' RAM</div><div id="ram-text" class="big">'+escapeHtml(info.ramView.main)+'</div><div class="meter"><i id="ram-meter" data-tone="'+(info.memory&&info.memory.percent>=95?'bad':info.memory&&info.memory.percent>=80?'warn':'neutral')+'" style="width:'+(info.memory?100-info.memory.percent:0)+'%"></i></div><div class="capacity-free"><span id="ram-percent">'+escapeHtml(info.ramView.left)+'</span><span id="ram-remaining">'+escapeHtml(info.ramView.right)+'</span></div></div></div></section>'+
           (session.admin ? '<section class="panel compact-controls" id="storage-controls">'+heading('drive','Storage &amp; Maintenance','Cache · Browser profiles')+
@@ -1160,6 +1171,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   server.on('upgrade', (req, socket, head) => {
     const path = req.url?.split('?')[0];
     const session = readSession(req);
+    if(path==='/websockify-live'){
+      if(!session?.admin||req.headers.origin!=='https://'+req.headers.host||switching||shuttingDown){socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
+      liveViewerSockets.add(socket);socket.once('close',()=>liveViewerSockets.delete(socket));
+      delete req.headers.cookie;req.url='/websockify';liveProxy.ws(req,socket,head);return;
+    }
     if (path !== '/websockify' || !session ||
       (!session.admin && (exclusiveMode||modeChanging||familyBinding()?.stock === stockId)) ||
       req.headers.origin !== 'https://' + req.headers.host) {
@@ -1369,7 +1385,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const memoryTimer=setInterval(()=>{
     try{
       const mem=memoryPressure(fs.readFileSync);
-      const idle=desktop()==='DESKTOP_RUNNING'&&!resetBlockReason()&&!checkingQueue&&!familyRouting&&!pendingLogin&&!restart&&!adminViewerSockets.size&&!scopedViewerSockets.size&&!worker&&(!familyWorker||familyStatus==='WORKER_READY')&&!crDisplayJob&&!familyDisplayJob;
+      const idle=desktop()==='DESKTOP_RUNNING'&&!resetBlockReason()&&!checkingQueue&&!familyRouting&&!pendingLogin&&!restart&&!adminViewerSockets.size&&!liveViewerSockets.size&&!scopedViewerSockets.size&&!worker&&(!familyWorker||familyStatus==='WORKER_READY')&&!crDisplayJob&&!familyDisplayJob;
       if(!idleMemoryGuard({now:Date.now(),pressure:mem?.percent,idle,lastRestart:lastMemoryReset}))return;
       lastMemoryReset=Date.now();
       writePrivateFile(memoryResetStamp,String(lastMemoryReset));

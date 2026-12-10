@@ -99,6 +99,15 @@ async function adaptiveSignIn(page,credentials,{allowed,verification,read,delay,
 function hasLoginContext(url,knownLogin){
  return knownLogin(url)&&(url.origin==='https://www.crunchyroll.com'||Boolean(url.searchParams.get('return_url'))||Boolean(url.searchParams.get('returnUrl')));
 }
+function chooseHomeLogin(candidates){
+ const trusted=candidates.filter(c=>c.safe===true);
+ if(trusted.length===1)return trusted[0].index;
+ const header=trusted.filter(c=>c.header===true);
+ if(header.length===1)return header[0].index;
+ const group=header.length?header:trusted;
+ if(group.length>1&&group[0].href&&group.every(c=>c.href===group[0].href))return group[0].index;
+ return -1;
+}
 async function enterLogin(page,{knownLogin,verification,read,delay,fresh=false,trace=()=>{}}){
  const check=async()=>{if(await verification())throw Error('VERIFICATION_REQUIRED');const url=new URL(page.url());if(!['https://www.crunchyroll.com','https://sso.crunchyroll.com'].includes(url.origin))throw Error('CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');return url;};
  let url=await check();
@@ -122,11 +131,26 @@ async function enterLogin(page,{knownLogin,verification,read,delay,fresh=false,t
   }else if(!clicked){
    const login=visible(page.getByRole('button',{name:/^(?:log|sign)\s*in$/i}).or(page.getByRole('link',{name:/^(?:log|sign)\s*in$/i})));
    const n=await read(login.count());
-   if(n>1)throw Error('CRUNCHYROLL_HOME_LOGIN_AMBIGUOUS');
-   if(n===1){
-    const safe=await read(login.evaluate(el=>!el.href||['https://www.crunchyroll.com','https://sso.crunchyroll.com'].includes(new URL(el.href,location.href).origin)));
+   if(n>0){
+    let target=login;
+    if(n>1){
+     const choices=await read(login.evaluateAll(nodes=>nodes.map((el,index)=>{
+      const href=el.getAttribute('href');
+      let destination='';
+      try{if(href){const url=new URL(href,location.href);
+       if(['https://www.crunchyroll.com','https://sso.crunchyroll.com'].includes(url.origin)&&/\/(?:login|signin|authorize)(?:\/|$)/i.test(url.pathname))destination=url.href;
+      }}catch{}
+      return {index,header:Boolean(el.closest('header,[role="banner"],nav,[role="navigation"]')),href:destination,
+       safe:!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&(href?Boolean(destination):el.tagName==='BUTTON'&&(!el.form||el.type==='button'))};
+     })));
+     const selected=chooseHomeLogin(choices);
+     if(selected<0)throw Error('CRUNCHYROLL_HOME_LOGIN_AMBIGUOUS');
+     target=login.nth(selected);
+     trace('CR_LOGIN_STEP_HOME_CONTROL_SELECTED');
+    }
+    const safe=await read(target.evaluate(el=>!el.href||['https://www.crunchyroll.com','https://sso.crunchyroll.com'].includes(new URL(el.href,location.href).origin)));
     if(!safe)throw Error('CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
-    await check();await login.click({timeout:5000});clicked=true;trace('CR_LOGIN_STEP_HOME_LOGIN');
+    await check();await target.click({timeout:5000});clicked=true;trace('CR_LOGIN_STEP_HOME_LOGIN');
    }
   }
   await delay(300);
@@ -162,4 +186,4 @@ function watchAuthNetwork(page,trace=()=>{}){
    return 'CRUNCHYROLL_LOGIN_REDIRECT_TIMEOUT';
   }};
 }
-module.exports={decideLogin,adaptiveSignIn,hasLoginContext,enterLogin,classifyLoginFailure,watchAuthNetwork};
+module.exports={decideLogin,adaptiveSignIn,hasLoginContext,enterLogin,classifyLoginFailure,watchAuthNetwork,chooseHomeLogin};
