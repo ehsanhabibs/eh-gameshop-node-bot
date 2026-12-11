@@ -115,3 +115,28 @@ test('both stock callback cleanup guards preserve VPN credential choice without 
  }
  assert.ok(source.includes('f.mode!=="add"||f.step!=="vpnType"||String(f.chatId)!==String(ctx.chat.id)'));
 });
+
+test('fully cancelled ordinary and YouTube admin notices use JSON keys in both formats',()=>{
+ const {renderNotice}=require('../lib/reseller-order-notice');
+ for(const o of [
+  {...order,status:'Cancelled',items:order.items.map(i=>({...i,status:'Cancelled'}))},
+  {...order,id:'YT1234',type:'family',deliveryMode:'Auto',status:'Cancelled',unitPrice:70,items:[{email:'a@example.test',status:'Cancelled'},{email:'b@example.test',status:'Cancelled'}]}
+ ]){
+  const regular=renderNotice(o,{},[],undefined,false);
+  assert.match(regular.text,/<pre><code class="language-json">"CANCELLED": 2<\/code><\/pre>/);
+  assert.doesNotMatch(regular.text,/- Cancelled|DELIVERY COMPLETED/);
+  const rich=renderNotice(o).rich_message.blocks.filter(b=>b.type==='pre');
+  assert.deepEqual(rich.map(b=>b.language),['diff','json']);
+  assert.equal(rich[1].text,'"CANCELLED": 2');
+  if(o.type==='family')assert.match(rich[0].text,/\+ Mode: AUTO/);
+ }
+});
+test('delivery review and partial orders retain existing diff formatting',()=>{
+ const {renderNotice}=require('../lib/reseller-order-notice');
+ for(const statuses of [['Rejected','Rejected'],['Completed','Cancelled'],['Pending Review','Cancelled']]){
+  const o={...order,status:'Rejected',items:order.items.map((i,k)=>({...i,status:statuses[k]}))};
+  const blocks=renderNotice(o).rich_message.blocks.filter(b=>b.type==='pre');
+  assert.equal(blocks.length,1);assert.equal(blocks[0].language,'diff');
+  assert.doesNotMatch(blocks[0].text,/DELIVERY COMPLETED/);
+ }
+});
