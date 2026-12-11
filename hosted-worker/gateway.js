@@ -358,6 +358,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     // A real Google security challenge stays untouched. Do not keep all other
     // services blocked by an unattended Telegram login attempt.
     if(adminViewerSockets.size||scopedViewerSockets.size)return;
+    clearTimeout(setup.reviewTimer);
     pendingFamilySetup=null;exclusiveRun=false;exclusiveMode='';
     fs.rmSync(exclusiveFile,{force:true});fs.rmSync(familyWindowFile,{force:true});
     try{writePrivateFile(loginAttemptFile(setup.manager),String(Date.now()));}catch{}
@@ -374,6 +375,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       fs.rmSync(exclusiveFile,{force:true});fs.rmSync(resetHoldFile,{force:true});
       fs.rmSync(familyWindowFile,{force:true});
       resetHold=false;exclusiveMode='';exclusiveRun=false;pendingFamilySetup=null;handoffAt=0;priorityNotice='';
+      clearTimeout(setup.reviewTimer);
       try{fs.rmSync(loginAttemptFile(setup.manager),{force:true});}catch{}
       void reportLoginSetup(setup,'verified');
       console.log('YOUTUBE_FAMILY_SETUP_AUTO_RESUMED');
@@ -420,7 +422,17 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         }
       }
       console.log(line);
-      if(pendingFamilySetup?.automatic&&['WAITING_FOR_GOOGLE_SIGN_IN','WAITING_FOR_MANAGER_VERIFICATION','WORKER_START_FAILED'].includes(familyStatus))abortAutomaticSetup(setupChild);
+      // Waiting is an intermediate screen state, not a proven terminal error.
+      // Give the worker a bounded recovery window; don't abort on the first mismatch.
+      if(pendingFamilySetup?.automatic&&['WAITING_FOR_GOOGLE_SIGN_IN','WAITING_FOR_MANAGER_VERIFICATION','WORKER_START_FAILED'].includes(familyStatus)){
+        const setup=pendingFamilySetup;
+        if(familyStatus==='WORKER_START_FAILED')abortAutomaticSetup(setupChild);
+        else if(!setup.reviewTimer){
+          setup.reviewTimer=setTimeout(()=>{
+            if(pendingFamilySetup===setup&&familyWorker===setupChild&&['WAITING_FOR_GOOGLE_SIGN_IN','WAITING_FOR_MANAGER_VERIFICATION'].includes(familyStatus))abortAutomaticSetup(setupChild);
+          },45000);setup.reviewTimer.unref?.();
+        }
+      }
     };
     createInterface({ input: familyWorker.stdout }).on('line', output);
     createInterface({ input: familyWorker.stderr }).on('line', output);
