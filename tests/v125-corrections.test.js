@@ -57,7 +57,7 @@ test('Expired and archived stock management is available and prevents adding pro
 });
 
 test('Reseller product colors/icons and checkout button text follow the latest requested corrections', () => {
-  assert.match(reseller, /style="primary" data="rs:cat:0">🎬 Prime Video/);
+  assert.match(reseller, /style="primary" data="rs:cat:0">▸ Prime Video/);
   assert.match(reseller, /data="rs:cat:1">֎ Crunchyroll/);
   assert.doesNotMatch(reseller, /style="primary" data="rs:cat:1">֎ Crunchyroll/);
   assert.match(reseller, /style="danger" data="rs:cat:2">\[▷\] YouTube/);

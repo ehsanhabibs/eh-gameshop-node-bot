@@ -88,10 +88,10 @@ test('Stock product buttons use paired layout and requested native brand styles'
  const start=index.indexOf('function productKeyboard(prefix)');
  const end=index.indexOf('async function saveStock',start);
  const keyboard=index.slice(start,end);
- assert.match(keyboard,/🎬 Prime Video", `\$\{prefix\}:Prime`, "primary"/);
+ assert.match(keyboard,/▸ Prime Video", `\$\{prefix\}:Prime`, "primary"/);
  assert.match(keyboard,/֎ Crunchyroll", `\$\{prefix\}:Crunchyroll`\)/);
  assert.match(keyboard,/\[▷\] YouTube", `\$\{prefix\}:YouTube`, "danger"/);
- assert.match(keyboard,/styledCallback\("🎬 Prime Video"/);
+ assert.match(keyboard,/styledCallback\("▸ Prime Video"/);
  assert.match(keyboard,/styledCallback\("֎ Crunchyroll"/);
  assert.match(keyboard,/styledCallback\("\[▷\] YouTube"/);
 });

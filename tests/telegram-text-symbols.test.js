@@ -10,9 +10,9 @@ test('approved product symbols and delivery symbol use text glyphs',()=>{
 });
 
 test('requested product colors, symbols and display-only font choices',()=>{
- for(const [name,label,style] of [['Spotify','ᯤ Spotify','success'],['Gemini AI','✦ Gemini AI','link'],['YouTube','[▷] YouTube','danger'],['VPN','⚿ VPN','success'],['Netflix','🍿 𝐍etflix','danger'],['Prime Video','🎬 Prime Video','primary'],['Disney+','ྀིDisney+','primary'],['Crunchyroll','֎ Crunchyroll',''],['Canva Pro','Ⓒ Canva Pro','primary'],['Duolingo','𓅓 Duolingo','success']]){
+ for(const [name,label,style] of [['Spotify','ᯤ Spotify','success'],['Gemini AI','✦ Gemini AI','link'],['YouTube','[▷] YouTube','danger'],['VPN','⚿ VPN','success'],['Netflix','▥ 𝐍etflix','danger'],['Prime Video','▸ Prime Video','primary'],['Disney+','✧ Disney+','primary'],['Crunchyroll','֎ Crunchyroll',''],['Canva Pro','Ⓒ Canva Pro','primary'],['Duolingo','𓅓 Duolingo','success']]){
  assert.equal(productText(name),label);assert.equal(productStyle(name),style);
  }
 });
 
-test('pill spacing is display-only and keeps callback untouched',()=>{assert.equal(padProductPill('⚿ VPN').trim(),'⚿ VPN');assert.ok(padProductPill('⚿ VPN').length>'⚿ VPN'.length);assert.match(padProductGrid('<tg-button data="rs:cat:3">⚿ VPN</tg-button>'),/data="rs:cat:3"/);});
+test('pill spacing is display-only and keeps callback untouched',()=>{assert.equal(padProductPill('⚿ VPN').replace(/\u2060/g,'').trim(),'⚿ VPN');assert.ok(padProductPill('⚿ VPN').length>'⚿ VPN'.length);assert.match(padProductGrid('<tg-button data="rs:cat:3">⚿ VPN</tg-button>'),/data="rs:cat:3"/);});
