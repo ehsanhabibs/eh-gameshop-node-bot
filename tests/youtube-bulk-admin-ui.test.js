@@ -26,10 +26,10 @@ test('YouTube reseller request status uses compact semantic status pills', () =>
 
 test('Reseller product category buttons use the requested semantic color mapping', () => {
   const source = fs.readFileSync(path.join(root, 'reseller-system.js'), 'utf8');
-  assert.match(source, /style="primary" data="rs:cat:0">📦 AMAZON PRIME/);
-  assert.match(source, /data="rs:cat:1">🍿 CRUNCHYROLL/);
-  assert.match(source, /style="danger" data="rs:cat:2">▶️ YOUTUBE PREMIUM/);
-  assert.match(source, /style="success" data="rs:cat:3">🛡️ VPN/);
+  assert.match(source, /style="primary" data="rs:cat:0">🎬 Prime Video/);
+  assert.match(source, /data="rs:cat:1">֎ Crunchyroll/);
+  assert.match(source, /style="danger" data="rs:cat:2">\[▷\] YouTube/);
+  assert.match(source, /style="success" data="rs:cat:3">⚿ VPN/);
 });
 
 
