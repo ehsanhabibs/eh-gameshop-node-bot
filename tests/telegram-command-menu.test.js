@@ -20,7 +20,7 @@ test('Telegram command scopes separate administrators, active resellers, and oth
 
   assert.deepEqual(commands.get('default'), ['start']);
   assert.deepEqual(commands.get('all_private_chats'), ['start']);
-  assert.deepEqual(commands.get(10), ['start', 'topup', 'topuporders', 'addproduct', 'editproduct', 'serviceorders', 'sidebar', 'todayorders', 'inline', 'crlink', 'crhelp', 'crcheck', 'primelink', 'primelive', 'ythelp', 'invitestatus', 'invite', 'invitecancel', 'inviteauto', 'invitetest', 'repstatus', 'pradd', 'ren', 'rep', 'prrmv', 'crlive']);
+  assert.deepEqual(commands.get(10), ['start', 'topup', 'topuporders', 'addproduct', 'editproduct', 'serviceorders', 'sidebar', 'todayorders', 'inline', 'crlink', 'crhelp', 'crcheck', 'primelink', 'primelive', 'ytlink', 'invreplace', 'ythelp', 'invitestatus', 'invite', 'invitecancel', 'inviteauto', 'invitetest', 'repstatus', 'pradd', 'ren', 'rep', 'prrmv', 'crlive']);
   assert.deepEqual(commands.get(20), ['start', 'payment', 'due', 'order']);
   assert.deepEqual(commands.get(30), ['start']);
   assert.deepEqual(commands.get(40), ['start']);
