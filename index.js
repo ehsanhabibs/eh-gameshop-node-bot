@@ -607,8 +607,10 @@ async function saveStock(ctx, flow, price) {
   if(topup.isTopup(flow.product)){stockFlows.delete(ctx.from.id);return ctx.reply("UID top-up cannot be saved as account stock. Use /topup.");}
   if(flow.catalogRef){const p=catalogStock.resolve(catalogStock.stockProducts(data.products),flow.catalogRef);if(!p||p.name!==flow.product)return ctx.reply("Product changed or archived. Reopen /addstock.");if(!Number.isFinite(Number(price))||Number(price)<=0)return ctx.reply("Set a positive stock price using CUSTOM PRICE.");}
   if(direct.vpn(flow.product,data)&&String(flow.originalExpiry||"")<dhakaToday())return ctx.reply("VPN stock expiry must be today or later.");
+  const selectedPlan=flow.catalogRef?catalogStock.resolve(catalogStock.stockProducts(data.products),flow.catalogRef):null;
   const stock = { id:`STK-${String(data.nextStockId++).padStart(4,"0")}`, product:flow.product, email:flow.email, password:flow.password,
     originalExpiry:flow.originalExpiry, price:Number(price), status:"Available", lifecycleStatus:"Active", cycle:1, profiles:[], purchaseCycles:[], reminderSent:{}, addedAt:new Date().toISOString(), updatedAt:new Date().toISOString() };
+  if(selectedPlan&&Number.isSafeInteger(Number(selectedPlan.durationDays))&&Number(selectedPlan.durationDays)>0){stock.catalogProductId=String(selectedPlan.id||selectedPlan.name);stock.packageName=serviceDelivery.display(selectedPlan);stock.durationDays=Number(selectedPlan.durationDays);}
   // VPN is a whole-account or activation-code stock unit, not a shared profile.
   if(direct.vpn(flow.product,data)){stock.vpnUnit=true;stock.credentialType=flow.credentialType||"login";if(flow.activationCode)stock.activationCode=flow.activationCode;}
   spotifyStock.ensureSlot(stock,data,dhakaToday());
@@ -667,7 +669,7 @@ bot.action(/^vs:type:(login|code)$/,async ctx=>{await ctx.answerCbQuery();if(ctx
 bot.action(/^stockprod:(.+)$/, async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; const product=ctx.match[1]; if(product==="VPN"&&vpnCatalog.hasBrandCatalog(data)) return showStockRichScreen(ctx,vpnStockBrandHtml()); return startStockAddFlow(ctx,product); });
 function catalogStockPageHtml(number){
  const pg=catalogStock.page(catalogStock.stockProducts(data.products),number);
- const rows=pg.rows.map(p=>'<tg-button-row><tg-button type="callback_data" '+(productStyle(p.name)?'style="'+productStyle(p.name)+'" ':'')+'data="stockcatalogpick:'+catalogStock.token(p)+'">'+esc(productText(p.name))+' · '+esc(p.package||'Standard')+'</tg-button></tg-button-row>').join('');
+ const rows=pg.rows.map(p=>'<tg-button-row><tg-button type="callback_data" '+(productStyle(p.name)?'style="'+productStyle(p.name)+'" ':'')+'data="stockcatalogpick:'+catalogStock.token(p)+'">'+esc(productText(p.name))+' · '+esc(serviceDelivery.display(p))+'</tg-button></tg-button-row>').join('');
  const nav=(pg.current>0?'<tg-button type="callback_data" data="stockcatalog:'+(pg.current-1)+'">← PREVIOUS</tg-button>':'')+(pg.current+1<pg.pages?'<tg-button type="callback_data" data="stockcatalog:'+(pg.current+1)+'">NEXT →</tg-button>':'');
  return '<h2>📦 OTHER PRODUCTS · ADD STOCK</h2><p>Select an active catalog product. Page '+(pg.current+1)+' / '+pg.pages+'</p>'+(rows||'<p>No additional active catalog products yet.</p>')+(nav?'<tg-button-row>'+nav+'</tg-button-row>':'')+'<tg-button-row><tg-button type="callback_data" style="success" data="stockcatalognew">＋ ADD NEW PRODUCT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="link" data="stock_add">← BACK</tg-button></tg-button-row>';
 }
@@ -1347,7 +1349,7 @@ function portalSettings(){return {...PORTAL_DEFAULTS,...(data.settings?.portal||
 function portalCatalog(){
   const configured=(data.products||[]).filter(p=>p.active!==false);
   if(configured.length){
-    const rows=configured.filter(p=>!topup.isTopup(p.name)).map(p=>({id:String(p.id||p.name),name:p.name,category:p.category||"Other",package:catalogStock.shopKey(p)<0?serviceDelivery.display(p):(p.package||p.duration||"Standard"),durationDays:Number(p.durationDays||0),price:Number(p.price||0),description:p.description||"",logo:p.logo||"",fulfillmentType:p.fulfillmentType||'account',active:true}));
+    const rows=configured.filter(p=>!topup.isTopup(p.name)).map(p=>({id:String(p.id||p.name),name:p.name,category:p.category||"Other",package:catalogStock.shopKey(p)<0?serviceDelivery.display(p):(p.package||p.duration||"Standard"),durationDays:Number(p.durationDays||0),price:Number(p.price||0),description:p.description||"",logo:p.logo||"",fulfillmentType:p.fulfillmentType||'account',...(p.brandId?{brandId:p.brandId}:{}),active:true}));
     // The specialized package manager owns availability. Legacy stock-style product rows do not hide active UID packages.
     const ff=topup.storefrontProduct(data);if(ff)rows.push(ff);
     return rows;
