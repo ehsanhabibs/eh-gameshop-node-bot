@@ -844,6 +844,8 @@ async function main() {
   const context = browser ? browser.contexts()[0] :
     await chromium.launchPersistentContext(directory, { channel: 'chrome', headless: false });
   const hosted = Boolean(debugPort && process.connected);
+  let autoLoginPassword=process.env.YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD||'';
+  delete process.env.YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD;
   let page=await findVerifiedFamilyTab(context.pages(),manager) ||
     (hosted ? context.pages().find(isFamilyTab) : !debugPort && context.pages()[0]) || await context.newPage();
   if (hosted && process.env.YOUTUBE_FAMILY_FOCUS_ON_START === '1') await page.bringToFront();
@@ -863,9 +865,24 @@ async function main() {
         await restored.goto(candidate,{waitUntil:'domcontentloaded',timeout:25000});
         for(let n=0;n<8&&!await verifyManager(restored,manager).catch(()=>false);n++)await delay(250);
         if(isFamilyOverview(restored)&&await verifyManager(restored,manager)){page=restored;console.log('YOUTUBE_FAMILY_ACCOUNT_RESTORED');break;}
+        // Keep the genuine Google sign-in page instead of discarding it and
+        // returning to a different manager's previously open Family tab.
+        if(autoLoginPassword&&new URL(restored.url()).origin===auth&&isFamilyTab(restored)){page=restored;break;}
       }catch{}
       if(page!==restored)await restored.close().catch(()=>{});
     }
+  }
+  if(autoLoginPassword&&!await verifyManager(page,manager).catch(()=>false)&&new URL(page.url()).origin!==auth){
+    // Use Google's ordinary sign-in entry with the exact requested manager
+    // and the first-party Family return URL. Never operate security challenges.
+    const loginUrl=new URL('/ServiceLogin',auth);
+    loginUrl.searchParams.set('continue',selectedManagerUrl);
+    loginUrl.searchParams.set('login_hint',manager);
+    const loginPage=await context.newPage();
+    try{await loginPage.goto(loginUrl.href,{waitUntil:'domcontentloaded',timeout:25000});
+      if(new URL(loginPage.url()).origin===auth||await verifyManager(loginPage,manager)){page=loginPage;console.log('YOUTUBE_FAMILY_LOGIN_PAGE_OPENED');}
+      else await loginPage.close().catch(()=>{});
+    }catch{await loginPage.close().catch(()=>{});}
   }
   let stopped = false;
   let draining = false;
@@ -905,8 +922,6 @@ async function main() {
     result=undefined;resultAction=undefined;
   }
   let waiting;
-  let autoLoginPassword=process.env.YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD||'';
-  delete process.env.YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD;
   const manualFile=process.env.YOUTUBE_FAMILY_MANUAL_FILE;
   let tabAnnounced = false;
   let lastPrune=0;
