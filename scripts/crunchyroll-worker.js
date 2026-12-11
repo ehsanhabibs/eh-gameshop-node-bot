@@ -161,7 +161,7 @@ function parseMembership(text){
  const renewal=valueFor(['Auto renewal','Auto-renewal','Automatic renewal','Auto renew']);
  const date=v=>/^(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4}|[A-Za-z]{3,9} \d{1,2},? \d{4}|\d{1,2} [A-Za-z]{3,9} \d{4})$/.test(v)?v:'Unavailable';
  const knownPlan=['Fan','Mega Fan','Ultimate Fan','Free'].find(p=>p.toLowerCase()===plan.toLowerCase())||'Unavailable';
- return {status:/^active$/i.test(status)?'Active':/^(inactive|expired|no active membership|free)$/i.test(status)?'Inactive':'Unavailable',
+ return {status:knownPlan==='Free'||/^(inactive|expired|no active membership|free)$/i.test(status)?'Inactive':/^active$/i.test(status)?'Active':'Unavailable',
   plan:knownPlan,expiry:date(valueFor(['Membership expiry','Membership expiration date','Expiration date','Membership ends','Membership ends on','Access ends','Expires on','Subscription ends','Valid until'])),
   billing:date(valueFor(['Next billing date','Next payment date','Next charge date','Billing date'])),
   renewal:/^(on|enabled|yes)$/i.test(renewal)?'On':/^(off|disabled|no)$/i.test(renewal)?'Off':'Unavailable'};
@@ -369,9 +369,13 @@ function controller(page) {
     await submit.click({ timeout: 4000 });
     console.log('CR_PROFILE_STEP_ACCOUNT_PASSWORD');
     for (let i = 0; i < 20; i++) {
-      await guard();
-      if (!await count(dialog) && !await count(profileGate)) return 'selected';
       await delay(250);
+      try {
+        await guard();
+        if (!await count(dialog) && !await count(profileGate)) return 'selected';
+      } catch (error) {
+        if (!/execution context was destroyed/i.test(error?.message || '')) throw error;
+      }
     }
     return 'form';
   }

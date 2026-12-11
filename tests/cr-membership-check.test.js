@@ -12,6 +12,9 @@ test('explicit expired status and access end date',()=>{
  assert.equal(parseMembership('Subscription status: Expired\nMembership ends on: 2026-12-15').status,'Inactive');
  assert.equal(parseMembership('Membership ends on: 2026-12-15').expiry,'2026-12-15');
 });
+test('a verified Free plan has no active Premium membership',()=>{
+ assert.equal(parseMembership('Current plan: Free').status,'Inactive');
+});
 
 const executablePath=process.env.CR_LOGIN_TEST_CHROME;
 test('expired picker dismisses the offer and uses only the official primary-profile access dialog', {skip:!executablePath}, async()=>{
@@ -27,7 +30,7 @@ test('expired picker dismisses the offer and uses only the official primary-prof
    await page.route(site+'/**',route=>{
     const pathname=new URL(route.request().url()).pathname;
     if(pathname==='/account/email')return route.fulfill({body:'<main>owner@example.test</main>',contentType:'text/html'});
-    if(pathname==='/account/membership')return route.fulfill({body:'<main><h1>Membership info</h1><p>Current plan: Free</p></main>',contentType:'text/html'});
+    if(pathname==='/account/membership')return route.fulfill({body:'<main><h1>Membership info</h1><p>Auto renewal: Off</p></main>',contentType:'text/html'});
     return route.fulfill({contentType:'text/html; charset=utf-8',body:`
      <h1>Who's going on an adventure?</h1>
      <button id="primary" data-t="profile-button"><span data-t="profile-name">Primary</span></button>
