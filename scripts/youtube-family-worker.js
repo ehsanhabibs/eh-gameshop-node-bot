@@ -42,6 +42,33 @@ async function findVerifiedFamilyTab(pages,manager){
  }
  return null;
 }
+// Google sometimes ignores an email authuser hint when several Gmail
+// sessions are present. Probe only ordinary first-party Family overview
+// routes, in a dedicated tab, and adopt nothing without exact visible identity.
+// No sign-out, cookie extraction, or mutation of any other account.
+async function restoreIndexedFamilyTab(context,manager,{sleep=delay,trace=()=>{},max=8}={}){
+  const probe=await context.newPage();
+  let keep=false;
+  try{
+    for(let i=0;i<Math.min(8,Math.max(0,max));i++){
+      const url=new URL(familyUrl);url.searchParams.set('authuser',String(i));
+      await probe.goto(url.href,{waitUntil:'domcontentloaded',timeout:8000});
+      // A redirect to Google authentication is not an existing account.
+      // Never interact with security or authentication on this probe.
+      if(!trustedFamilyPage(probe)){trace('YOUTUBE_FAMILY_INDEXED_SWITCH_AUTH_REQUIRED');break;}
+      if(!isFamilyOverview(probe))break;
+      for(let n=0;n<5;n++){
+        if(await verifyManager(probe,manager).catch(()=>false)){
+          keep=true;trace('YOUTUBE_FAMILY_INDEXED_SWITCH_VERIFIED');return probe;
+        }
+        await sleep(250);
+      }
+    }
+    trace('YOUTUBE_FAMILY_INDEXED_SWITCH_NOT_FOUND');
+    return null;
+  }catch{trace('YOUTUBE_FAMILY_INDEXED_SWITCH_UNAVAILABLE');return null;}
+  finally{if(!keep)await probe.close().catch(()=>{});}
+}
 // Close only verified duplicate overview tabs for the current manager.
 // Never close a login page, another manager's session or a Crunchyroll tab.
 async function pruneDuplicateFamilyTabs(context,keep,manager){
@@ -872,6 +899,13 @@ async function main() {
       if(page!==restored)await restored.close().catch(()=>{});
     }
   }
+  let indexedSwitchAttempted=false;
+  if(hosted&&!await verifyManager(page,manager).catch(()=>false)&&new URL(page.url()).origin!==auth){
+    indexedSwitchAttempted=true;
+    console.log('YOUTUBE_FAMILY_INDEXED_SWITCH_STARTED');
+    const switched=await restoreIndexedFamilyTab(context,manager,{trace:code=>console.log(code)});
+    if(switched){page=switched;if(process.env.YOUTUBE_FAMILY_FOCUS_ON_START==='1')await page.bringToFront().catch(()=>{});}
+  }
   if(autoLoginPassword&&!await verifyManager(page,manager).catch(()=>false)&&new URL(page.url()).origin!==auth){
     // Use Google's ordinary sign-in entry with the exact requested manager
     // and the first-party Family return URL. Never operate security challenges.
@@ -974,6 +1008,11 @@ async function main() {
         continue;
       }
       if (!await verifyManager(page, manager)) {
+        if(hosted&&!indexedSwitchAttempted&&trustedFamilyPage(page)){
+          indexedSwitchAttempted=true;
+          const switched=await restoreIndexedFamilyTab(context,manager,{trace:code=>console.log(code)});
+          if(switched){page=switched;watchPage(page);await page.bringToFront().catch(()=>{});continue;}
+        }
         if (waiting !== 'manager') console.log('YOUTUBE_FAMILY_WAITING_FOR_MANAGER_VERIFICATION');
         waiting = 'manager';
         await delay(5000);
@@ -1071,4 +1110,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { runAdaptiveInvite, inspectFamilyOverviewDom, inspectMemberCardsDom, classifyMemberDetail, inspectGroup, inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { restoreIndexedFamilyTab, runAdaptiveInvite, inspectFamilyOverviewDom, inspectMemberCardsDom, classifyMemberDetail, inspectGroup, inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
