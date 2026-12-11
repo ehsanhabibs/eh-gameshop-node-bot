@@ -1332,7 +1332,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const loginRequest=(route.loginManagers||[]).find(r=>r&&typeof r.email==='string'&&typeof r.id==='string'&&/^[a-f0-9-]{36}$/.test(r.id));
       const restore=(route.restoreManagers||[]).find(m=>typeof m==='string'&&!boundManagers.includes(m)&&!recentLoginAttempt(m));
       const loginTarget=loginRequest?.email||restore;
-      if(!manual&&!real&&!priorityActive()&&loginTarget){
+      if(!manual&&(!real||real===loginTarget&&/^WAITING_FOR_(GOOGLE_SIGN_IN|MANAGER_VERIFICATION)$/.test(familyStatus))&&!priorityActive()&&loginTarget){
         const binding=familyBinding(loginTarget);
         if(binding&&binding.stock!==stockId&&await keyWorks(binding.key,binding.stock))return switchAccount(binding.stock,binding.key);
         const key=readSavedKey();
@@ -1343,6 +1343,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         // sufficient; no needless sign-out or password submission.
         if(loginRequest&&familyManager===loginTarget&&familyWorker&&familyStatus==='WORKER_READY'&&boundManagers.includes(loginTarget)){
           await reportLoginSetup({manager:loginTarget,requestId:loginRequest.id},'verified');return true;
+        }
+        if(loginRequest){
+          const file=familyFile('youtube-family-login-request',loginTarget);
+          try{if(fs.readFileSync(file,'utf8').trim()===loginRequest.id){await reportLoginSetup({manager:loginTarget,requestId:loginRequest.id},'review');return false;}}catch{}
         }
         familySelecting=true;
         try{
@@ -1357,6 +1361,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           familyManager=familyPreferred=loginTarget;familyStatus='DISCONNECTED';familyStartedAt=0;familyCheckAt=0;familyTabOpen=false;
           exclusiveMode='youtube';exclusiveRun=true;stopGeneration++;
           pendingFamilySetup={manager:loginTarget,stock:stockId,key,child:null,automatic:true,requestId:loginRequest?.id};
+          if(loginRequest)writePrivateFile(familyFile('youtube-family-login-request',loginTarget),loginRequest.id);
           console.log('YOUTUBE_FAMILY_ON_DEMAND_LOGIN_STARTED');
         }finally{familySelecting=false;}
         startFamilyTab(true,true);return true;
