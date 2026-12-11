@@ -1231,7 +1231,7 @@ app.use((req,res,next)=>{
 });
 app.use("/api/reseller",(req,res,next)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});if(!ADMIN_IDS.has(String(u.id))&&!resellerAccess.enabled(data.resellers?.[String(u.id)]))return res.status(403).json({ok:false,error:"Reseller access disabled"});return next();}); app.use(express.static(path.join(__dirname,"Public"))); app.use("/assets",express.static(path.join(__dirname,"assets")));
 const handleCrunchyrollText = crunchyrollStock.mount({
-  bot, app, data, stocks, flow: stockFlows, requireAdmin,
+  bot, app, data, stocks, flow: stockFlows, requireAdmin, adminIds: ADMIN_IDS,
   save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages
 });
 const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
