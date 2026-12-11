@@ -169,6 +169,7 @@ function parseMembership(text){
 
 function controller(page) {
   let tabCrashed = false;
+  let inactiveMembershipObserved = false;
   page.on('crash', () => { tabCrashed = true; console.warn('CHROME_TAB_CRASH_EVENT'); });
   const text = label => page.getByText(label, { exact: true }).filter({ visible: true });
   const deleteProfile = text(/^delete profile$/i);
@@ -292,7 +293,87 @@ function controller(page) {
     }
     // Return only allowlisted membership fields. Never transmit raw page text or billing credentials.
     stopUnless(await accountEmail()===expected,'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
-    return result;
+    return membershipWithObservedStatus(result);
+  }
+
+  function membershipWithObservedStatus(result) {
+    return inactiveMembershipObserved && result.status === 'Unavailable' ? { ...result, status: 'Inactive' } : result;
+  }
+
+  async function resubscribeNotice() {
+    if (new URL(page.url()).origin !== origin) return null;
+    const title = text(/^continue using all your profiles by resubscribing$/i);
+    const dismiss = page.locator('[data-t="premium-locked-modal-cancel-btn"]').filter({ visible: true });
+    if (await count(title) !== 1 || await count(dismiss) !== 1) return null;
+    inactiveMembershipObserved = true;
+    return { title, dismiss };
+  }
+
+  async function enterPrimaryFromResubscribe(notice, primaryPin, exclude, authorizeClick, authorizePin, getPassword) {
+    await guard();
+    if (!notice || !await notice.title.count()) return 'unmatched';
+    await notice.dismiss.click({ timeout: 5000 });
+    await notice.title.waitFor({ state: 'hidden', timeout: 5000 });
+    await guard();
+    if (!await profilePicker.count() || await pinPrompt.count()) return 'unmatched';
+
+    // In the site's premium-locked picker, only the eligible primary profile
+    // can enter. Require exactly one eligible tile before using the primary PIN.
+    const primary = page.locator('[data-t="profile-button"]:not(.erc-profile-item--is-premium-locked)').filter({ visible: true });
+    if (await count(primary) !== 1) return 'unmatched';
+    const label = primary.locator('[data-t="profile-name"]');
+    if (await count(label) !== 1 || exclude.includes((await label.innerText()).trim()) || !authorizeClick()) return 'unmatched';
+    await primary.click({ timeout: 5000 });
+    for (let i = 0; i < 20; i++) {
+      await guard();
+      if (await count(pinPrompt)) {
+        if (!authorizePin()) return 'form';
+        const result = /^\d{4}$/.test(primaryPin) ? await enterProfilePin(primaryPin) : 'rejected';
+        return result === 'rejected' ? enterPrimaryWithAccountPassword(getPassword) : result;
+      }
+      if (!await count(profileGate)) return 'selected';
+      await delay(250);
+    }
+    return 'form';
+  }
+
+  async function enterPrimaryWithAccountPassword(getPassword) {
+    if (typeof getPassword !== 'function') return 'rejected';
+    await guard();
+    const pinDialog = page.getByRole('dialog').filter({ has: pinPrompt, visible: true });
+    const forgot = pinDialog.getByRole('button', { name: /^forgot (?:your )?pin\??$/i })
+      .or(pinDialog.getByRole('link', { name: /^forgot (?:your )?pin\??$/i })).filter({ visible: true });
+    if (await count(pinDialog) !== 1 || await count(forgot) !== 1) return 'rejected';
+    await forgot.click({ timeout: 4000 });
+    await guard();
+    // Only the site's profile access dialog is supported here. A setup/reset
+    // dialog has different copy and must never receive an automated submission.
+    const accessCopy = text(/^access your profile by entering the primary account password\.$/i);
+    const dialog = page.getByRole('dialog').filter({ has: accessCopy, visible: true });
+    try { await dialog.waitFor({ timeout: 5000 }); } catch { return 'form'; }
+    const input = dialog.locator('input[type="password"]').filter({ visible: true });
+    const submit = dialog.getByRole('button', { name: /^continue$/i }).filter({ visible: true });
+    if (await count(dialog) !== 1 || await count(input) !== 1 || await count(submit) !== 1) return 'form';
+    const safeTarget = control => tabRead(control.evaluate(el =>
+      (!el.form || new URL(el.form.action, location.href).origin === location.origin) &&
+      (!el.hasAttribute('formaction') || new URL(el.getAttribute('formaction'), location.href).origin === location.origin)));
+    await guard();
+    if (!await safeTarget(input) || !await safeTarget(submit)) return 'form';
+    const password = await getPassword();
+    if (!password) return 'form';
+    await guard();
+    await input.fill(password);
+    await input.blur();
+    await submit.click({ trial: true, timeout: 4000 });
+    await guard();
+    await submit.click({ timeout: 4000 });
+    console.log('CR_PROFILE_STEP_ACCOUNT_PASSWORD');
+    for (let i = 0; i < 20; i++) {
+      await guard();
+      if (!await count(dialog) && !await count(profileGate)) return 'selected';
+      await delay(250);
+    }
+    return 'form';
   }
 
   async function selectUnlockedProfile(names) {
@@ -683,6 +764,7 @@ function controller(page) {
   }
 
   async function signIn(credentials, beforeSubmit = () => {}, {fresh=false}={}) {
+    inactiveMembershipObserved = false;
     stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
     // Start from the actual first-party login state. Only a deliberate retry requests a fresh journey.
     await enterLogin(page,{knownLogin,verification:requiresVerification,read:tabRead,delay,fresh,trace:code=>console.log(code)});
@@ -1059,7 +1141,8 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, membershipInfo, checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn,
+  return { accountEmail, membershipInfo, membershipWithObservedStatus, resubscribeNotice, enterPrimaryFromResubscribe,
+    checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn,
     waitForProfile, requiresVerification, refreshSignIn, selectUnlockedProfile, captureBrowserView,
     selectPinnedProfile, selectRecoveryProfile, hasCrashed: () => tabCrashed };
 }
@@ -1100,7 +1183,7 @@ async function run() {
   });
   async function post(action, body) {
     const hosted = hostedQueue && ['queue', 'claim'].includes(action);
-    const bridgeRequest = hosted || (pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login', 'membership-claim', 'membership-result'].includes(action));
+    const bridgeRequest = hosted || (pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login', 'membership-claim', 'membership-result', 'membership-observation'].includes(action));
     let response;
     try {
       response = await fetch(new URL('/api/cr-worker/' + action, base), {
@@ -1145,6 +1228,8 @@ async function run() {
     let attemptedSignIn = false;
     let explicitRetry = false;
     let recoverySelectionChecked = false;
+    let primaryExpiryAttempted = false;
+    let expiredPrimaryOwnsGate = false;
     let pinResult;
     for (;;) {
       try {
@@ -1179,7 +1264,24 @@ async function run() {
           }
         }
         if (signIn && recovery.pending && !attemptedSignIn && !approval) console.log('SIGN_IN_RECOVERY_RETRY_REQUIRED');
-        if (!signIn && autoSelect && recovery.pending && !recoverySelectionChecked && !Number.isFinite(loginDeadline)) {
+        if (!signIn && autoSelect && pinBridge && !primaryExpiryAttempted && waitForUser && !Number.isFinite(loginDeadline)) {
+          const notice = await session.resubscribeNotice();
+          if (notice) {
+            primaryExpiryAttempted = true;
+            console.log('CR_MEMBERSHIP_RESUBSCRIBE_VISIBLE');
+            if (hostedQueue) await post('membership-observation', { signal: 'RESUBSCRIBE_REQUIRED' }).catch(() => {});
+            const options = await post('profile-options', {});
+            pinResult = await session.enterPrimaryFromResubscribe(notice, primaryPin,
+              [avoidProfile, ...(options.avoidProfiles || [])],
+              () => !recovery.pending || recovery.allowUnlocked(), () => !recovery.pending || recovery.allowProfile(), async () => {
+                const credentials = await post('session-login', { email: expectedEmail });
+                return credentials.email === expectedEmail && typeof credentials.password === 'string' ? credentials.password : '';
+              });
+            if (pinResult === 'selected') continue;
+            expiredPrimaryOwnsGate = pinResult === 'form' || pinResult === 'rejected';
+          }
+        }
+        if (!signIn && autoSelect && recovery.pending && !expiredPrimaryOwnsGate && !recoverySelectionChecked && !Number.isFinite(loginDeadline)) {
           recoverySelectionChecked = true;
           const options = await post('profile-options', {});
           const avoidProfiles=[...new Set([avoidProfile,...(options.avoidProfiles||[])])];
@@ -1194,7 +1296,7 @@ async function run() {
           console.log('CHROME_RECOVERY_PROFILE_' + String(pinResult).toUpperCase());
           if(pinResult==='selected')continue;
         }
-        if (!signIn && autoSelect && !recovery.pending) {
+        if (!signIn && autoSelect && !expiredPrimaryOwnsGate && !recovery.pending) {
           const options = await post('profile-options', {});
           const optionsKey = JSON.stringify(options);
           if (attemptedProfileOptions !== optionsKey) {
@@ -1483,7 +1585,7 @@ async function run() {
         if(session.hasCrashed()||chromeCrash(error)||error.message==='CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY')throw error;
         // An unavailable result never guesses premium status.
         stopUnless(await session.accountEmail()===email,'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
-        result=parseMembership('');
+        result=session.membershipWithObservedStatus(parseMembership(''));
       }
       await post('membership-result',{...check,...result});
       console.log('CR_MEMBERSHIP_CHECK_FINISHED');
