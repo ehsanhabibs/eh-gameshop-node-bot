@@ -34,8 +34,27 @@ test('official identifier and exact visible identity permit one password submiss
  assert.deepEqual(events,['email','identifier-next','password','password-next']);
 });
 test('wrong identity, challenge, foreign host and missing secret never fill password',async()=>{
- for(const cfg of [{identity:'other@example.test'},{after:'https://accounts.google.com/v3/signin/challenge/totp'},{initial:'https://example.test/v3/signin/identifier'},{initial:'https://accounts.google.com/v3/signin/challenge/pwd'}]){
+ for(const cfg of [{identity:'other@example.test'},{after:'https://accounts.google.com/v3/signin/challenge/totp'},{initial:'https://example.test/v3/signin/identifier'},{initial:'https://accounts.google.com/v3/signin/challenge/pwd',identity:'other@example.test'}]){
   const {page,events}=mockPage(cfg);assert.equal(await attemptGoogleSignIn(page,'manager@example.test','fixture'),'MANUAL_REQUIRED');assert.ok(!events.includes('password'));
  }
  const {page,events}=mockPage();assert.equal(await attemptGoogleSignIn(page,'manager@example.test',''),'MANUAL_REQUIRED');assert.deepEqual(events,[]);
+});
+
+test('verified password-only session can re-login without submitting a different identity',async()=>{
+ const {page,events}=mockPage({initial:'https://accounts.google.com/v3/signin/challenge/pwd'});
+ assert.equal(await attemptGoogleSignIn(page,'manager@example.test','fixture'),'SUBMITTED');
+ assert.deepEqual(events,['password','password-next']);
+});
+test('Google account chooser requires unique exact identity and verified password step',async()=>{
+ let url='https://accounts.google.com/v3/signin/accountchooser';const events=[];
+ const manager='manager@example.test';
+ const page={url:()=>url,waitForURL:async()=>{},
+ locator(selector){
+  const identities=selector==='[data-email]';
+  return {filter(){return this},count:async()=>1,waitFor:async()=>{},evaluateAll:async()=>url.includes('accountchooser')?['other@example.test',manager]:[manager],
+    nth(i){return{click:async()=>{assert.equal(i,1);events.push('chooser');url='https://accounts.google.com/v3/signin/challenge/pwd'}}},
+    fill:async()=>{assert.ok(!identities);events.push('password')},click:async()=>events.push('password-next')};
+ }};
+ assert.equal(await attemptGoogleSignIn(page,manager,'fixture'),'SUBMITTED');
+ assert.deepEqual(events,['chooser','password','password-next']);
 });
