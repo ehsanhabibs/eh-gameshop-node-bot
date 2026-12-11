@@ -10,7 +10,7 @@ test('approved product symbols and delivery symbol use text glyphs',()=>{
 });
 
 test('requested product colors, symbols and display-only font choices',()=>{
- for(const [name,label,style] of [['Spotify','ᯤ Spotify','success'],['Gemini AI','✦ Gemini AI','link'],['YouTube','[▷] YouTube','danger'],['VPN','⚿ VPN','success'],['Netflix','🍿 𝐍etflix','danger'],['Prime Video','🎬 Prime Video','primary'],['Disney+','ྀིDisney+','primary'],['Crunchyroll','֎ Crunchyroll','']]){
+ for(const [name,label,style] of [['Spotify','ᯤ Spotify','success'],['Gemini AI','✦ Gemini AI','link'],['YouTube','[▷] YouTube','danger'],['VPN','⚿ VPN','success'],['Netflix','🍿 𝐍etflix','danger'],['Prime Video','🎬 Prime Video','primary'],['Disney+','ྀིDisney+','primary'],['Crunchyroll','֎ Crunchyroll',''],['Canva Pro','Ⓒ Canva Pro','primary'],['Duolingo','◈ Duolingo','success']]){
  assert.equal(productText(name),label);assert.equal(productStyle(name),style);
  }
 });
