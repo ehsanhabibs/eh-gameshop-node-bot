@@ -338,6 +338,32 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     if (familyWorker?.connected) familyWorker.send(message, () => {});
   }
 
+  const loginAttemptFile=manager=>familyFile('youtube-family-login-attempt',manager);
+  function recentLoginAttempt(manager){
+    try{return Date.now()-Number(fs.readFileSync(loginAttemptFile(manager),'utf8'))<15*60000;}catch{return false;}
+  }
+  function configuredFamilyPassword(manager,explicit=false){
+    if(!explicit&&recentLoginAttempt(manager))return '';
+    const password=passwordForManager(process.env.YOUTUBE_FAMILY_LOGIN_VAULT,manager,process.env.YOUTUBE_FAMILY_DEFAULT_PASSWORD);
+    if(password)try{writePrivateFile(loginAttemptFile(manager),String(Date.now()));}catch{return '';}
+    return password;
+  }
+  async function reportLoginSetup(setup,state){
+    if(!setup?.requestId)return;
+    try{await fetch(botUrl+'/api/youtube-family/login-result',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:setup.manager,id:setup.requestId,state})});}catch{}
+  }
+  function abortAutomaticSetup(child){
+    const setup=pendingFamilySetup;
+    if(!setup?.automatic||setup.child!==child||familyBusy||familyWorker!==child)return;
+    // A real Google security challenge stays untouched. Do not keep all other
+    // services blocked by an unattended Telegram login attempt.
+    if(adminViewerSockets.size||scopedViewerSockets.size)return;
+    pendingFamilySetup=null;exclusiveRun=false;exclusiveMode='';
+    fs.rmSync(exclusiveFile,{force:true});fs.rmSync(familyWindowFile,{force:true});
+    try{writePrivateFile(loginAttemptFile(setup.manager),String(Date.now()));}catch{}
+    familyMessage('drain');void reportLoginSetup(setup,'review');
+    console.log('YOUTUBE_FAMILY_ON_DEMAND_LOGIN_REVIEW');
+  }
   function finishFamilySetup(child) {
     const setup=pendingFamilySetup;
     if(!setup||setup.child!==child||setup.manager!==familyManager||setup.stock!==stockId||familyStatus!=='WORKER_READY'||exclusiveMode!=='youtube'||!exclusiveRun||switching||shuttingDown||modeChanging||familySelecting||familyBusy)return false;
@@ -348,6 +374,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       fs.rmSync(exclusiveFile,{force:true});fs.rmSync(resetHoldFile,{force:true});
       fs.rmSync(familyWindowFile,{force:true});
       resetHold=false;exclusiveMode='';exclusiveRun=false;pendingFamilySetup=null;handoffAt=0;priorityNotice='';
+      try{fs.rmSync(loginAttemptFile(setup.manager),{force:true});}catch{}
+      void reportLoginSetup(setup,'verified');
       console.log('YOUTUBE_FAMILY_SETUP_AUTO_RESUMED');
       return true;
     }catch(error){console.warn('YOUTUBE_FAMILY_SETUP_SAVE_FAILED',error.code||error.name);return false;}
@@ -365,7 +393,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       env: { PATH: process.env.PATH, HOME: home, YOUTUBE_FAMILY_WORKER_TOKEN: familyToken,
         YOUTUBE_FAMILY_MANAGER_EMAIL: familyManager, YOUTUBE_FAMILY_BOT_URL: botUrl,
         YOUTUBE_FAMILY_FOCUS_ON_START: focus ? '1' : '',
-        YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: pendingFamilySetup?.manager===familyManager ? passwordForManager(process.env.YOUTUBE_FAMILY_LOGIN_VAULT, familyManager, process.env.YOUTUBE_FAMILY_DEFAULT_PASSWORD) : '',
+        YOUTUBE_FAMILY_AUTO_LOGIN_PASSWORD: configuredFamilyPassword(familyManager,Boolean(pendingFamilySetup?.requestId||pendingFamilySetup&&!pendingFamilySetup.automatic)),
         YOUTUBE_FAMILY_CHROME_DEBUG_PORT: String(chromeDebugPort),
         YOUTUBE_FAMILY_OVERVIEW_FILE:familyFile('youtube-family-overview-url'),
         YOUTUBE_FAMILY_MANUAL_FILE:familyWindowFile,
@@ -385,12 +413,14 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (!/^YOUTUBE_FAMILY_[A-Z0-9_]+$/.test(line)) return;
       if (/^YOUTUBE_FAMILY_(?:WAITING_FOR_GOOGLE_SIGN_IN|WAITING_FOR_MANAGER_VERIFICATION|WORKER_READY|WORKER_START_FAILED)$/.test(line)) {
         familyStatus = line.slice('YOUTUBE_FAMILY_'.length);
+        if(familyStatus==='WORKER_READY')try{fs.rmSync(loginAttemptFile(familyManager),{force:true});}catch{}
         if (familyStatus === 'WORKER_READY' && pendingFamilySetup) {finishFamilySetup(setupChild);}
         else if (familyStatus === 'WORKER_READY' && familyBinding()?.stock === stockId) {
           try { writePrivateFile(familyVerifiedFile(), JSON.stringify({ manager: familyManager, stock: stockId, at: Date.now() })); } catch {}
         }
       }
       console.log(line);
+      if(pendingFamilySetup?.automatic&&['WAITING_FOR_GOOGLE_SIGN_IN','WAITING_FOR_MANAGER_VERIFICATION','WORKER_START_FAILED'].includes(familyStatus))abortAutomaticSetup(setupChild);
     };
     createInterface({ input: familyWorker.stdout }).on('line', output);
     createInterface({ input: familyWorker.stderr }).on('line', output);
@@ -408,7 +438,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       familyBusy = false;familyDisplayJob='';
       familyTabOpen = false;
       if (familyStatus !== 'WORKER_START_FAILED') familyStatus = 'DISCONNECTED';
-      if(pendingFamilySetup?.child===setupChild)pendingFamilySetup.child=null;
+      if(pendingFamilySetup?.child===setupChild){
+        const setup=pendingFamilySetup;setup.child=null;
+        if(setup.automatic){pendingFamilySetup=null;exclusiveMode='';exclusiveRun=false;fs.rmSync(exclusiveFile,{force:true});fs.rmSync(familyWindowFile,{force:true});try{writePrivateFile(loginAttemptFile(setup.manager),String(Date.now()));}catch{}void reportLoginSetup(setup,'review');}
+      }
     });
     if (focus) familyMessage('focus');
   }
@@ -1294,6 +1327,40 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const pendingTest=route.testPending===true&&route.testManager&&familyBinding(route.testManager)?route.testManager:null;
       const real=route.primaryPending&&boundManagers.includes(primaryFamilyManager)&&familyBinding(primaryFamilyManager)?primaryFamilyManager:work;
       const manual=familyWindowOpen();
+      // Explicit Telegram login requests and missing bindings for historical
+      // replacement work use the same verified setup, never a different account.
+      const loginRequest=(route.loginManagers||[]).find(r=>r&&typeof r.email==='string'&&typeof r.id==='string'&&/^[a-f0-9-]{36}$/.test(r.id));
+      const restore=(route.restoreManagers||[]).find(m=>typeof m==='string'&&!boundManagers.includes(m)&&!recentLoginAttempt(m));
+      const loginTarget=loginRequest?.email||restore;
+      if(!manual&&!real&&!priorityActive()&&loginTarget){
+        const binding=familyBinding(loginTarget);
+        if(binding&&binding.stock!==stockId&&await keyWorks(binding.key,binding.stock))return switchAccount(binding.stock,binding.key);
+        const key=readSavedKey();
+        if(!key||!await keyWorks(key,stockId))return false;
+        if(worker){if(!queueHadJob&&!stoppingWorker)drainChild();return true;}
+        if(familyBusy||switching||shuttingDown||stoppingWorker||modeChanging)return false;
+        // If a worker is already ready for this exact manager, its proof is
+        // sufficient; no needless sign-out or password submission.
+        if(loginRequest&&familyManager===loginTarget&&familyWorker&&familyStatus==='WORKER_READY'&&boundManagers.includes(loginTarget)){
+          await reportLoginSetup({manager:loginTarget,requestId:loginRequest.id},'verified');return true;
+        }
+        familySelecting=true;
+        try{
+          if(familyWorker){
+            const child=familyWorker;let timer;const closed=new Promise(resolve=>child.once('close',()=>resolve(true)));
+            const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve(false),30000);});
+            familyMessage('drain');const done=await Promise.race([closed,timeout]);clearTimeout(timer);if(!done||familyWorker)return false;
+          }
+          if(shuttingDown||switching||worker||familyBusy||modeChanging)return false;
+          writePrivateFile(familySelectionFile,loginTarget);writePrivateFile(familyActiveFile,loginTarget);
+          writePrivateFile(exclusiveFile,'youtube\n');writePrivateFile(familyWindowFile,'smart:'+Date.now());
+          familyManager=familyPreferred=loginTarget;familyStatus='DISCONNECTED';familyStartedAt=0;familyCheckAt=0;familyTabOpen=false;
+          exclusiveMode='youtube';exclusiveRun=true;stopGeneration++;
+          pendingFamilySetup={manager:loginTarget,stock:stockId,key,child:null,automatic:true,requestId:loginRequest?.id};
+          console.log('YOUTUBE_FAMILY_ON_DEMAND_LOGIN_STARTED');
+        }finally{familySelecting=false;}
+        startFamilyTab(true,true);return true;
+      }
       if(manual){
         if(!real){handoffAt=0;priorityNotice='';return false;}
         priorityNotice='Reseller order waiting · গুরুত্বপূর্ণ Google action শেষ করুন।';
