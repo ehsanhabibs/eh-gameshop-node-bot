@@ -1,12 +1,12 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {decideLogin,adaptiveSignIn,enterLogin,hasLoginContext,classifyLoginFailure,watchAuthNetwork,chooseHomeLogin}=require('../hosted-worker/cr-adaptive-login');
+const {decideLogin,adaptiveSignIn,enterLogin,hasLoginContext,classifyLoginFailure,watchAuthNetwork,chooseHomeLogin,activeLoginForm}=require('../hosted-worker/cr-adaptive-login');
 test('recognizes staged login and legacy combined form',()=>{
  const base={email:0,password:0,login:0,continueCount:0,passwordMode:0,emailEntered:false};
  for(const [s,expected] of [
  [{continueCount:1},'CONTINUE'],[{login:1},'LOGIN'],[{email:1,passwordMode:1},'EMAIL'],
  [{email:1,passwordMode:1,emailEntered:true},'PASSWORD_MODE'],[{password:1,emailEntered:true},'PASSWORD'],
- [{email:1,password:1},'PASSWORD'],[{email:2},'AMBIGUOUS'],[{email:1,emailEntered:true},'WAIT']
+ [{email:1,password:1},'PASSWORD'],[{email:2},'AMBIGUOUS'],[{email:1,emailEntered:true},'WAIT'],[{email:1,emailEntered:true,continueCount:1},'CONTINUE']
  ])assert.equal(decideLogin({...base,...s}),expected);
 });
 function fixture({wrong=false,challenge=false,foreign=false}={}){
@@ -126,7 +126,9 @@ test('runner dispatch shares sanitized failure reason and fresh login uses netwo
  const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
  assert.ok(gateway.includes('loginFailureCode:crLoginError'));
  assert.ok(gateway.includes('CR_LOGIN_NETWORK_(?:REQUEST|FAILED|HTTP_'));
- assert.ok(worker.includes('fresh:true'));
+ assert.ok(worker.includes('const fresh=explicitRetry;'));
+ assert.ok(worker.includes('delay,fresh,trace:'));
+ assert.ok(worker.includes('session.signIn(credentials,undefined,{fresh})'));
  assert.ok(worker.includes('finally{network.finish();}'));
 });
 
@@ -202,4 +204,31 @@ test('automatic entry excludes queued mutation targets and selected-service veri
  assert.ok(gateway.includes('if(worker!==launchedWorker||stoppingWorker||switching||shuttingDown)return'));
  assert.ok(gateway.includes("overviewMode:(exclusiveMode&&!exclusiveRun)"));
  assert.ok(storage.includes("'crunchyroll-recovery-hold'"));
+});
+
+test('reuses a recognized first-party SSO form without forcing homepage navigation',async()=>{
+ const events=[];
+ const page={url:()=> 'https://sso.crunchyroll.com/login',
+  goto:async()=>{throw Error('unexpected navigation')},
+  locator:selector=>({filter(){return this},count:async()=>selector.includes('type="email"')?1:0})};
+ const options={knownLogin:u=>u.origin==='https://sso.crunchyroll.com'&&u.pathname==='/login',verification:async()=>false,read:x=>x,delay:async()=>{},trace:x=>events.push(x)};
+ await enterLogin(page,options);
+ assert.deepEqual(events,['CR_LOGIN_STEP_FORM_REUSED']);
+ await assert.rejects(enterLogin(page,{...options,verification:async()=>true}),/VERIFICATION_REQUIRED/);
+});
+test('ambiguous login fields are not considered a reusable form',async()=>{
+ const page={locator:()=>({filter(){return this},count:async()=>2})};
+ assert.equal(await activeLoginForm(page,x=>x),false);
+});
+test('homepage missing login action falls back once to official first-party login',async()=>{
+ const oldNow=Date.now;let now=0,url='https://www.crunchyroll.com/discover';const events=[];
+ const loc=n=>({filter(){return this},or(other){return loc(n+other.n)},n,count:async()=>n});
+ const page={url:()=>url,goto:async address=>{events.push(address);url=address.endsWith('/login')?'https://sso.crunchyroll.com/login':address},
+ getByText:()=>loc(0),getByRole:()=>loc(0),
+ locator:selector=>loc(url.includes('sso.')&&selector.includes('type="email"')?1:0)};
+ Date.now=()=>now;
+ try{
+ await enterLogin(page,{knownLogin:u=>u.origin==='https://sso.crunchyroll.com'&&u.pathname==='/login',verification:async()=>false,read:x=>x,delay:async ms=>{now+=ms},trace:x=>events.push(x)});
+ assert.deepEqual(events,['CR_LOGIN_STEP_OPEN_HOME','https://www.crunchyroll.com/','CR_LOGIN_STEP_OFFICIAL_LOGIN','https://www.crunchyroll.com/login','CR_LOGIN_STEP_CONTEXT_READY']);
+ }finally{Date.now=oldNow;}
 });
