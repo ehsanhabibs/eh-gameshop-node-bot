@@ -57,11 +57,11 @@ test('Expired and archived stock management is available and prevents adding pro
 });
 
 test('Reseller product colors/icons and checkout button text follow the latest requested corrections', () => {
-  assert.match(reseller, /style="primary" data="rs:cat:0">📦 AMAZON PRIME/);
-  assert.match(reseller, /data="rs:cat:1">🍿 CRUNCHYROLL/);
-  assert.doesNotMatch(reseller, /style="primary" data="rs:cat:1">🍿 CRUNCHYROLL/);
-  assert.match(reseller, /style="danger" data="rs:cat:2">▶️ YOUTUBE PREMIUM/);
-  assert.match(reseller, /style="success" data="rs:cat:3">🛡️ VPN/);
+  assert.match(reseller, /style="primary" data="rs:cat:0">🎬 Prime Video/);
+  assert.match(reseller, /data="rs:cat:1">֎ Crunchyroll/);
+  assert.doesNotMatch(reseller, /style="primary" data="rs:cat:1">֎ Crunchyroll/);
+  assert.match(reseller, /style="danger" data="rs:cat:2">\[▷\] YouTube/);
+  assert.match(reseller, /style="success" data="rs:cat:3">⚿ VPN/);
   assert.match(reseller, /🛒 ORDER NOW/);
   assert.match(reseller, /data="rs:confirm">CONFIRM ORDER/);
   assert.doesNotMatch(reseller, /data="rs:confirm">✅ CONFIRM ORDER/);

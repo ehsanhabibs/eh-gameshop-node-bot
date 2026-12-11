@@ -1,17 +1,19 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const checkout=require('../lib/customer-rich-checkout'),queue=require('../lib/restock-fulfillment'),domain=require('../lib/domain');
-test('customer rich menu has six product buttons in the requested order',()=>{
- assert.deepEqual(checkout.homeRows().map(r=>r.length),[3,3]);
- assert.deepEqual(checkout.products.map(p=>p[1]),['YouTube Premium','Spotify','Gemini AI','Amazon Prime','Crunchyroll','Disney Plus']);
- assert.deepEqual(checkout.homeRows().map(row=>row.map(b=>b.text)),[['YouTube','Spotify','Gemini AI'],['Amazon','Crunchyroll','Disney+']]);
- assert.deepEqual(checkout.homeRows().flat().map(b=>b.style),['danger','success','link','primary',null,'primary']);
+test('customer rich menu has ten product buttons in the requested order',()=>{
+ assert.deepEqual(checkout.homeRows().map(r=>r.length),[2,2,2,2,2]);
+ assert.deepEqual(checkout.products.map(p=>p[1]),['Spotify','YouTube Premium','Amazon Prime','Crunchyroll','Netflix','Disney Plus','VPN','Gemini AI','Canva Pro','Duolingo']);
+ assert.deepEqual(checkout.homeRows().map(row=>row.map(b=>b.text)),[['ᯤ Spotify','[▷] YouTube'],['🎬 Prime Video','֎ Crunchyroll'],['🍿 𝐍etflix','ྀིDisney+'],['⚿ VPN','✦ Gemini AI'],['Ⓒ Canva Pro','◈ Duolingo']]);
+ assert.deepEqual(checkout.homeRows().flat().map(b=>b.style),['success','danger','primary',null,'danger','primary','success','link','primary','success']);
  const html=checkout.homeGrid();
  assert.match(html,/^<table bordered compact>/);
- assert.equal((html.match(/<tr>/g)||[]).length,2);
- assert.equal((html.match(/<td align="center" valign="middle">/g)||[]).length,6);
- assert.equal((html.match(/data="cc:product:/g)||[]).length,6);
+ assert.equal((html.match(/<tr>/g)||[]).length,5);
+ assert.equal((html.match(/<td align="center" valign="middle">/g)||[]).length,10);
+ assert.equal((html.match(/data="cc:product:/g)||[]).length,10);
  assert.equal(checkout.group({name:'Prime Video'}),'prime');
+ for(const [name,group] of [['Netflix','netflix'],['Canva Pro','canva'],['Duolingo','duolingo'],['VPN Subscription','vpn']])assert.equal(checkout.group({name}),group);
+ assert.equal(checkout.group({name:'Example VPN Brand',brandId:'b1'}),'vpn');
  assert.equal(checkout.catalogue([{id:'1',name:'Spotify',price:0},{id:'2',name:'Spotify',price:100,active:false}],'spotify').length,0);
 });
 test('native checkout validates ownership, price, duplicate tap, and transaction format',async()=>{

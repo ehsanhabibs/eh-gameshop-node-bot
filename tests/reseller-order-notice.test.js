@@ -59,7 +59,7 @@ test('rich preview uses native diff block, copyable order ID, separate callbacks
  const {renderNotice}=require('../lib/reseller-order-notice');
  const v=renderNotice(order,{name:'Sample < Sales'});
  const blocks=v.rich_message.blocks;
- assert.equal(blocks[0].text[0],'🛒 ');
+ assert.equal(blocks[0].text[0],'🎬 ');
  assert.deepEqual(blocks[0].text[3],{type:'button',button:{text:'Sample < Sales',style:'link',callback_data:'rn:sales:12345'}});
  assert.deepEqual(blocks[1].text[0],{type:'code',text:'EH-12ABC3'});
  assert.equal(blocks[1].text[2].button.callback_data,'rn:detail:EH-12ABC3');
@@ -74,7 +74,7 @@ test('pending and partial YouTube retain OPEN REQUEST; full completion disables 
  let v=renderNotice(o,{},[],requestKeyboard(o));
  assert.equal(v.options.reply_markup.inline_keyboard[0][0].text,'OPEN REQUEST');
  o.items[1].status='Completed';v=renderNotice(o,{},[],requestKeyboard(o));
- assert.deepEqual(v.options.reply_markup.inline_keyboard[0][0],{text:'✓ DELIVERED',style:'success',disabled:{}});
+ assert.deepEqual(v.options.reply_markup.inline_keyboard[0][0],{text:'⛟ ✓ DELIVERED',style:'success',disabled:{}});
  assert.match(v.rich_message.blocks[3].text,/\+ Mode: Manual\n\+ DELIVERY COMPLETED · 2\/2/);
 });
 test('tracked notification is edited in original format and message id, with regular fallback actions',async()=>{
@@ -84,7 +84,7 @@ test('tracked notification is edited in original format and message id, with reg
  assert.equal(result.edited,2);assert.deepEqual(calls.map(x=>x[1].message_id),[7,8]);
  assert.equal(calls[0][1].rich_message.blocks.find(b=>b.type==='pre').language,'diff');
  assert.match(calls[1][1].text,/language-diff/);
- assert.equal(calls[1][1].reply_markup.inline_keyboard.at(-1)[0].text,'✓ DELIVERED');
+ assert.equal(calls[1][1].reply_markup.inline_keyboard.at(-1)[0].text,'⛟ ✓ DELIVERED');
 });
 test('rich send falls back only on definite formatting rejection and not ambiguous transport failure',async()=>{
  const calls=[],tg={callApi:async()=>{throw {response:{error_code:400,description:'rich message parse error'}}},sendMessage:async(...x)=>{calls.push(x);return {message_id:9,chat:{id:42}}}};

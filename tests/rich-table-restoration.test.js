@@ -84,16 +84,16 @@ test('Reseller Mini App API access is denied while bot menu access remains avail
 });
 
 
-test('Stock product buttons use equal full-row layout and requested native brand styles',()=>{
+test('Stock product buttons use paired layout and requested native brand styles',()=>{
  const start=index.indexOf('function productKeyboard(prefix)');
  const end=index.indexOf('async function saveStock',start);
  const keyboard=index.slice(start,end);
- assert.match(keyboard,/AMAZON PRIME.*primary/s);
- assert.match(keyboard,/CRUNCHYROLL.*primary/s);
- assert.match(keyboard,/YOUTUBE.*primary/s);
- assert.match(keyboard,/styledCallback\("📦 AMAZON PRIME"/);
- assert.match(keyboard,/styledCallback\("🍿 CRUNCHYROLL"/);
- assert.match(keyboard,/styledCallback\("▶️ YOUTUBE"/);
+ assert.match(keyboard,/🎬 Prime Video", `\$\{prefix\}:Prime`, "primary"/);
+ assert.match(keyboard,/֎ Crunchyroll", `\$\{prefix\}:Crunchyroll`\)/);
+ assert.match(keyboard,/\[▷\] YouTube", `\$\{prefix\}:YouTube`, "danger"/);
+ assert.match(keyboard,/styledCallback\("🎬 Prime Video"/);
+ assert.match(keyboard,/styledCallback\("֎ Crunchyroll"/);
+ assert.match(keyboard,/styledCallback\("\[▷\] YouTube"/);
 });
 
 test('Existing reseller chat menu buttons are reset to Commands on startup and reseller start',()=>{
@@ -110,9 +110,9 @@ test('Mini App Link Customer API rejects past expiry dates before saving',()=>{
 });
 
 
-test('Add Stock inline keyboard uses only supported Telegram styles and includes VPN + popcorn Crunchyroll',()=>{
+test('Add Stock inline keyboard uses only supported Telegram styles and includes green VPN and normal Crunchyroll',()=>{
  const start=index.indexOf('function productKeyboard(prefix)');const end=index.indexOf('async function saveStock',start);const keyboard=index.slice(start,end);
- assert.match(keyboard,/🍿 CRUNCHYROLL.*primary/s);assert.match(keyboard,/VPN.*primary/s);assert.doesNotMatch(keyboard,/CRUNCHYROLL[^\n]*link/);
+ assert.match(keyboard,/֎ Crunchyroll", `\$\{prefix\}:Crunchyroll`\)/);assert.match(keyboard,/⚿ VPN", `\$\{prefix\}:VPN`, "success"/);assert.doesNotMatch(keyboard,/Crunchyroll[^\n]*"link"/);
 });
 test('Account update customer notice hides internal Stock ID',()=>{const start=index.indexOf('bot.action(/^account_notice_send:');const end=index.indexOf('function stockCategoryStyle',start);const block=index.slice(start,end);assert.doesNotMatch(block,/Stock ID: <code>\$\{esc\(st\.id\)\}/);});
 test('Expiry reminder menu lets admin choose each active stock instead of only latest stock',()=>{assert.ok(index.includes('bot.action(/^reminder_stock:'));assert.ok(index.includes('entries.map((x,i)=>`<tr>'));
