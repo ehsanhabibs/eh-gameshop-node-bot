@@ -59,7 +59,7 @@ test('rich preview uses native diff block, copyable order ID, separate callbacks
  const {renderNotice}=require('../lib/reseller-order-notice');
  const v=renderNotice(order,{name:'Sample < Sales'});
  const blocks=v.rich_message.blocks;
- assert.equal(blocks[0].text[0],'🎬 ');
+ assert.equal(blocks[0].text[0],'▸ ');
  assert.deepEqual(blocks[0].text[3],{type:'button',button:{text:'Sample < Sales',style:'link',callback_data:'rn:sales:12345'}});
  assert.deepEqual(blocks[1].text[0],{type:'code',text:'EH-12ABC3'});
  assert.equal(blocks[1].text[2].button.callback_data,'rn:detail:EH-12ABC3');
