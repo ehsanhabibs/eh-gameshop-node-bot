@@ -4,7 +4,7 @@ const checkout=require('../lib/customer-rich-checkout'),queue=require('../lib/re
 test('customer rich menu has six product buttons in the requested order',()=>{
  assert.deepEqual(checkout.homeRows().map(r=>r.length),[3,3]);
  assert.deepEqual(checkout.products.map(p=>p[1]),['YouTube Premium','Spotify','Gemini AI','Amazon Prime','Crunchyroll','Disney Plus']);
- assert.deepEqual(checkout.homeRows().map(row=>row.map(b=>b.text)),[['YouTube','Spotify','Gemini AI'],['Amazon','Crunchyroll','Disney+']]);
+ assert.deepEqual(checkout.homeRows().map(row=>row.map(b=>b.text)),[['[▷] YouTube','ᯤ Spotify','✦ Gemini AI'],['▸ Amazon','◔ Crunchyroll','✧ Disney+']]);
  assert.deepEqual(checkout.homeRows().flat().map(b=>b.style),['danger','success','link','primary',null,'primary']);
  const html=checkout.homeGrid();
  assert.match(html,/^<table bordered compact>/);
