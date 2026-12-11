@@ -17,3 +17,10 @@ test('reseller invite and activation are manual credit orders, not stock orders 
  const uid=c.parseNewProduct('Generic Game | 50 | 30 | uid');assert.equal(s.resellerAllowed(uid),false);assert.deepEqual(c.extraProducts([uid]),[]);
  const archived=c.parseNewProduct('Gemini AI Pro | 200 | 30 | activation');assert.deepEqual(c.extraProducts([{...archived,active:false}]),[]);assert.deepEqual(c.stockProducts([archived]),[]);
 });
+
+test('stale one-month display labels follow explicit duration without changing custom names or stored duration',()=>{
+ assert.equal(s.display({name:'Spotify',durationDays:90,package:'1 Month'}),'3 Months');
+ assert.equal(s.display({name:'Gemini AI Pro',durationDays:90,package:'1 Month'}),'3 Months');
+ assert.equal(s.display({name:'Spotify',durationDays:30,package:'1 Month'}),'1 Month');
+ assert.equal(s.display({durationDays:90,package:'Premium special'}),'Premium special');
+});
