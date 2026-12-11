@@ -4,7 +4,9 @@ function decideLogin(s){
  if(s.password===1)return 'PASSWORD';
  if(s.email===1){
   if(!s.emailEntered)return 'EMAIL';
-  return s.passwordMode===1?'PASSWORD_MODE':s.passwordMode>1?'AMBIGUOUS':'WAIT';
+  if(s.passwordMode>1||s.continueCount>1)return 'AMBIGUOUS';
+  if(s.passwordMode===1)return 'PASSWORD_MODE';
+  return s.continueCount===1?'CONTINUE':'WAIT';
  }
  if(s.passwordMode===1&&s.emailEntered)return 'PASSWORD_MODE';
  if(s.login===1)return 'LOGIN';
@@ -35,7 +37,8 @@ async function adaptiveSignIn(page,credentials,{allowed,verification,read,delay,
   const action=decideLogin({email,password,continueCount,login,passwordMode,emailEntered});
   if(action!==lastObservation){trace('CR_LOGIN_STATE_'+action);lastObservation=action;}
   if(action==='AMBIGUOUS')throw Error('CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
-  if(action==='WAIT'||acted.has(action)){await delay(300);continue;}
+  const actionKey=action==='CONTINUE'&&emailEntered?'EMAIL_CONTINUE':action;
+  if(action==='WAIT'||acted.has(actionKey)){await delay(300);continue;}
   if(action==='PASSWORD'){
    if(!await safeField(passwords))throw Error('CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
    if(email===1){
@@ -91,7 +94,7 @@ async function adaptiveSignIn(page,credentials,{allowed,verification,read,delay,
    if(!control||await count(control)!==1||!await safeControl(control))throw Error('CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
    await control.click({timeout:5000});
   }
-  acted.add(action);trace('CR_LOGIN_STEP_'+action);
+  acted.add(actionKey);trace('CR_LOGIN_STEP_'+actionKey);
   await delay(300);
  }
  throw Error('CRUNCHYROLL_LOGIN_STEP_UNRESOLVED');
@@ -108,17 +111,38 @@ function chooseHomeLogin(candidates){
  if(group.length>1&&group[0].href&&group.every(c=>c.href===group[0].href))return group[0].index;
  return -1;
 }
+// Reuse a recognized first-party screen, never manufacture SSO return context.
+async function activeLoginForm(page,read){
+ if(typeof page.locator!=='function')return false;
+ const users=page.locator('input[type="email"], input[autocomplete="username"], input[name="email"]').filter({visible:true});
+ const passwords=page.locator('input[type="password"]').filter({visible:true});
+ const [email,password]=await Promise.all([read(users.count()),read(passwords.count())]);
+ return email<=1&&password<=1&&(email===1||password===1);
+}
 async function enterLogin(page,{knownLogin,verification,read,delay,fresh=false,trace=()=>{}}){
  const check=async()=>{if(await verification())throw Error('VERIFICATION_REQUIRED');const url=new URL(page.url());if(!['https://www.crunchyroll.com','https://sso.crunchyroll.com'].includes(url.origin))throw Error('CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');return url;};
  let url=await check();
  if(!fresh&&hasLoginContext(url,knownLogin)){trace('CR_LOGIN_STEP_CONTEXT_REUSED');return;}
+ if(!fresh&&knownLogin(url)){
+  // SSO may already have a usable form even when there is no query parameter.
+  for(let i=0;i<8;i++){
+   url=await check();
+   if(hasLoginContext(url,knownLogin)){trace('CR_LOGIN_STEP_CONTEXT_REUSED');return;}
+   if(!knownLogin(url))break;
+   if(await activeLoginForm(page,read)){trace('CR_LOGIN_STEP_FORM_REUSED');return;}
+   await delay(300);
+  }
+ }
  trace('CR_LOGIN_STEP_OPEN_HOME');
  await page.goto('https://www.crunchyroll.com/',{waitUntil:'domcontentloaded',timeout:20000});
- let dismissed=false,clicked=false;
- const deadline=Date.now()+20000;
+ let dismissed=false,clicked=false,direct=false;
+ let deadline=Date.now()+20000;
  while(Date.now()<deadline){
   url=await check();
-  if(knownLogin(url)){if(!hasLoginContext(url,knownLogin))throw Error('CRUNCHYROLL_LOGIN_CONTEXT_MISSING');trace('CR_LOGIN_STEP_CONTEXT_READY');return;}
+  if(knownLogin(url)){
+   if(hasLoginContext(url,knownLogin)||await activeLoginForm(page,read)){trace('CR_LOGIN_STEP_CONTEXT_READY');return;}
+   await delay(300);continue;
+  }
   if(url.origin!=='https://www.crunchyroll.com')throw Error('CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
   const visible=l=>l.filter({visible:true});
   const notice=visible(page.getByText(/please be alert to potential phishing attempts/i));
@@ -154,8 +178,16 @@ async function enterLogin(page,{knownLogin,verification,read,delay,fresh=false,t
    }
   }
   await delay(300);
+  // Only if the home page has no recognized action, try the official web login URL once.
+  // The same first-party origin, form, identity and verification checks still apply.
+  if(Date.now()>=deadline&&!direct&&!clicked&&!noticeCount){
+   direct=true;trace('CR_LOGIN_STEP_OFFICIAL_LOGIN');
+   await check();
+   await page.goto('https://www.crunchyroll.com/login',{waitUntil:'domcontentloaded',timeout:20000});
+   deadline=Date.now()+15000;
+  }
  }
- throw Error(clicked?'CRUNCHYROLL_LOGIN_NAVIGATION_TIMEOUT':'CRUNCHYROLL_HOME_LOGIN_MISSING');
+ throw Error(direct?'CRUNCHYROLL_LOGIN_FORM_MISSING':clicked?'CRUNCHYROLL_LOGIN_NAVIGATION_TIMEOUT':'CRUNCHYROLL_HOME_LOGIN_MISSING');
 }
 function classifyLoginFailure(text){
  const message=String(text||'');
@@ -186,4 +218,4 @@ function watchAuthNetwork(page,trace=()=>{}){
    return 'CRUNCHYROLL_LOGIN_REDIRECT_TIMEOUT';
   }};
 }
-module.exports={decideLogin,adaptiveSignIn,hasLoginContext,enterLogin,classifyLoginFailure,watchAuthNetwork,chooseHomeLogin};
+module.exports={decideLogin,adaptiveSignIn,hasLoginContext,enterLogin,classifyLoginFailure,watchAuthNetwork,chooseHomeLogin,activeLoginForm};
