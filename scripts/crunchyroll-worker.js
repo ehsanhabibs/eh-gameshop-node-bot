@@ -190,7 +190,7 @@ function controller(page) {
   const signInChallenge = page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"], iframe[title*="recaptcha challenge" i]')
     .filter({ visible: true })
     .or(text(/^(verify you are human|performing security verification|automated browser detected)$/i));
-  const emailApproval = text(/^(?:check your (?:email|inbox)(?: for .+)?|verify your email(?: address)?|approve (?:this|the) (?:sign-in|login))[.!]?$/i);
+  const emailApproval = text(/^(?:check your (?:email|inbox)(?: for .+)?|verify your email(?: address)?|approve (?:this|the) (?:sign-in|login|activity)|confirm your (?:sign-in|login|activity))[.!]?$/i);
   const approvalComplete = text(/^(?:your )?(?:email(?: address)?|device) (?:has been |is )?(?:successfully )?(?:verified|approved)[.!]?$/i);
   async function tabRead(operation) {
     let timer;
