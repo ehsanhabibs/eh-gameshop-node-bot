@@ -1,5 +1,5 @@
-const {productText}=require('./lib/telegram-text-symbols');
 'use strict';
+const {productText}=require('./lib/telegram-text-symbols');
 const vpnCatalog = require('./lib/vpn-catalog');
 const catalogStock = require('./lib/catalog-stock');
 const serviceDelivery = require('./lib/service-delivery');
