@@ -26,7 +26,7 @@ function fixture({wrong=false,challenge=false,foreign=false}={}){
  }
  const roleKeys=name=>['Continue','Log In','Log in with password'].flatMap((label,i)=>name.test(label)?[i===0?'continue':i===1?(stage===3?'submit':'login'):'passwordMode']:[]);
  const page={url:()=>foreign&&stage===2?'https://example.test/login':'https://sso.crunchyroll.com/login',
-  locator:s=>s==='body'?locator([],'body'):s==='form'?locator([],'form'):s.includes('type="password"')?locator(['password']):locator(['email']),
+  locator:s=>s==='body'?locator([],'body'):s==='form'?locator([],'form'):s.startsWith('button')?locator(['passwordMode']):s.includes('type="password"')?locator(['password']):locator(['email']),
   getByRole:(role,{name})=>locator(role==='link'?[]:roleKeys(name))};
  const options={allowed:u=>u.origin==='https://sso.crunchyroll.com',verification:async()=>challenge&&stage===3,read:x=>x,delay:async()=>{},beforeSubmit:async()=>events.push('authorized'),trace:()=>{}};
  return {page,options,events};

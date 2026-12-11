@@ -186,7 +186,7 @@ function controller(page) {
   const authControls = label => page.getByRole('button', { name: label })
     .or(page.getByRole('link', { name: label })).or(page.getByRole('menuitem', { name: label }))
     .filter({ visible: true });
-  const signInChallenge = page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"]')
+  const signInChallenge = page.locator('input[autocomplete="one-time-code"], iframe[src*="challenges.cloudflare.com"], iframe[title*="recaptcha challenge" i]')
     .filter({ visible: true })
     .or(text(/^(verify you are human|performing security verification|automated browser detected)$/i));
   const emailApproval = text(/^(?:check your (?:email|inbox)(?: for .+)?|verify your email(?: address)?|approve (?:this|the) (?:sign-in|login))[.!]?$/i);
@@ -690,6 +690,7 @@ function controller(page) {
     try{
       await adaptiveSignIn(page,credentials,{
         allowed:knownLogin,verification:requiresVerification,read:tabRead,delay,
+        dismissConsent:dismissCookieNotice,
         beforeSubmit:async()=>{await beforeSubmit();network.arm();},
         trace:code=>console.log(code)
       });
