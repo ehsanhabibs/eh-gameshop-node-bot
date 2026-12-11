@@ -682,11 +682,10 @@ function controller(page) {
     renewal.loginCompleted = true;
   }
 
-  async function signIn(credentials, beforeSubmit = () => {}) {
+  async function signIn(credentials, beforeSubmit = () => {}, {fresh=false}={}) {
     stopUnless(!await requiresVerification(), 'VERIFICATION_REQUIRED');
-    // A previous failed auth flow can retain an expired return context.
-    // Start the site's normal first-party login journey once per permitted attempt.
-    await enterLogin(page,{knownLogin,verification:requiresVerification,read:tabRead,delay,fresh:true,trace:code=>console.log(code)});
+    // Start from the actual first-party login state. Only a deliberate retry requests a fresh journey.
+    await enterLogin(page,{knownLogin,verification:requiresVerification,read:tabRead,delay,fresh,trace:code=>console.log(code)});
     const network=watchAuthNetwork(page,code=>console.log(code));
     try{
       await adaptiveSignIn(page,credentials,{
@@ -1160,6 +1159,7 @@ async function run() {
         let approval = error.message === 'VERIFICATION_REQUIRED';
         const signIn = error.message !== 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED';
         if (signIn && !approval && autoSignIn && autoSelect && pinBridge && !attemptedSignIn && recovery.allowLogin(explicitRetry)) {
+          const fresh=explicitRetry;
           explicitRetry = false;
           attemptedSignIn = true;
           console.log('SIGNING_IN_TO_CRUNCHYROLL');
@@ -1167,7 +1167,7 @@ async function run() {
             const credentials = await post('session-login', { email: expectedEmail });
             stopUnless(credentials.email === expectedEmail && typeof credentials.password === 'string',
               'MANUAL_CRUNCHYROLL_SIGN_IN_REQUIRED');
-            await session.signIn(credentials);
+            await session.signIn(credentials,undefined,{fresh});
             // This session was just opened with this Stock's sign-in form.
             allowPartialRoster = true;
             continue;
