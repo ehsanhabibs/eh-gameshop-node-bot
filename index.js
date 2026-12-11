@@ -691,11 +691,12 @@ bot.command('addproduct',async ctx=>{
 bot.command('editproduct',async ctx=>{
  if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
  const raw=commandArgs(ctx);
- if(!raw){const rows=(data.products||[]).filter(p=>catalogStock.shopKey(p)<0&&!topup.isTopup(p.name));return ctx.reply('Edit existing product:\n/editproduct Name | price | days | type (optional) | label (optional)\n'+rows.slice(0,30).map(p=>p.name+' · ৳'+p.price+' · '+serviceDelivery.display(p)+' · '+serviceDelivery.TYPES[p.fulfillmentType||'account']).join('\n'));}
+ if(!raw){const rows=(data.products||[]).filter(p=>catalogStock.shopKey(p)<0&&!topup.isTopup(p.name));return ctx.reply('Edit existing product:\n/editproduct Name @ currentDays | price | newDays | type (optional) | label (optional)\nFor one unique package, Name alone also works.\n'+rows.slice(0,30).map(p=>p.name+' @ '+Number(p.durationDays||0)+' · ৳'+p.price+' · '+serviceDelivery.display(p)+' · '+serviceDelivery.TYPES[p.fulfillmentType||'account']).join('\n'));}
  try{
-  const name=raw.split('|')[0].trim(),matches=(data.products||[]).filter(p=>String(p.name).toLowerCase()===name.toLowerCase());
-  if(matches.length!==1)throw Error('Enter the exact unique product name from /editproduct.');
-  const old=matches[0],parsed=catalogStock.parseNewProduct(raw,old);
+  const selector=raw.split('|')[0].trim(),parts=/^(.*?)\s*@\s*(\d+)$/.exec(selector),name=parts?parts[1].trim():selector,matches=(data.products||[]).filter(p=>String(p.name).toLowerCase()===name.toLowerCase()&&(!parts||Number(p.durationDays)===Number(parts[2])));
+  if(matches.length!==1)throw Error('Use the exact Name @ currentDays shown in /editproduct.');
+  const old=matches[0],parsed=catalogStock.parseNewProduct(old.name+raw.slice(raw.indexOf('|')),old);
+  if(data.products.some(p=>p!==old&&domain.normalizeProductKey(p.name)===domain.normalizeProductKey(old.name)&&Number(p.durationDays)===Number(parsed.durationDays)&&(p.fulfillmentType||'account')===parsed.fulfillmentType))throw Error('This package already exists.');
   const item={...old,...parsed,name:old.name,updatedAt:new Date().toISOString()},previous=data.products;data.products=previous.map(p=>p===old?item:p);
   try{await saveData({strict:true});}catch(e){data.products=previous;throw e;}
   return ctx.reply('✅ Product updated: '+item.name+' · ৳'+item.price+' · '+item.package+' ('+item.durationDays+' days) · '+serviceDelivery.TYPES[item.fulfillmentType]+'\nExisting orders and Stock accounts unchanged.');
