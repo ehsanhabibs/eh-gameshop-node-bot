@@ -1373,6 +1373,22 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   // One browser worker at a time. Real YouTube jobs receive priority;
   // Crunchyroll executes one command then yields at the result boundary.
   async function wakeForCommand() {
+    // A running profile job can pause for security approval during re-login.
+    // Dispatch only its login response here and retain the ordinary busy guards.
+    if (!checkingQueue && !resetHold && !modeChanging && canRefreshSignIn() &&
+        ((worker && queueHadJob) || (exclusiveMode === 'crunchyroll' && exclusiveRun))) {
+      checkingQueue = true;
+      try {
+        const generation = stopGeneration;
+        const next = await nextQueuedStock(0);
+        if (generation === stopGeneration && next?.stockId === stockId && next.key && stockForKey(next.key) === stockId &&
+            next.login?.id && ['approved', 'retry'].includes(next.login.action) && resumeLogin(next.login.action)) {
+          handledLogin = next.login.id;
+        }
+      } catch { /* existing polling retries without changing the active job */ }
+      finally { checkingQueue = false; }
+      return;
+    }
     if(resetHold||exclusiveMode||modeChanging||familySelecting||familyRouting||checkingQueue||
        switching||shuttingDown||stoppingWorker||desktop()!=='DESKTOP_RUNNING'||!storageReady())return;
     checkingQueue=true;
