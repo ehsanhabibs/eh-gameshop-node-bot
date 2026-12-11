@@ -51,7 +51,7 @@ async function restoreIndexedFamilyTab(context,manager,{sleep=delay,trace=()=>{}
   let keep=false;
   try{
     for(let i=0;i<Math.min(8,Math.max(0,max));i++){
-      const url=new URL(familyUrl);url.searchParams.set('authuser',String(i));
+      const url=new URL(familyUrl);url.pathname='/u/'+i+'/family/details';url.searchParams.set('authuser',String(i));
       await probe.goto(url.href,{waitUntil:'domcontentloaded',timeout:8000});
       // A redirect to Google authentication is not an existing account.
       // Never interact with security or authentication on this probe.
