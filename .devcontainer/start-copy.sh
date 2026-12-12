@@ -4,6 +4,10 @@ cd "$(dirname "$0")/.."
 umask 077
 if [[ "$(id -u)" != 0 ]]; then echo "Rebuild using the Railway copy devcontainer (root startup required)."; exit 1; fi
 if [[ ! -x /app/hosted-worker/entrypoint.sh ]]; then echo "Rebuild this Codespace with its Railway Dockerfile first."; exit 1; fi
+if ! grep -Fq "const botUrl = 'https://127.0.0.1:8443';" /app/hosted-worker/gateway.js; then
+ echo "Refusing to start: this image is not the isolated runner copy. Rebuild the Codespace." >&2
+ exit 1
+fi
 install -d -m 0755 /data
 install -d -m 0700 /data/lab
 if [[ ! -s /data/lab/config.json ]]; then
