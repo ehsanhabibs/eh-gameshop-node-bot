@@ -58,4 +58,15 @@ async function recycledSnapshot(expected,read,report=()=>{}){
  if(await read('email')!==expected)throw Error('ACCOUNT_EMAIL_MISMATCH');
  return {email:expected,profiles};
 }
-module.exports={scanMemoryHigh,createScanMemoryGuard,verifiedManageLinks,recycledSnapshot};
+// Retry only an ordinary profile-selection prompt; never ignore email verification.
+async function readScanEmail(read,restore,check=async()=>{}){
+ try{return await read();}
+ catch(error){
+  if(error?.message!=='CRUNCHYROLL_PROFILE_SELECTION_REQUIRED')throw error;
+  await check();
+  const email=await restore();
+  await check();
+  return email;
+ }
+}
+module.exports={scanMemoryHigh,createScanMemoryGuard,verifiedManageLinks,recycledSnapshot,readScanEmail};

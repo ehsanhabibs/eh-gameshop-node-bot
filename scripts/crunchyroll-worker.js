@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { browserStorage } = require('../hosted-worker/chrome-storage');
 const { memoryPressure } = require('../hosted-worker/memory-guard');
-const { createScanMemoryGuard, recycledSnapshot } = require('../hosted-worker/cr-scan-memory');
+const { createScanMemoryGuard, recycledSnapshot, readScanEmail } = require('../hosted-worker/cr-scan-memory');
 const { adaptiveSignIn, enterLogin, classifyLoginFailure, watchAuthNetwork } = require('../hosted-worker/cr-adaptive-login');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
@@ -499,7 +499,7 @@ function controller(page) {
     return { route, primary: await count(deleteProfile) === 0 };
   }
 
-  async function scanRead(kind,name,index){
+  async function scanRead(kind,name,index,restoreAccount){
     // Each read is executed on a fresh blank tab in the same Chrome context.
     const pattern='**/*';
     const lightRoute=route=>['image','media','font'].includes(route.request().resourceType())?route.abort():route.continue();
@@ -517,7 +517,7 @@ function controller(page) {
       stopUnless(page.url()==='about:blank','SCAN_RECYCLE_NOT_BLANK');
       await page.goto(origin+(kind==='email'?'/account/email':manage),{waitUntil:'domcontentloaded',timeout:20000});
       await guard();
-      if(kind==='email')return await accountEmail();
+      if(kind==='email')return await readScanEmail(accountEmail,restoreAccount,scanMemoryCheck);
       if(kind==='identity')return await readTile(name);
       stopUnless(kind==='list','INCOMPLETE_PROFILE_SNAPSHOT');
       await showManage();
@@ -1620,7 +1620,11 @@ async function run() {
     try{
       const result=await recycledSnapshot(email,async(kind,name,index)=>{
         await recycle();
-        return await session.scanRead(kind,name,index);
+        return await session.scanRead(kind,name,index,async()=>{
+          // Re-enter through the existing scoped account-selection flow only.
+          // No automatic sign-in; all existing verification and PIN checks remain.
+          return await confirmAccount(false,{autoSignIn:false,loginDeadline:Date.now()+20000});
+        });
       },(kind,count,total)=>{
         if(kind==='LIST')console.log('CR_PROFILE_SCAN_PICKER_COUNT',count);
         else console.log('CR_PROFILE_SCAN_IDENTITY_READ',count,total);

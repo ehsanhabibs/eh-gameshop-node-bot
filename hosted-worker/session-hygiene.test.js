@@ -105,3 +105,22 @@ test('recycled scan preserves all five identities and fails closed on changed ac
  let emails=0;await assert.rejects(recycledSnapshot(email,async(k,n,i)=>k==='email'&&++emails===2?'other@example.test':reader(k,n,i)),/ACCOUNT_EMAIL_MISMATCH/);
  await assert.rejects(recycledSnapshot(email,async(k,n,i)=>k==='identity'?{route:'/profiles/manage/duplicate',primary:i===1}:reader(k,n,i)),/INCOMPLETE_PROFILE_SNAPSHOT/);
 });
+
+test('scan email recovery only handles the profile picker and remains fail closed',async()=>{
+ const {readScanEmail,recycledSnapshot}=require('./cr-scan-memory');
+ const email='fixture@example.test';let restored=0,checks=0;
+ const gate=async()=>{throw Error('CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');};
+ const recover=async()=>{restored++;return email;};
+ assert.equal(await readScanEmail(async()=>email,recover),email);
+ assert.equal(restored,0);
+ assert.equal(await readScanEmail(gate,recover,async()=>{checks++;}),email);
+ assert.equal(restored,1);assert.equal(checks,2);
+ for(const code of ['VERIFICATION_REQUIRED','SIGN_IN_REQUIRED','SCAN_MEMORY_PRESSURE','ACCOUNT_EMAIL_MISMATCH']){
+  await assert.rejects(readScanEmail(async()=>{throw Error(code);},recover),new RegExp(code));
+ }
+ assert.equal(restored,1);
+ await assert.rejects(readScanEmail(gate,async()=>{throw Error('CHROME_RECOVERY_PROFILE_REQUIRED');}),/CHROME_RECOVERY_PROFILE_REQUIRED/);
+ await assert.rejects(readScanEmail(gate,recover,async()=>{throw Error('SCAN_MEMORY_PRESSURE');}),/SCAN_MEMORY_PRESSURE/);
+ assert.equal(restored,1);
+ await assert.rejects(recycledSnapshot(email,async(kind)=>kind==='email'?readScanEmail(gate,async()=> 'wrong@example.test'):[]),/ACCOUNT_EMAIL_MISMATCH/);
+});
