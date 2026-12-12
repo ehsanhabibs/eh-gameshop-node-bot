@@ -863,7 +863,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const labOrigin='https://'+labHost;
   const privateLab=botUrl==='https://127.0.0.1:8443'&&(/^[a-z0-9-]+-8080\.[a-z0-9.-]+$/.test(labHost)||labHost==='127.0.0.1:8080');
   const sameOrigin=req=>privateLab&&req.headers.origin===labOrigin;
-  const labActions=new Set(['/lab/open','/lab/select','/lab/scan','/lab/restart','/storage/cleanup']);
+  const labActions=new Set(['/lab/open','/lab/select','/lab/scan','/lab/restart','/lab/update','/storage/cleanup']);
   // Session-bound CSRF proof is independent of proxy rewriting Origin.
   const labCookieId=req=>(req.headers.cookie||'').match(/(?:^|;\s*)__Host-crdesktop=([a-f0-9]{64})(?:;|$)/)?.[1];
   function labProof(req,session,purpose){
@@ -908,6 +908,18 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   function labWaitPage(res,label){
     return html(res,202,'<section class="panel"><h1>'+escapeHtml(label)+'</h1><p>Chrome session is restarting. Saved cookies are retained.</p><a class="button primary" href="/">Dashboard</a></section><script>setTimeout(()=>{setInterval(async()=>{try{const r=await fetch("/ready",{cache:"no-store"});if(r.ok)location.replace("/")}catch{}},2000)},2500)</script>');
   }
+  const labUpdateRequest=join(stateDir,'lab-update-request');
+  function labUpdateStatus(){
+    try{
+      const obj=JSON.parse(fs.readFileSync(join(stateDir,'lab-update-status.json'),'utf8'));
+      return {state:['READY','UPDATING','UPDATED','FAILED'].includes(obj.state)?obj.state:'UNKNOWN',commit:/^[a-f0-9]{40}$/.test(obj.commit||'')?obj.commit.slice(0,8):'',at:Number.isFinite(obj.at)?obj.at:0};
+    }catch{return {state:'NOT_INSTALLED',commit:'',at:0};}
+  }
+  function labUpdatePanel(disabled){
+    const u=labUpdateStatus();
+    const label={READY:'Update নেওয়া যাবে',UPDATED:'শেষ Update সফল',FAILED:'Update ব্যর্থ · পুরোনো Code রাখা হয়েছে',UPDATING:'Update চলছে',NOT_INSTALLED:'একবার Update ব্যবস্থা চালু করতে হবে'}[u.state]||'Update অবস্থা অজানা';
+    return '<section class="panel"><h2>Runner Update</h2><p>'+escapeHtml(label)+(u.commit?' · '+u.commit:'')+'</p><form method="post" action="/lab/update"><button class="primary"'+(u.state==='NOT_INSTALLED'?' disabled':disabled)+'>UPDATE &amp; RESTART</button></form><a class="button" href="/lab/logs">VIEW LOGS</a><small>চলমান Scan বা Chrome Control শেষ করে Update করো। Login Session মুছবে না।</small></section>';
+  }
   function localDashboard(req,res,session){
     const info=statusInfo();
     // A Codespace may expose no finite cgroup limit. Show OS-visible memory
@@ -925,7 +937,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       '<section class="panel account-control-panel"><h2>Account Control</h2><div class="family-current"><small>নির্বাচিত Account</small><strong>'+escapeHtml(selectedReal?selected:'Default browser')+'</strong><small>Account নির্বাচন করার পর Login করো। Profile Sync দিয়ে যাচাই করো।</small></div>'+accounts+'<form method="post" action="/lab/select"><label for="local-email">Account যোগ / নির্বাচন</label><input id="local-email" name="email" type="email" maxlength="254" placeholder="Email address" required><button class="primary"'+disabled+'>'+glyph('swap')+' SELECT ACCOUNT</button></form><form method="post" action="/lab/select"><button name="base" value="1"'+disabled+'>Default browser</button></form><small>প্রতিটি Account-এর Browser Session আলাদা থাকবে।</small></section>'+
       '<section class="panel"><h2>Profile Sync · Local</h2><p>সঠিক Account-এ Login করে PIN ছাড়া একটি Profile খুলে এখানে ফিরে Scan করো। ফলাফল শুধু এখানে দেখাবে।</p><form method="post" action="/lab/scan"><label for="scan-email">Account Email</label><input id="scan-email" name="email" type="email" required maxlength="254" value="'+escapeHtml(selectedReal?selected:'')+'"><label for="scan-profile">PIN ছাড়া Profile-এর নাম (প্রয়োজন হলে)</label><input id="scan-profile" name="profile" maxlength="60" placeholder="Exact name"><button class="success"'+disabled+'>SCAN PROFILES</button></form><p id="lab-scan-state" role="status">'+escapeHtml(labScan.state)+'</p>'+result+(labScanChild?'<script>setInterval(async()=>{try{const r=await fetch("/lab/scan-status");if(r.ok&&(await r.json()).state!=="RUNNING")location.reload()}catch{}},2000)</script>':'')+'</section>'+
       '<section class="panel memory-card"><h2>Memory &amp; storage</h2>'+stat(info.memory?'RAM · Container':'RAM · VM (OS estimate)',ram)+stat('Storage',info.storageView)+'<a class="button" href="/storage-details">'+glyph('drive')+' Storage details</a><form method="post" action="/storage/cleanup"><button'+disabled+'>Clean inactive cache</button></form><form method="post" action="/lab/restart"><button class="warning"'+disabled+'>'+glyph('refresh')+' RESTART CHROME</button></form></section>'+
-      '<small>Port 8080 Private রাখো। Railway-এর Session ও Order আলাদা থাকবে।</small>';
+      labUpdatePanel(disabled)+'<small>Port 8080 Private রাখো। Railway-এর Session ও Order আলাদা থাকবে।</small>';
     const field='<input type="hidden" name="lab_csrf" value="'+labProof(req,session,'form')+'">';
     return html(res,200,content.replace(/<form method="post" action="[^"<>]+">/g,form=>form+field));
   }
@@ -1054,11 +1066,24 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if(privateLab&&route.startsWith('/lab/')){
         if(!session.admin)return res.writeHead(403).end();
+        if(route==='/lab/logs'&&req.method==='GET'){
+          const u=labUpdateStatus(),info=statusInfo();
+          const lines=['Desktop: '+info.desktop,'Profile scan: '+labScan.state,'Update: '+u.state,'Version: '+(u.commit||'unknown'),'Last update: '+(u.at?new Date(u.at).toISOString():'unknown')];
+          if(labScan.error)lines.push('Scan error: '+labScan.error);
+          return html(res,200,'<section class="panel"><h1>Runner Logs</h1><pre>'+escapeHtml(lines.join('\n'))+'</pre><p>এখানে কেবল নিরাপদ status ও error code দেখানো হয়।</p><a class="button primary" href="/">Dashboard</a></section>');
+        }
         if(route==='/lab/scan-status'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({state:labScan.state}));}
         if(req.method!=='POST'||!localForm)return res.writeHead(403).end();
         if(labBusy())return html(res,409,'<h1>Browser-এ কাজ চলছে</h1><p>চলমান Scan বা Restart শেষ হলে আবার চেষ্টা করো।</p><a class="button" href="/">Dashboard</a>');
         if(route==='/lab/open'){
           await localOpenChrome();return redirect(res,labViewerPath(req,session));
+        }
+        if(route==='/lab/update'){
+          if(labUpdateStatus().state==='NOT_INSTALLED')return html(res,409,'<h1>Update ব্যবস্থা চালু নেই</h1><a href="/">Dashboard</a>');
+          if(adminViewerSockets.size||scopedViewerSockets.size||liveViewerSockets.size)return html(res,409,'<h1>Chrome-এর খোলা Control ট্যাব বন্ধ করো</h1><a href="/">Dashboard</a>');
+          writePrivateFile(labUpdateRequest,'UPDATE_RUNNER_V1\n');
+          switching=true;setTimeout(()=>restartDesktop(),500);
+          return labWaitPage(res,'Runner Update & Restart');
         }
         if(route==='/lab/restart'){
           disconnectAdmin();for(const socket of liveViewerSockets)socket.destroy();
