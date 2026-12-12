@@ -197,7 +197,10 @@ test('automatic entry excludes queued mutation targets and selected-service veri
  assert.ok(worker.includes('...(options.avoidProfiles||[])'));
  assert.ok(worker.includes('!excluded.has(name)&&!excluded.has(liveName(name))'));
  assert.ok(worker.includes('isPinned=>isPinned?recovery.allowProfile():recovery.allowUnlocked()'));
- const handoff=gateway.slice(gateway.indexOf("if(exclusiveMode==='crunchyroll'&&exclusiveRun&&!modeChanging)"),gateway.indexOf("console.log('CR_ACCOUNT_VERIFIED_AUTO_RESUMED')"));
+ const handoffStart=gateway.indexOf("if(((exclusiveMode==='crunchyroll'&&exclusiveRun)||(resetHold&&resetLoginId))&&!modeChanging)");
+ const handoffEnd=gateway.indexOf("console.log('CR_ACCOUNT_VERIFIED_AUTO_RESUMED')",handoffStart);
+ assert.ok(handoffStart>=0&&handoffEnd>handoffStart);
+ const handoff=gateway.slice(handoffStart,handoffEnd);
  assert.ok(handoff.includes("fs.rmSync(exclusiveFile,{force:true})"));
  assert.ok(handoff.includes("exclusiveMode='';exclusiveRun=false;resetHold=false"));
  assert.ok(!handoff.includes('drainChild'));
@@ -231,4 +234,23 @@ test('homepage missing login action falls back once to official first-party logi
  await enterLogin(page,{knownLogin:u=>u.origin==='https://sso.crunchyroll.com'&&u.pathname==='/login',verification:async()=>false,read:x=>x,delay:async ms=>{now+=ms},trace:x=>events.push(x)});
  assert.deepEqual(events,['CR_LOGIN_STEP_OPEN_HOME','https://www.crunchyroll.com/','CR_LOGIN_STEP_OFFICIAL_LOGIN','https://www.crunchyroll.com/login','CR_LOGIN_STEP_CONTEXT_READY']);
  }finally{Date.now=oldNow;}
+});
+
+test('normal-resource runner preserves complete identity checks without forced renderer recycling',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
+ const worker=read('scripts/crunchyroll-worker.js'),gateway=read('hosted-worker/gateway.js'),start=read('hosted-worker/start.js');
+ const from=worker.indexOf('async function scanWithNormalBrowser('),to=worker.indexOf('const failureCode',from);
+ assert.ok(from>=0&&to>from);
+ const scan=worker.slice(from,to);
+ assert.ok(scan.includes('recycledSnapshot(email,'));
+ assert.ok(scan.includes('confirmAccount(false,{autoSignIn:false'));
+ assert.ok(!scan.includes('.newPage('));
+ assert.ok(!worker.includes('route.abort()'));
+ assert.ok(!start.includes('--renderer-process-limit'));
+ assert.ok(!start.includes('--disk-cache-size='));
+ assert.ok(!gateway.includes('IDLE_MEMORY_RESTART'));
+ assert.ok(!gateway.includes('CR_IDLE_TABS_RETIRED'));
+ assert.ok(start.includes('redirectBrowserCaches(chromeDir'));
+ assert.ok(gateway.includes('WAITING_FOR_CHROME_STORAGE'));
 });
