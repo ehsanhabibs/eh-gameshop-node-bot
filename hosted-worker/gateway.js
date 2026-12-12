@@ -600,7 +600,19 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(/^SIGN_IN_ATTEMPT_FAILED [A-Z0-9_]{1,56}$/.test(line))crLoginError=line.split(' ')[1];
         if(line==='BROWSER_WORKER_READY'){crLoginStep='ACCOUNT_VERIFIED';crLoginError='';}
       }
-      if(line==='CHROME_TAB_CRASH_EVENT'){const mem=memoryPressure(fs.readFileSync);if(mem)console.warn('CHROME_CRASH_MEMORY',Math.round(mem.usage/1048576),Math.round(mem.limit/1048576),Math.round(mem.percent??0));}
+      // Forward only fixed diagnostic codes and counts, never page text or URLs.
+      if(/^(?:CR_PROFILE_SCAN_(?:STAGE|CRASH_STAGE) (?:OUTSIDE_SCAN|EMAIL_CHECK|MANAGE_OPEN|PICKER_OPEN|IDENTITY_[1-5]|FINAL_LIST|FINAL_EMAIL_CHECK|COMPLETE)|CR_PROFILE_SCAN_EMAIL_VERIFIED|CR_PROFILE_SCAN_PICKER_COUNT [1-5]|CR_PROFILE_SCAN_IDENTITY_READ [1-5] [1-5]|CR_PROFILE_SYNC_(?:STARTED|CRASH_RETRY)|CR_PROFILE_SYNC_ATTEMPT_FAILED [12] [A-Z0-9_]{1,60}|CR_PROFILE_SYNC_FINISHED (?:verified|[A-Z0-9_]{1,60})|CR_CDP_DIAGNOSTICS_(?:READY|UNAVAILABLE)|CR_CDP_TARGET_CRASH [a-zA-Z0-9_-]{1,48} -?\d{1,16})$/.test(line)){console.log(line);return;}
+      if(line==='CHROME_TAB_CRASH_EVENT'){
+        const mem=memoryPressure(fs.readFileSync);
+        if(mem)console.warn('CHROME_CRASH_MEMORY',Math.round(mem.usage/1048576),Math.round(mem.limit/1048576),Math.round(mem.percent??0));
+        try{
+          const values=Object.fromEntries(fs.readFileSync('/sys/fs/cgroup/memory.events','utf8').split('\n').map(l=>l.trim().split(/\s+/)).filter(([key,v])=>['max','oom','oom_kill','oom_group_kill'].includes(key)&&/^\d+$/.test(v)));
+          console.warn('CHROME_CRASH_CGROUP_EVENTS',JSON.stringify(values));
+        }catch{console.warn('CHROME_CRASH_CGROUP_EVENTS_UNAVAILABLE');}
+        for(const dir of ['/tmp','/dev/shm','/data']){
+          try{const stat=fs.statfsSync(dir);console.warn('CHROME_CRASH_FREE_MIB',dir,Math.floor(stat.bavail*stat.bsize/1048576));}catch{}
+        }
+      }
       if(line==='QUEUE_PRIORITY_TURN_FINISHED'){queueHadJob=false;retireCrPending=true;console.log('RUNNER_CRUNCHYROLL_TURN_FINISHED');return;}
       if (line === 'QUEUE_CHECK_OK' || line === 'QUEUE_JOB_CLAIMED') {
         const finished = queueHadJob && line === 'QUEUE_CHECK_OK';
