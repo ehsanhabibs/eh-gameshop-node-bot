@@ -99,7 +99,7 @@ const statusTone = v => /FAILED|WORKER_STOPPED|UNAVAILABLE/.test(v) ? 'bad' : /W
 
 function html(res, status, content) {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end('<!doctype html><html lang="bn"><head><title>EH Gameshop · Runner</title>' + styles + compactServiceCss + '</head><body><script>(()=>{try{const v=localStorage.getItem("eh-runner-theme");if(["classic","soft","hybrid"].includes(v))document.documentElement.dataset.runnerTheme=v;const c=localStorage.getItem("eh-runner-clock");document.documentElement.dataset.runnerClock=["rail","terminal","segmented","warm"].includes(c)?c:"rail"}catch{document.documentElement.dataset.runnerClock="rail"}})();</script><main class="shell"><header class="brand"><div class="mark">EH<img src="' + logoUrl + '" alt="EH Gameshop" referrerpolicy="no-referrer" onerror="this.remove()"></div><div class="brand-copy"><strong>EH Gameshop</strong><small>Browser &amp; Account Control Center</small></div><div class="bd-clock" title="Bangladesh time · Asia/Dhaka"><svg class="bd-flag" viewBox="0 0 30 20" width="29" height="20" aria-label="Bangladesh flag" role="img"><rect width="30" height="20" rx="1.5" fill="#006a4e"/><circle cx="13.5" cy="10" r="6.6" fill="#f42a41"/></svg><div class="bd-clock-copy"><time id="bd-time">'+escapeHtml(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Dhaka',hour:'2-digit',minute:'2-digit',hour12:true}).format(new Date()).toUpperCase())+'</time><span id="bd-date">'+escapeHtml(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Dhaka',day:'2-digit',month:'short',year:'numeric'}).format(new Date()))+'</span></div></div></header>' + content + '<footer>EH Gameshop · ISOLATED CODESPACES TEST COPY · No production queue</footer></main><script>(()=>{const t=document.getElementById("bd-time"),d=document.getElementById("bd-date");if(!t||!d)return;const tf=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit",hour12:true}),df=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"2-digit",month:"short",year:"numeric"});const tick=()=>{const now=new Date();t.textContent=tf.format(now).toUpperCase();d.textContent=df.format(now)};tick();setInterval(tick,1000);const clocks=document.getElementById("clock-options");if(clocks){const applyClock=v=>{if(!["rail","terminal","segmented","warm"].includes(v))return;document.documentElement.dataset.runnerClock=v;for(const b of clocks.querySelectorAll("button[data-clock]"))b.setAttribute("aria-pressed",String(b.dataset.clock===v))};applyClock(document.documentElement.dataset.runnerClock||"rail");clocks.addEventListener("click",e=>{const b=e.target.closest("button[data-clock]");if(!b||!clocks.contains(b))return;applyClock(b.dataset.clock);try{localStorage.setItem("eh-runner-clock",b.dataset.clock)}catch{}const menu=document.getElementById("appearance-menu");if(menu)menu.open=false})}const tabs=document.getElementById("runner-theme");if(tabs){const apply=v=>{if(!["classic","soft","hybrid"].includes(v))return;document.documentElement.dataset.runnerTheme=v;for(const b of tabs.querySelectorAll("button[data-theme]"))b.setAttribute("aria-pressed",String(b.dataset.theme===v))};apply(document.documentElement.dataset.runnerTheme||"classic");tabs.addEventListener("click",e=>{const b=e.target.closest("button[data-theme]");if(!b||!tabs.contains(b))return;apply(b.dataset.theme);try{localStorage.setItem("eh-runner-theme",b.dataset.theme)}catch{}const menu=document.getElementById("appearance-menu");if(menu)menu.open=false});document.addEventListener("click",e=>{const menu=document.getElementById("appearance-menu");if(menu&&menu.open&&!menu.contains(e.target))menu.open=false});document.addEventListener("keydown",e=>{if(e.key==="Escape"){const menu=document.getElementById("appearance-menu");if(menu&&menu.open){menu.open=false;menu.querySelector("summary").focus()}}})}})();</script></body></html>');
+  res.end('<!doctype html><html lang="bn"><head><title>EH Gameshop · Runner</title>' + styles + compactServiceCss + '</head><body><script>(()=>{try{const v=localStorage.getItem("eh-runner-theme");if(["classic","soft","hybrid"].includes(v))document.documentElement.dataset.runnerTheme=v;const c=localStorage.getItem("eh-runner-clock");document.documentElement.dataset.runnerClock=["rail","terminal","segmented","warm"].includes(c)?c:"rail"}catch{document.documentElement.dataset.runnerClock="rail"}})();</script><main class="shell"><header class="brand"><div class="mark">EH<img src="' + logoUrl + '" alt="EH Gameshop" referrerpolicy="no-referrer" onerror="this.remove()"></div><div class="brand-copy"><strong>EH Gameshop</strong><small>Browser &amp; Account Control Center</small></div><div class="bd-clock" title="Bangladesh time · Asia/Dhaka"><svg class="bd-flag" viewBox="0 0 30 20" width="29" height="20" aria-label="Bangladesh flag" role="img"><rect width="30" height="20" rx="1.5" fill="#006a4e"/><circle cx="13.5" cy="10" r="6.6" fill="#f42a41"/></svg><div class="bd-clock-copy"><time id="bd-time">'+escapeHtml(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Dhaka',hour:'2-digit',minute:'2-digit',hour12:true}).format(new Date()).toUpperCase())+'</time><span id="bd-date">'+escapeHtml(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Dhaka',day:'2-digit',month:'short',year:'numeric'}).format(new Date()))+'</span></div></div></header>' + content + '<footer>EH Gameshop · PRIVATE CODESPACES RUNNER · No production queue</footer></main><script>(()=>{const t=document.getElementById("bd-time"),d=document.getElementById("bd-date");if(!t||!d)return;const tf=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit",hour12:true}),df=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"2-digit",month:"short",year:"numeric"});const tick=()=>{const now=new Date();t.textContent=tf.format(now).toUpperCase();d.textContent=df.format(now)};tick();setInterval(tick,1000);const clocks=document.getElementById("clock-options");if(clocks){const applyClock=v=>{if(!["rail","terminal","segmented","warm"].includes(v))return;document.documentElement.dataset.runnerClock=v;for(const b of clocks.querySelectorAll("button[data-clock]"))b.setAttribute("aria-pressed",String(b.dataset.clock===v))};applyClock(document.documentElement.dataset.runnerClock||"rail");clocks.addEventListener("click",e=>{const b=e.target.closest("button[data-clock]");if(!b||!clocks.contains(b))return;applyClock(b.dataset.clock);try{localStorage.setItem("eh-runner-clock",b.dataset.clock)}catch{}const menu=document.getElementById("appearance-menu");if(menu)menu.open=false})}const tabs=document.getElementById("runner-theme");if(tabs){const apply=v=>{if(!["classic","soft","hybrid"].includes(v))return;document.documentElement.dataset.runnerTheme=v;for(const b of tabs.querySelectorAll("button[data-theme]"))b.setAttribute("aria-pressed",String(b.dataset.theme===v))};apply(document.documentElement.dataset.runnerTheme||"classic");tabs.addEventListener("click",e=>{const b=e.target.closest("button[data-theme]");if(!b||!tabs.contains(b))return;apply(b.dataset.theme);try{localStorage.setItem("eh-runner-theme",b.dataset.theme)}catch{}const menu=document.getElementById("appearance-menu");if(menu)menu.open=false});document.addEventListener("click",e=>{const menu=document.getElementById("appearance-menu");if(menu&&menu.open&&!menu.contains(e.target))menu.open=false});document.addEventListener("keydown",e=>{if(e.key==="Escape"){const menu=document.getElementById("appearance-menu");if(menu&&menu.open){menu.open=false;menu.querySelector("summary").focus()}}})}})();</script></body></html>');
 }
 
 function redirect(res, location = '/') {
@@ -875,6 +875,65 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     return {...access,expires:Date.now()+cookieLifetime*1000};
   }
 
+  const labAccountsFile=join(stateDir,'local-browser-accounts.json');
+  const validLabEmail=email=>typeof email==='string'&&email.length<=254&&/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email);
+  let labScan={state:'IDLE'},labScanChild=null;
+  function localAccounts(){
+    try{
+      const rows=JSON.parse(fs.readFileSync(labAccountsFile,'utf8'));
+      if(!Array.isArray(rows)||rows.length>100)throw Error('INVALID_LOCAL_ACCOUNTS');
+      return rows.filter(row=>validLabEmail(row.email)&&workerIdentity(row.key)?.email===row.email&&stockForKey(row.key)===stockId);
+    }catch(e){if(e.code==='ENOENT')return [];throw e;}
+  }
+  function localBaseAccess(){return JSON.parse(fs.readFileSync(join(stateDir,'lab-dashboard-access.json'),'utf8'));}
+  function labBusy(){return Boolean(labScanChild||switching||shuttingDown||modeChanging||worker||familyWorker||desktop()!=='DESKTOP_RUNNING');}
+  function labWaitPage(res,label){
+    return html(res,202,'<section class="panel"><h1>'+escapeHtml(label)+'</h1><p>Chrome session is restarting. Saved cookies are retained.</p><a class="button primary" href="/">Dashboard</a></section><script>setTimeout(()=>{setInterval(async()=>{try{const r=await fetch("/ready",{cache:"no-store"});if(r.ok)location.replace("/")}catch{}},2000)},2500)</script>');
+  }
+  function localDashboard(res){
+    const info=statusInfo();
+    const selected=workerIdentity(readSavedKey())?.email||'';
+    const rows=localAccounts(),selectedReal=rows.some(r=>r.email===selected);
+    const disabled=labBusy()?' disabled':'';
+    const accounts=rows.map(row=>'<form method="post" action="/lab/select"><input type="hidden" name="email" value="'+escapeHtml(row.email)+'"><button class="compact-action'+(row.email===selected?' success':'')+'"'+disabled+'>'+escapeHtml(row.email)+(row.email===selected?' · SELECTED':' · OPEN')+'</button></form>').join('');
+    const stat=(label,v)=>'<div class="fact"><span>'+label+'</span><strong>'+escapeHtml(v.main)+'</strong></div><small>'+escapeHtml(v.left)+' · '+escapeHtml(v.right)+'</small>';
+    const result=labScan.result?'<p><strong>'+escapeHtml(labScan.result.email)+'</strong> · '+labScan.result.profiles.length+'/5 profiles</p><ul>'+labScan.result.profiles.map(row=>'<li>'+escapeHtml(row.name)+(row.primary?' · Primary':'')+'</li>').join('')+'</ul>':labScan.error?'<p class="status" data-tone="warn">'+escapeHtml(labScan.error)+'</p>':'';
+    return html(res,200,'<section class="panel hero"><div class="eyebrow">RUNNER OVERVIEW</div><h1>'+glyph('bot')+' Automation Center</h1>'+badgeLab(info.desktop)+'<p class="muted">CODESPACES · Standalone Crunchyroll · Private browser</p><p>Telegram production queue disconnected.</p></section>'+
+      '<section class="panel engine-panel">'+engineHeading()+'<form method="post" action="/lab/open"><button class="success"'+disabled+'>'+glyph('monitor')+' OPEN CRUNCHYROLL BROWSER</button></form><a class="button primary" href="/viewer">'+glyph('monitor')+' OPEN CHROME DESKTOP</a><a class="button" href="/live-desktop" target="_blank" rel="noopener">'+glyph('monitor')+' LIVE DESKTOP · View only</a><small>Login, profile creation, rename and account management are available directly on the official site.</small></section>'+
+      '<section class="panel account-control-panel"><h2>Account Control</h2><div class="family-current"><small>Selected local browser</small><strong>'+escapeHtml(selectedReal?selected:'Default browser')+'</strong><small>Selection is not proof of login. Verify by Profile Sync.</small></div>'+accounts+'<form method="post" action="/lab/select"><label for="local-email">Add / select account</label><input id="local-email" name="email" type="email" maxlength="254" placeholder="Email address" required><button class="primary"'+disabled+'>'+glyph('swap')+' SELECT ACCOUNT</button></form><form method="post" action="/lab/select"><button name="base" value="1"'+disabled+'>Default browser</button></form><small>Separate browser sessions · No password stored in this dashboard</small></section>'+
+      '<section class="panel"><h2>Profile Sync · Local</h2><p>Open the correct account and select an unlocked profile first. Return to the dashboard before scanning. No Telegram stock update.</p><form method="post" action="/lab/scan"><label for="scan-email">Expected account email</label><input id="scan-email" name="email" type="email" required maxlength="254" value="'+escapeHtml(selectedReal?selected:'')+'"><label for="scan-profile">Unlocked profile name (optional)</label><input id="scan-profile" name="profile" maxlength="60" placeholder="Exact name"><button class="success"'+disabled+'>SCAN PROFILES</button></form><p id="lab-scan-state" role="status">'+escapeHtml(labScan.state)+'</p>'+result+(labScanChild?'<script>setInterval(async()=>{try{const r=await fetch("/lab/scan-status");if(r.ok&&(await r.json()).state!=="RUNNING")location.reload()}catch{}},2000)</script>':'')+'</section>'+
+      '<section class="panel memory-card"><h2>Memory &amp; storage</h2>'+stat('RAM',info.ramView)+stat('Storage',info.storageView)+'<a class="button" href="/storage-details">'+glyph('drive')+' Storage details</a><form method="post" action="/storage/cleanup"><button'+disabled+'>Clean inactive cache</button></form><form method="post" action="/lab/restart"><button class="warning"'+disabled+'>'+glyph('refresh')+' RESTART CHROME</button></form></section>'+
+      '<small>Keep Port 8080 Private. Real browser data stays in this Codespace; Railway sessions and orders are separate.</small>');
+  }
+  async function localOpenChrome(){
+    const base='http://127.0.0.1:'+chromeDebugPort;
+    const get=async(path,options={})=>{const result=await fetch(base+path,{...options,signal:AbortSignal.timeout(6000)});if(!result.ok)throw Error('CHROME_TAB_OPEN_FAILED');return result;};
+    const tabs=await (await get('/json/list')).json();
+    const old=tabs.find(t=>t.type==='page'&&/^[A-Za-z0-9_-]{1,128}$/.test(t.id)&&['https://www.crunchyroll.com','https://sso.crunchyroll.com'].includes(new URL(t.url).origin));
+    if(old)await get('/json/activate/'+old.id);
+    else await get('/json/new?'+encodeURIComponent(services.crunchyroll.url),{method:'PUT'});
+  }
+  function startLocalScan(email,profile){
+    labScan={state:'RUNNING'};
+    const child=spawn(process.execPath,['/app/hosted-worker/codespaces-local-scan.js',email,profile],{env:{PATH:process.env.PATH,HOME:home,LANG:'C.UTF-8'},stdio:['ignore','pipe','ignore']});
+    labScanChild=child;
+    let output='',finished=false;
+    child.stdout.on('data',chunk=>{output=(output+chunk.toString()).slice(-40000);});
+    const timer=setTimeout(()=>child.kill('SIGKILL'),180000);timer.unref?.();
+    const finish=(code)=>{
+      if(finished)return;finished=true;clearTimeout(timer);labScanChild=null;
+      const line=output.split('\n').findLast(x=>x.startsWith('LAB_SCAN_RESULT '));
+      try{
+        if(code!==0||!line)throw Error(output.match(/(?:^|\n)LAB_SCAN_ERROR ([A-Z0-9_]+)(?:\n|$)/)?.[1]||'SCAN_INCOMPLETE');
+        const data=JSON.parse(line.slice(16));
+        if(data.email!==email||!Array.isArray(data.profiles)||data.profiles.length<1||data.profiles.length>5||data.profiles.some(p=>typeof p.name!=='string'||typeof p.primary!=='boolean'))throw Error('SCAN_RESULT_INVALID');
+        labScan={state:'VERIFIED',result:data};
+        if(workerIdentity(readSavedKey())?.email===email)writePrivateFile(join(home,'crunchyroll-last-verified'),JSON.stringify({email,at:Date.now()}));
+      }catch(e){labScan={state:'REVIEW',error:/^[A-Z0-9_]+$/.test(e.message)?e.message:'SCAN_INCOMPLETE'};}
+    };
+    child.once('error',()=>finish(1));child.once('close',finish);
+  }
+
   async function desktopAccess(args) {
     const result = await fetch(botUrl + '/api/cr-worker/desktop-access', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
@@ -960,6 +1019,51 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         res.writeHead(401);
         return res.end('Open the dashboard and sign in.');
       }
+      if(privateLab&&route.startsWith('/lab/')){
+        if(!session.admin)return res.writeHead(403).end();
+        if(route==='/lab/scan-status'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({state:labScan.state}));}
+        if(req.method!=='POST'||!sameOrigin(req))return res.writeHead(403).end();
+        if(labBusy())return html(res,409,'<h1>Browser busy</h1><p>Finish the active scan or restart first.</p><a class="button" href="/">Dashboard</a>');
+        if(route==='/lab/open'){
+          await localOpenChrome();return redirect(res,desktopPath);
+        }
+        if(route==='/lab/restart'){
+          disconnectAdmin();for(const socket of liveViewerSockets)socket.destroy();
+          switching=true;setTimeout(()=>restartDesktop(),500);return labWaitPage(res,'Restarting Chrome');
+        }
+        const params=await body(req);
+        if(route==='/lab/select'){
+          const base=localBaseAccess(),email=(params.get('email')||'').trim().toLowerCase(),rows=localAccounts();
+          let key=base.key;
+          if(params.get('base')!=='1'){
+            if(!validLabEmail(email))return res.writeHead(400).end();
+            let row=rows.find(r=>r.email===email);
+            if(!row){
+              if(rows.length>=100)return html(res,409,'<h1>Account limit reached</h1><a href="/">Dashboard</a>');
+              row={email,key:'cr1.'+Buffer.from(stockId+':'+email).toString('base64url')+'.'+randomBytes(32).toString('base64url')};
+              rows.push(row);writePrivateFile(labAccountsFile,JSON.stringify(rows));
+            }
+            key=row.key;
+          }
+          if(!readSavedKey())writePrivateFile(keyFile,base.key);
+          if(workerIdentity(readSavedKey())?.email===workerIdentity(key)?.email)return redirect(res);
+          if(!switchAccount(stockId,key,true))return html(res,409,'<h1>Cannot switch browser yet</h1><a href="/">Dashboard</a>');
+          disconnectAdmin();for(const socket of liveViewerSockets)socket.destroy();
+          return labWaitPage(res,'Opening selected account');
+        }
+        if(route==='/lab/scan'){
+          const email=(params.get('email')||'').trim().toLowerCase(),profile=(params.get('profile')||'').trim();
+          if(!validLabEmail(email)||profile.length>60)return res.writeHead(400).end();
+          const current=workerIdentity(readSavedKey())?.email;
+          if(current&&current!==localBaseAccess().email&&localAccounts().some(row=>row.email===current)&&current!==email)return html(res,409,'<h1>Account selection mismatch</h1><a href="/">Dashboard</a>');
+          if(adminViewerSockets.size||scopedViewerSockets.size)return html(res,409,'<h1>Close the interactive Chrome tab before scanning</h1><a href="/">Dashboard</a>');
+          startLocalScan(email,profile);return redirect(res);
+        }
+        return res.writeHead(404).end();
+      }
+      if(privateLab&&route==='/'&&req.method==='GET')return localDashboard(res);
+      if(privateLab&&req.method==='POST'&&route!=='/storage/cleanup')return res.writeHead(403).end();
+      if(privateLab&&route==='/storage/cleanup'&&labBusy())return res.writeHead(409).end();
       if (route === '/status' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify(statusInfo(session.key)));
@@ -1382,7 +1486,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       liveViewerSockets.add(socket);socket.once('close',()=>liveViewerSockets.delete(socket));
       delete req.headers.cookie;req.url='/websockify';liveProxy.ws(req,socket,head);return;
     }
-    if (path !== '/websockify' || !session ||
+    if (path !== '/websockify' || !session || (privateLab&&labScanChild) ||
       (!session.admin && (exclusiveMode||modeChanging||familyBinding()?.stock === stockId)) ||
       !sameOrigin(req)) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -1746,6 +1850,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   server.on('close', () => { clearInterval(wakeTimer); clearTimeout(restart); worker?.kill('SIGTERM'); familyWorker?.kill('SIGTERM'); proxy.close(); });
   server.drainWorker = () => {
     shuttingDown = true;
+    if(labScanChild)labScanChild.kill('SIGTERM');
     clearTimeout(restart);
     stoppingWorker = Boolean(worker?.connected);
     return Promise.all([worker, familyWorker].filter(child => child?.connected).map(child => new Promise(resolve => {
