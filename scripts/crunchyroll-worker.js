@@ -445,6 +445,7 @@ function controller(page) {
     for(const name of names){const identity=await readTile(name);profiles.push({name,...identity});}
     const finalNames=await list();
     stopUnless(JSON.stringify([...names].sort())===JSON.stringify([...finalNames].sort())&&new Set(profiles.map(p=>p.route)).size===profiles.length&&profiles.filter(p=>p.primary).length===1,'INCOMPLETE_PROFILE_SNAPSHOT');
+    await showManage();
     stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
     return {email:expected,profiles};
   }
