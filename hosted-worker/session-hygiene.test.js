@@ -92,3 +92,16 @@ test('scan memory guard waits and resumes or fails closed under sustained pressu
  usage=850;now=0;
  await assert.rejects(createScanMemoryGuard({read,now:()=>now,wait:async ms=>{now+=ms;},maxWaitMs:3000})(),/SCAN_MEMORY_PRESSURE/);
 });
+
+test('recycled scan preserves all five identities and fails closed on changed account or roster',async()=>{
+ const {recycledSnapshot}=require('./cr-scan-memory');
+ const names=['One','Two','Three','Four','Five'],email='fixture@example.test';
+ const calls=[];
+ const reader=async(kind,name,index)=>{calls.push(kind);if(kind==='email')return email;if(kind==='list')return names;return {route:'/profiles/manage/id'+index,primary:index===1};};
+ const result=await recycledSnapshot(email,reader);
+ assert.equal(result.profiles.length,5);assert.equal(result.profiles[0].primary,true);
+ assert.deepEqual(calls,['email','list','identity','identity','identity','identity','identity','list','email']);
+ let lists=0;await assert.rejects(recycledSnapshot(email,async(k,n,i)=>k==='list'&&++lists===2?['One','Changed']:reader(k,n,i)),/INCOMPLETE_PROFILE_SNAPSHOT/);
+ let emails=0;await assert.rejects(recycledSnapshot(email,async(k,n,i)=>k==='email'&&++emails===2?'other@example.test':reader(k,n,i)),/ACCOUNT_EMAIL_MISMATCH/);
+ await assert.rejects(recycledSnapshot(email,async(k,n,i)=>k==='identity'?{route:'/profiles/manage/duplicate',primary:i===1}:reader(k,n,i)),/INCOMPLETE_PROFILE_SNAPSHOT/);
+});
