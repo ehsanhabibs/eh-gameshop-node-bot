@@ -4,6 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const { randomBytes, timingSafeEqual, createHash, createHmac } = require('node:crypto');
 const { spawn } = require('node:child_process');
+const os=require('node:os');
 const { createInterface } = require('node:readline');
 const { join } = require('node:path');
 const { createProxyServer } = require('http-proxy');
@@ -259,7 +260,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   function storageReady() {
     const before = storage();
     if (!before?.low) return true;
-    if (reclaimStorage && Date.now() - lastCleanup >= 60000) {
+    if (!privateLab && reclaimStorage && Date.now() - lastCleanup >= 60000) {
       lastCleanup = Date.now();
       try {
         reclaimStorage();
@@ -909,18 +910,22 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
   function localDashboard(req,res,session){
     const info=statusInfo();
+    // A Codespace may expose no finite cgroup limit. Show OS-visible memory
+    // as a separately labeled estimate, never as a container quota.
+    const vmTotal=os.totalmem()/1048576,vmFree=os.freemem()/1048576;
+    const ram=info.memory?info.ramView:capacityDisplay(vmTotal-vmFree,vmTotal,vmFree,100*vmFree/vmTotal);
     const selected=workerIdentity(readSavedKey())?.email||'';
     const rows=localAccounts(),selectedReal=rows.some(r=>r.email===selected);
     const disabled=labBusy()?' disabled':'';
     const accounts=rows.map(row=>'<form method="post" action="/lab/select"><input type="hidden" name="email" value="'+escapeHtml(row.email)+'"><button class="compact-action'+(row.email===selected?' success':'')+'"'+disabled+'>'+escapeHtml(row.email)+(row.email===selected?' · SELECTED':' · OPEN')+'</button></form>').join('');
     const stat=(label,v)=>'<div class="fact"><span>'+label+'</span><strong>'+escapeHtml(v.main)+'</strong></div><small>'+escapeHtml(v.left)+' · '+escapeHtml(v.right)+'</small>';
     const result=labScan.result?'<p><strong>'+escapeHtml(labScan.result.email)+'</strong> · '+labScan.result.profiles.length+'/5 profiles</p><ul>'+labScan.result.profiles.map(row=>'<li>'+escapeHtml(row.name)+(row.primary?' · Primary':'')+'</li>').join('')+'</ul>':labScan.error?'<p class="status" data-tone="warn">'+escapeHtml(labScan.error)+'</p>':'';
-    const content='<section class="panel hero"><div class="eyebrow">RUNNER OVERVIEW</div><h1>'+glyph('bot')+' Automation Center</h1>'+badgeLab(info.desktop)+'<p class="muted">CODESPACES · Standalone Crunchyroll · Private browser</p><p>Telegram production queue disconnected.</p></section>'+
-      '<section class="panel engine-panel">'+engineHeading()+'<form method="post" action="/lab/open"><button class="success"'+disabled+'>'+glyph('monitor')+' OPEN CRUNCHYROLL BROWSER</button></form><a class="button primary" href="/viewer">'+glyph('monitor')+' OPEN CHROME DESKTOP</a><a class="button" href="/live-desktop" target="_blank" rel="noopener">'+glyph('monitor')+' LIVE DESKTOP · View only</a><small>Login, profile creation, rename and account management are available directly on the official site.</small></section>'+
-      '<section class="panel account-control-panel"><h2>Account Control</h2><div class="family-current"><small>Selected local browser</small><strong>'+escapeHtml(selectedReal?selected:'Default browser')+'</strong><small>Selection is not proof of login. Verify by Profile Sync.</small></div>'+accounts+'<form method="post" action="/lab/select"><label for="local-email">Add / select account</label><input id="local-email" name="email" type="email" maxlength="254" placeholder="Email address" required><button class="primary"'+disabled+'>'+glyph('swap')+' SELECT ACCOUNT</button></form><form method="post" action="/lab/select"><button name="base" value="1"'+disabled+'>Default browser</button></form><small>Separate browser sessions · No password stored in this dashboard</small></section>'+
-      '<section class="panel"><h2>Profile Sync · Local</h2><p>Open the correct account and select an unlocked profile first. Return to the dashboard before scanning. No Telegram stock update.</p><form method="post" action="/lab/scan"><label for="scan-email">Expected account email</label><input id="scan-email" name="email" type="email" required maxlength="254" value="'+escapeHtml(selectedReal?selected:'')+'"><label for="scan-profile">Unlocked profile name (optional)</label><input id="scan-profile" name="profile" maxlength="60" placeholder="Exact name"><button class="success"'+disabled+'>SCAN PROFILES</button></form><p id="lab-scan-state" role="status">'+escapeHtml(labScan.state)+'</p>'+result+(labScanChild?'<script>setInterval(async()=>{try{const r=await fetch("/lab/scan-status");if(r.ok&&(await r.json()).state!=="RUNNING")location.reload()}catch{}},2000)</script>':'')+'</section>'+
-      '<section class="panel memory-card"><h2>Memory &amp; storage</h2>'+stat('RAM',info.ramView)+stat('Storage',info.storageView)+'<a class="button" href="/storage-details">'+glyph('drive')+' Storage details</a><form method="post" action="/storage/cleanup"><button'+disabled+'>Clean inactive cache</button></form><form method="post" action="/lab/restart"><button class="warning"'+disabled+'>'+glyph('refresh')+' RESTART CHROME</button></form></section>'+
-      '<small>Keep Port 8080 Private. Real browser data stays in this Codespace; Railway sessions and orders are separate.</small>';
+    const content='<section class="panel hero"><div class="eyebrow">RUNNER OVERVIEW</div><h1>'+glyph('bot')+' Automation Center</h1>'+badgeLab(info.desktop)+'<p class="muted">CODESPACES · Normal Chrome · Private Runner</p><p>Telegram-এর লাইভ অর্ডার Railway-তে চলছে। এখানে সরাসরি Account পরিচালনা করো।</p></section>'+
+      '<section class="panel engine-panel">'+engineHeading()+'<form method="post" action="/lab/open"><button class="success"'+disabled+'>'+glyph('monitor')+' OPEN CRUNCHYROLL BROWSER</button></form><a class="button primary" href="/viewer">'+glyph('monitor')+' OPEN CHROME DESKTOP</a><a class="button" href="/live-desktop" target="_blank" rel="noopener">'+glyph('monitor')+' LIVE DESKTOP · View only</a><small>সবুজ বাটন চাপলে Crunchyroll খুলবে। সেখানেই Login, Profile Add ও Rename করতে পারবে।</small></section>'+
+      '<section class="panel account-control-panel"><h2>Account Control</h2><div class="family-current"><small>নির্বাচিত Account</small><strong>'+escapeHtml(selectedReal?selected:'Default browser')+'</strong><small>Account নির্বাচন করার পর Login করো। Profile Sync দিয়ে যাচাই করো।</small></div>'+accounts+'<form method="post" action="/lab/select"><label for="local-email">Account যোগ / নির্বাচন</label><input id="local-email" name="email" type="email" maxlength="254" placeholder="Email address" required><button class="primary"'+disabled+'>'+glyph('swap')+' SELECT ACCOUNT</button></form><form method="post" action="/lab/select"><button name="base" value="1"'+disabled+'>Default browser</button></form><small>প্রতিটি Account-এর Browser Session আলাদা থাকবে।</small></section>'+
+      '<section class="panel"><h2>Profile Sync · Local</h2><p>সঠিক Account-এ Login করে PIN ছাড়া একটি Profile খুলে এখানে ফিরে Scan করো। ফলাফল শুধু এখানে দেখাবে।</p><form method="post" action="/lab/scan"><label for="scan-email">Account Email</label><input id="scan-email" name="email" type="email" required maxlength="254" value="'+escapeHtml(selectedReal?selected:'')+'"><label for="scan-profile">PIN ছাড়া Profile-এর নাম (প্রয়োজন হলে)</label><input id="scan-profile" name="profile" maxlength="60" placeholder="Exact name"><button class="success"'+disabled+'>SCAN PROFILES</button></form><p id="lab-scan-state" role="status">'+escapeHtml(labScan.state)+'</p>'+result+(labScanChild?'<script>setInterval(async()=>{try{const r=await fetch("/lab/scan-status");if(r.ok&&(await r.json()).state!=="RUNNING")location.reload()}catch{}},2000)</script>':'')+'</section>'+
+      '<section class="panel memory-card"><h2>Memory &amp; storage</h2>'+stat(info.memory?'RAM · Container':'RAM · VM (OS estimate)',ram)+stat('Storage',info.storageView)+'<a class="button" href="/storage-details">'+glyph('drive')+' Storage details</a><form method="post" action="/storage/cleanup"><button'+disabled+'>Clean inactive cache</button></form><form method="post" action="/lab/restart"><button class="warning"'+disabled+'>'+glyph('refresh')+' RESTART CHROME</button></form></section>'+
+      '<small>Port 8080 Private রাখো। Railway-এর Session ও Order আলাদা থাকবে।</small>';
     const field='<input type="hidden" name="lab_csrf" value="'+labProof(req,session,'form')+'">';
     return html(res,200,content.replace(/<form method="post" action="[^"<>]+">/g,form=>form+field));
   }
@@ -1051,7 +1056,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(!session.admin)return res.writeHead(403).end();
         if(route==='/lab/scan-status'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({state:labScan.state}));}
         if(req.method!=='POST'||!localForm)return res.writeHead(403).end();
-        if(labBusy())return html(res,409,'<h1>Browser busy</h1><p>Finish the active scan or restart first.</p><a class="button" href="/">Dashboard</a>');
+        if(labBusy())return html(res,409,'<h1>Browser-এ কাজ চলছে</h1><p>চলমান Scan বা Restart শেষ হলে আবার চেষ্টা করো।</p><a class="button" href="/">Dashboard</a>');
         if(route==='/lab/open'){
           await localOpenChrome();return redirect(res,labViewerPath(req,session));
         }
@@ -1084,8 +1089,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           const email=(params.get('email')||'').trim().toLowerCase(),profile=(params.get('profile')||'').trim();
           if(!validLabEmail(email)||profile.length>60)return res.writeHead(400).end();
           const current=workerIdentity(readSavedKey())?.email;
-          if(current&&localAccounts().some(row=>row.email===current)&&current!==email)return html(res,409,'<h1>Account selection mismatch</h1><a href="/">Dashboard</a>');
-          if(adminViewerSockets.size||scopedViewerSockets.size)return html(res,409,'<h1>Close the interactive Chrome tab before scanning</h1><a href="/">Dashboard</a>');
+          if(current&&localAccounts().some(row=>row.email===current)&&current!==email)return html(res,409,'<h1>নির্বাচিত Account-এর Email মিলছে না</h1><a href="/">Dashboard</a>');
+          if(adminViewerSockets.size||scopedViewerSockets.size)return html(res,409,'<h1>Scan করার আগে Chrome Control-এর ট্যাবটি বন্ধ করো</h1><a href="/">Dashboard</a>');
           startLocalScan(email,profile);return redirect(res);
         }
         return res.writeHead(404).end();
@@ -1112,7 +1117,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           if(familyWorker)familyMessage('focus');else startFamilyTab(true,true);
           return redirect(res,desktopPath);
         }
-        if(priorityActive()||handoffAt||modeChanging||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser busy</h1><p>চলমান কাজ শেষ হলে আবার Login চাপুন।</p><a class="button" href="/">Back</a>');
+        if(priorityActive()||handoffAt||modeChanging||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser-এ কাজ চলছে</h1><p>চলমান কাজ শেষ হলে আবার Login চাপুন।</p><a class="button" href="/">Back</a>');
         modeChanging=true;let timer;
         try{
           pendingFamilySetup=null;
@@ -1136,7 +1141,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         const params=await body(req),name=String(params.get('profileName')||'').trim();
         const prime=require('../scripts/prime-profile-name-worker');
         if(!prime.validName(name)||params.get('confirmAccount')!=='yes')return html(res,400,'<h1>Amazon Prime · Profile details required</h1><p>Enter a profile name and confirm the currently opened account.</p><a class="button" href="/">Back</a>');
-        if(exclusiveMode!=='prime'||exclusiveRun||modeChanging||worker||familyWorker||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||priorityActive()||handoffAt||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser busy</h1><p>Finish the current operation first.</p><a href="/#prime-controls">Back to Prime</a>');
+        if(exclusiveMode!=='prime'||exclusiveRun||modeChanging||worker||familyWorker||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||priorityActive()||handoffAt||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser-এ কাজ চলছে</h1><p>Finish the current operation first.</p><a href="/#prime-controls">Back to Prime</a>');
         modeChanging=true;
         let browser;
         try{
@@ -1846,6 +1851,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   // Observe separately from queue dispatch. Never restart a busy worker, login,
   // attached viewer, or manual/exclusive session. Persist cooldown across deploys.
   const memoryTimer=setInterval(()=>{
+    if(privateLab)return; // no automatic low-memory restart in normal desktop mode
     try{
       const mem=memoryPressure(fs.readFileSync);
       const idle=desktop()==='DESKTOP_RUNNING'&&!resetBlockReason()&&!checkingQueue&&!familyRouting&&!pendingLogin&&!restart&&!adminViewerSockets.size&&!liveViewerSockets.size&&!scopedViewerSockets.size&&!worker&&(!familyWorker||familyStatus==='WORKER_READY')&&!crDisplayJob&&!familyDisplayJob;
