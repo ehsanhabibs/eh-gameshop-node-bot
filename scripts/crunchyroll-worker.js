@@ -481,6 +481,7 @@ function controller(page) {
 
   async function profileSnapshot(expected){
     stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
+    console.log('CR_PROFILE_SCAN_EMAIL_VERIFIED');
     const list=async()=>{
       await showManage();
       await done.click();
@@ -492,7 +493,8 @@ function controller(page) {
       return names;
     };
     const names=await list(),profiles=[];
-    for(const name of names){const identity=await readTile(name);profiles.push({name,...identity});}
+    console.log('CR_PROFILE_SCAN_PICKER_COUNT',names.length);
+    for(const name of names){const identity=await readTile(name);profiles.push({name,...identity});console.log('CR_PROFILE_SCAN_IDENTITY_READ',profiles.length,names.length);}
     const finalNames=await list();
     stopUnless(JSON.stringify([...names].sort())===JSON.stringify([...finalNames].sort())&&new Set(profiles.map(p=>p.route)).size===profiles.length&&profiles.filter(p=>p.primary).length===1,'INCOMPLETE_PROFILE_SNAPSHOT');
     await showManage();
@@ -1715,21 +1717,42 @@ async function run() {
     if(hostedQueue)try{({check}=await post('membership-claim',{email}));}
     catch(error){if(error.message!=='WORKER_HTTP_404')throw error;}
     if(check){
-      console.log('CR_MEMBERSHIP_CHECK_STARTED');
+      const profileSync=check.kind==='profile-sync';
+      console.log(profileSync?'CR_PROFILE_SYNC_STARTED':'CR_MEMBERSHIP_CHECK_STARTED');
       let result;
-      try{result=check.kind==='profile-sync'?await session.profileSnapshot(email):await session.membershipInfo(email);}
-      catch(error){
-        console.warn('CR_MEMBERSHIP_CHECK_UNAVAILABLE',startupFailure(error));
-        if(check.kind==='profile-sync'){result={error:'INCOMPLETE_PROFILE_SNAPSHOT'};}
-        else {
-        if(session.hasCrashed()||chromeCrash(error)||error.message==='CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY')throw error;
-        // An unavailable result never guesses premium status.
-        stopUnless(await session.accountEmail()===email,'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
-        result=session.membershipWithObservedStatus(parseMembership(''));
+      if(profileSync){
+        // A profile scan is read-only. Retry once after a crashed renderer,
+        // from a fresh tab and a newly verified account. Never merge partial scans.
+        for(let attempt=0;attempt<2;attempt++){
+          try{
+            if(attempt){
+              console.log('CR_PROFILE_SYNC_CRASH_RETRY');
+              await recoverTab();
+              const verified=await confirmAccount(false,{autoSignIn:false,loginDeadline:Date.now()+20000});
+              stopUnless(verified===email,'ACCOUNT_EMAIL_MISMATCH');
+            }
+            result=await session.profileSnapshot(email);
+            break;
+          }catch(error){
+            const crashed=tabFailure(error);
+            const reason=crashed?'CHROME_TAB_CRASHED':failureCode(error,'INCOMPLETE_PROFILE_SNAPSHOT');
+            console.warn('CR_PROFILE_SYNC_ATTEMPT_FAILED',attempt+1,reason);
+            result={error:reason,attempts:attempt+1};
+            if(!crashed||attempt===1||draining)break;
+          }
+        }
+      }else{
+        try{result=await session.membershipInfo(email);}
+        catch(error){
+          console.warn('CR_MEMBERSHIP_CHECK_UNAVAILABLE',startupFailure(error));
+          if(session.hasCrashed()||chromeCrash(error)||error.message==='CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY')throw error;
+          // An unavailable result never guesses premium status.
+          stopUnless(await session.accountEmail()===email,'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
+          result=session.membershipWithObservedStatus(parseMembership(''));
         }
       }
       await post('membership-result',{...check,...result});
-      console.log('CR_MEMBERSHIP_CHECK_FINISHED');
+      console.log(profileSync?'CR_PROFILE_SYNC_FINISHED':'CR_MEMBERSHIP_CHECK_FINISHED',profileSync?(result.error||'verified'):'');
       claimOrJobInProgress=false;
       if(!ready){console.log('BROWSER_WORKER_READY');ready=true;}
       if(process.connected)process.send('cr-display-idle');
