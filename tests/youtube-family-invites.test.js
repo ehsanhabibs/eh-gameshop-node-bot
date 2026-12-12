@@ -57,7 +57,7 @@ test('family invites reserve five slots per manager and only complete verified o
   const next = (await post('claim', 'first@example.test')).job;
   assert.deepEqual(await post('result', 'first@example.test', { ...next, outcome: 'review', reason: 'RESULT_UNKNOWN' }), { state: 'review' });
   assert.equal(items[1].status, 'Pending Review');
-  assert.match(await command('/invitestatus'), /first@example.test · 5\/5/);
+  assert.match(await command('/invitestatus'), /first@example.test<\/code>[\s\S]*?5\/5/);
 });
 
 test('admin can arm exactly one existing sandbox order and status exposes worker and eligibility',async()=>{
@@ -405,4 +405,33 @@ test('dashboard registration defaults to five free slots and Google corrects man
  assert.equal(account.initialUsed,2);
  await post('claim',other,{supportsInspect:true,capacity:{free:5,emails:[]}});
  assert.equal(data.youtubeFamilyManagers.find(m=>m.email===other).initialUsed,0);
+});
+
+test('ready manager claims only never-attempted stale shared production jobs with verified capacity',async()=>{
+ const token='test-family-worker-token-for-regression',previous=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
+ process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const commands=new Map(),routes=new Map(),rich=[];
+ const now=Date.now(),old='offline@example.test',live='ready@example.test';
+ const make=(id,email)=>({id,type:'family',source:'reseller_telegram',status:'Pending Review',items:[{id:id+'-1',email,status:'Pending Review'}]});
+ const first=make('YT1001','first@example.test'),uncertain=make('YT1002','uncertain@example.test'),fresh=make('YT1003','fresh@example.test'),next=make('YT1004','next@example.test');
+ const data={youtubeRequests:[first,uncertain,fresh,next],youtubeFamilyManagers:[{email:old,initialUsed:0},{email:live,initialUsed:0}],youtubeFamilyInvites:[{id:'old-queue',manager:old,orderId:first.id,itemId:first.items[0].id,email:first.items[0].email,source:'manual',state:'queued',createdAt:now-120000,adminChatId:1},{id:'unknown',manager:old,orderId:uncertain.id,itemId:uncertain.items[0].id,email:uncertain.items[0].email,source:'manual',state:'review',claimedAt:now-120000,createdAt:now-240000,adminChatId:1},{id:'fresh-queue',manager:old,orderId:fresh.id,itemId:fresh.items[0].id,email:fresh.items[0].email,source:'manual',state:'queued',createdAt:now,adminChatId:1}]};
+ try{mount({data,save:async()=>{},requireAdmin:async()=>true,updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),action(){},telegram:{sendMessage:async()=>{},callApi:async(method,payload)=>{rich.push({method,payload});return {message_id:100,chat:{id:1}};}}}});}
+ finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
+ const post=async(route,manager,body={})=>{let result;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(x){result=x},sendStatus(x){result=x}});return result;};
+ const cmd=async(text)=>commands.get(text.split(' ')[0].slice(1))({from:{id:1},chat:{type:'private',id:1},message:{text},reply:async()=>{}});
+ assert.deepEqual(await post('claim',live),{job:null});
+ assert.equal(data.youtubeFamilyInvites[0].manager,old);
+ const result=await post('claim',live,{capacity:{free:5,emails:[]}});
+ assert.equal(result.job.id,'old-queue');
+ assert.equal(data.youtubeFamilyInvites[0].manager,live);
+ assert.equal(data.youtubeFamilyInvites[1].state,'review');
+ assert.equal(data.youtubeFamilyInvites[1].manager,old);
+ assert.equal(data.youtubeFamilyInvites[2].manager,old);
+ await cmd('/invite '+next.items[0].email);
+ assert.equal(data.youtubeFamilyInvites.at(-1).manager,live);
+ await cmd('/invitestatus YT1001');
+ const card=rich.find(x=>JSON.stringify(x.payload).includes('𝗜ɴᴠɪᴛᴇ ꜱᴛᴀᴛᴜꜱ'));
+ assert.equal(card.method,'sendRichMessage');
+ assert.match(JSON.stringify(card.payload),/YT1001/);
+ assert.doesNotMatch(JSON.stringify(card.payload),/YT1002/);
 });
