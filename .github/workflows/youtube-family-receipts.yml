@@ -1,0 +1,35 @@
+name: YouTube family receipts
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  receipts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check lib/youtube-family-invites.js
+      - name: Focused login receipt tests
+        run: node --test --test-name-pattern='login updates the original|explicit login receipts' tests/youtube-family-invites.test.js
+      - name: Compare full family suite against unchanged base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach /tmp/family-base "$BASE_SHA"
+          (cd /tmp/family-base && node --test tests/youtube-family-invites.test.js > /tmp/base.tap 2>&1) || true
+          node --test tests/youtube-family-invites.test.js > /tmp/head.tap 2>&1 || true
+          cat /tmp/base.tap
+          cat /tmp/head.tap
+          grep -E '^not ok [0-9]+ - ' /tmp/base.tap | sed -E 's/^not ok [0-9]+ - //' | sort > /tmp/base-failures || true
+          grep -E '^not ok [0-9]+ - ' /tmp/head.tap | sed -E 's/^not ok [0-9]+ - //' | sort > /tmp/head-failures || true
+          grep -q '^# tests ' /tmp/base.tap
+          grep -q '^# tests ' /tmp/head.tap
+          comm -13 /tmp/base-failures /tmp/head-failures > /tmp/new-failures
+          cat /tmp/new-failures
+          test ! -s /tmp/new-failures
