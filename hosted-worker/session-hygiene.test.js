@@ -48,3 +48,20 @@ test('first-launch cache redirection preserves login data',t=>{
  fs.writeFileSync(path.join(profile,'Cookies'),'fixture');fs.mkdirSync(path.join(profile,'Local Storage'));fs.mkdirSync(path.join(profile,'IndexedDB'));fs.mkdirSync(path.join(profile,'Service Worker'));
  redirectBrowserCaches(chrome,temporary);assert.equal(fs.readFileSync(path.join(profile,'Cookies'),'utf8'),'fixture');assert.ok(fs.existsSync(path.join(profile,'Local Storage')));assert.ok(fs.existsSync(path.join(profile,'IndexedDB')));assert.ok(fs.lstatSync(path.join(profile,'Service Worker','ScriptCache')).isSymbolicLink());
 });
+
+test('dashboard resume and service selection guard live account verification before draining',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'gateway.js'),'utf8');
+ const start=source.indexOf('  function activeCrLogin(){'),end=source.indexOf('  function canRefreshSignIn()',start);
+ assert.ok(start>=0&&end>start);
+ const check=new Function('worker','stoppingWorker','paused','resetLoginId','status',source.slice(start,end)+';return activeCrLogin();');
+ assert.equal(check({},false,false,'fresh-request','CONNECTING_TO_CHROME'),true);
+ assert.equal(check({},false,false,'','WAITING_FOR_CRUNCHYROLL_APPROVAL'),true);
+ assert.equal(check({},false,false,'','BROWSER_WORKER_READY'),false);
+ assert.equal(check(null,false,false,'old-request','STOPPED'),false);
+ for(const route of ['/service/login','/service/resume']){
+  const i=source.indexOf("route==='"+route+"'"),j=source.indexOf('drainChild()',i);
+  assert.ok(i>=0&&source.indexOf('if(activeCrLogin())',i)<j);
+ }
+ const i=source.indexOf("route==='/service/resume'");
+ assert.ok(source.indexOf('SERVICE_RESUME_AWAITING_VERIFIED_LOGIN',i)<source.indexOf('drainChild()',i));
+});
