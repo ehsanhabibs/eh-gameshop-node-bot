@@ -4,8 +4,6 @@
 const { chromium }=require('playwright');
 const {controller}=require('../scripts/crunchyroll-worker');
 const {recycledSnapshot}=require('./cr-scan-memory');
-const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const origin='https://www.crunchyroll.com';
 const expected=(process.argv[2]||'').trim().toLowerCase();
 const unlocked=(process.argv[3]||'').trim();
 (async()=>{
@@ -16,13 +14,11 @@ const unlocked=(process.argv[3]||'').trim();
  const context=contexts[0];
  let page;
  try{
+  page=await context.newPage();
+  page.setDefaultTimeout(12000);
+  const session=controller(page);
   const snapshot=await recycledSnapshot(expected,async(kind,name,index)=>{
-   if(page&&!page.isClosed())await page.close({runBeforeUnload:false});
-   page=await context.newPage();
-   page.setDefaultTimeout(12000);
-   await wait(900);
-   const session=controller(page);
-   return session.scanRead(kind,name,index,async()=>{
+   return session.normalScanRead(kind,name,index,async()=>{
     if(!unlocked||!await session.selectUnlockedProfile([unlocked]))throw Error('SELECT_UNLOCKED_PROFILE_MANUALLY');
     return session.accountEmail();
    });
