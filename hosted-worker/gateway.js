@@ -122,6 +122,20 @@ async function keyWorks(key, stockId, fetcher = fetch) {
   return response.ok && (await response.json()).job === null;
 }
 
+// Recovery is scoped to a fresh explicit manager request and current Stock.
+async function recoverFamilyKey({stockId,manager,requestId,bridge,familyToken,fetcher=fetch}){
+  if(bridge.length<32||familyToken.length<32)return {reason:'CREDENTIALS_UNAVAILABLE'};
+  const reply=await fetcher(botUrl+'/api/cr-worker/family-binding-recovery',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
+    headers:{'X-Cr-Profile-Bridge':bridge,Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},
+    body:JSON.stringify({stockId,manager,requestId})
+  });
+  if(!reply.ok)return {reason:'HTTP_'+reply.status};
+  const result=await reply.json();
+  if(result.stockId!==stockId||workerIdentity(result.key)?.stockId!==stockId)return {reason:'SCOPE_MISMATCH'};
+  return {key:result.key};
+}
+
 async function body(req) {
   let data = '';
   for await (const chunk of req) {
@@ -1419,8 +1433,21 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
        if(loginTarget&&(!manual||explicitLogin)&&((!real||real===loginTarget&&/^WAITING_FOR_(GOOGLE_SIGN_IN|MANAGER_VERIFICATION)$/.test(familyStatus))&&!priorityActive()||explicitLogin)){
         const binding=familyBinding(loginTarget);
         if(binding&&binding.stock!==stockId&&await keyWorks(binding.key,binding.stock))return switchAccount(binding.stock,binding.key);
-        const key=readSavedKey();
-        if(!key||!await keyWorks(key,stockId)){console.log('YOUTUBE_FAMILY_LOGIN_WAITING_FOR_RUNNER_BINDING');return false;}
+        let key=readSavedKey();
+         if(!key||!await keyWorks(key,stockId)){
+           if(!explicitLogin){console.log('YOUTUBE_FAMILY_LOGIN_WAITING_FOR_RUNNER_BINDING');return false;}
+           const recovered=await recoverFamilyKey({stockId,manager:loginTarget,requestId:loginRequest.id,bridge,familyToken});
+           if(!recovered.key){console.log('YOUTUBE_FAMILY_LOGIN_BINDING_RECOVERY_'+recovered.reason);return false;}
+           if(!await keyWorks(recovered.key,stockId)){console.log('YOUTUBE_FAMILY_LOGIN_BINDING_AUTH_FAILED');return false;}
+           if(familyBusy||switching||shuttingDown||modeChanging||worker&&queueHadJob||adminViewerSockets.size||scopedViewerSockets.size)return false;
+           const oldIdentity=workerIdentity(key),newIdentity=workerIdentity(recovered.key);
+           if(!oldIdentity||oldIdentity.email!==newIdentity.email){
+             console.log('YOUTUBE_FAMILY_LOGIN_BINDING_RESTORE_SWITCH');
+             return switchAccount(stockId,recovered.key);
+           }
+           writePrivateFile(keyFile,recovered.key);key=recovered.key;
+           console.log('YOUTUBE_FAMILY_LOGIN_BINDING_RESTORED');
+         }
         if(worker){if(!queueHadJob&&!stoppingWorker)drainChild();return true;}
         if(familyBusy||switching||shuttingDown||stoppingWorker||modeChanging)return false;
         // If a worker is already ready for this exact manager, its proof is

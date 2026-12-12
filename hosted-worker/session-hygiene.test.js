@@ -155,3 +155,27 @@ test('Google password submission waits for the official route and exact visible 
   assert.ok(bad.logs.includes('YOUTUBE_FAMILY_LOGIN_'+code));
  }
 });
+
+test('family binding recovery uses only explicit scoped request and rejects mismatched keys',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'gateway.js'),'utf8');
+ const start=source.indexOf('async function recoverFamilyKey('),end=source.indexOf('async function body(req)',start);
+ assert.ok(start>=0&&end>start);
+ const {workerIdentity}=require('./account-profile');
+ const recover=new Function('botUrl','workerIdentity',source.slice(start,end)+';return recoverFamilyKey;')('https://fixture.example.test',workerIdentity);
+ const stockId='STK-0003',manager='fixture@example.test',requestId='fixture-request',bridge='b'.repeat(32),familyToken='f'.repeat(32);
+ const args={stockId,manager,requestId,bridge,familyToken};
+ const fixtureKey=id=>'cr1.'+Buffer.from(id+':'+manager).toString('base64url')+'.'+'s'.repeat(43);
+ let calls=0;
+ const keyValue=fixtureKey(stockId);
+ const ok=await recover({...args,fetcher:async(url,options)=>{
+  calls++;assert.equal(new URL(url).pathname,'/api/cr-worker/family-binding-recovery');
+  assert.equal(options.headers.Authorization,'Bearer '+familyToken);
+  assert.equal(options.headers['X-Cr-Profile-Bridge'],bridge);
+  assert.deepEqual(JSON.parse(options.body),{stockId,manager,requestId});
+  return {ok:true,json:async()=>({stockId,key:keyValue})};
+ }});
+ assert.equal(ok.key,keyValue);
+ assert.equal((await recover({...args,bridge:'',fetcher:async()=>{calls++;}})).reason,'CREDENTIALS_UNAVAILABLE');assert.equal(calls,1);
+ assert.equal((await recover({...args,fetcher:async()=>({ok:false,status:403})})).reason,'HTTP_403');
+ assert.equal((await recover({...args,fetcher:async()=>({ok:true,json:async()=>({stockId,key:fixtureKey('STK-0004')})})})).reason,'SCOPE_MISMATCH');
+});
