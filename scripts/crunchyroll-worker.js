@@ -499,6 +499,22 @@ function controller(page) {
     return { route, primary: await count(deleteProfile) === 0 };
   }
 
+  // Normal desktop scan: retain a single work tab, allow ordinary assets.
+  // Keep the same exact-account, profile identity and completeness checks.
+  async function normalScanRead(kind,name,index,restoreAccount){
+    if(kind==='email'){
+      await page.goto(origin+'/account/email',{waitUntil:'domcontentloaded',timeout:20000});
+      return readScanEmail(accountEmail,restoreAccount);
+    }
+    if(kind==='identity')return readTile(name);
+    stopUnless(kind==='list','INCOMPLETE_PROFILE_SNAPSHOT');
+    await showManage();
+    await done.click();
+    await profilePicker.waitFor({timeout:8000});
+    const labels=page.locator('[data-t="profile-name"]').filter({visible:true});
+    await labels.first().waitFor({timeout:6000});
+    return (await labels.allTextContents()).map(n=>n.trim());
+  }
   async function scanRead(kind,name,index,restoreAccount){
     // Each read is executed on a fresh blank tab in the same Chrome context.
     const pattern='**/*';
@@ -1284,7 +1300,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, scanRead, membershipInfo, membershipWithObservedStatus, resubscribeNotice, enterPrimaryFromResubscribe,
+  return { accountEmail, scanRead, normalScanRead, membershipInfo, membershipWithObservedStatus, resubscribeNotice, enterPrimaryFromResubscribe,
     checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn,
     waitForProfile, requiresVerification, refreshSignIn, selectUnlockedProfile, captureBrowserView,
     selectPinnedProfile, selectRecoveryProfile, selectLivePrimary, hasCrashed: () => tabCrashed };
