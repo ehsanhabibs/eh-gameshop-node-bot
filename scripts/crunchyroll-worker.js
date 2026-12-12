@@ -429,6 +429,27 @@ function controller(page) {
     return { route, primary: await count(deleteProfile) === 0 };
   }
 
+  async function profileSnapshot(expected){
+    stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
+    const list=async()=>{
+      await showManage();
+      await done.click();
+      await profilePicker.waitFor({timeout:8000});
+      const labels=page.locator('[data-t="profile-name"]').filter({visible:true});
+      await labels.first().waitFor({timeout:6000});
+      const names=(await labels.allTextContents()).map(n=>n.trim());
+      stopUnless(names.length>=1&&names.length<=5&&names.every(Boolean)&&new Set(names).size===names.length,'INCOMPLETE_PROFILE_SNAPSHOT');
+      return names;
+    };
+    const names=await list(),profiles=[];
+    for(const name of names){const identity=await readTile(name);profiles.push({name,...identity});}
+    const finalNames=await list();
+    stopUnless(JSON.stringify([...names].sort())===JSON.stringify([...finalNames].sort())&&new Set(profiles.map(p=>p.route)).size===profiles.length&&profiles.filter(p=>p.primary).length===1,'INCOMPLETE_PROFILE_SNAPSHOT');
+    await showManage();
+    stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
+    return {email:expected,profiles};
+  }
+
   async function enterProfilePin(pin) {
     const dialog = page.getByRole('dialog').filter({ hasText: /\bpin\b/i, visible: true });
     const oneDialog = await dialog.count() === 1;
@@ -1179,7 +1200,7 @@ function controller(page) {
     }
   }
 
-  return { accountEmail, membershipInfo, membershipWithObservedStatus, resubscribeNotice, enterPrimaryFromResubscribe,
+  return { accountEmail, profileSnapshot, membershipInfo, membershipWithObservedStatus, resubscribeNotice, enterPrimaryFromResubscribe,
     checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn,
     waitForProfile, requiresVerification, refreshSignIn, selectUnlockedProfile, captureBrowserView,
     selectPinnedProfile, selectRecoveryProfile, hasCrashed: () => tabCrashed };
@@ -1617,13 +1638,16 @@ async function run() {
     if(check){
       console.log('CR_MEMBERSHIP_CHECK_STARTED');
       let result;
-      try{result=await session.membershipInfo(email);}
+      try{result=check.kind==='profile-sync'?await session.profileSnapshot(email):await session.membershipInfo(email);}
       catch(error){
         console.warn('CR_MEMBERSHIP_CHECK_UNAVAILABLE',startupFailure(error));
+        if(check.kind==='profile-sync'){result={error:'INCOMPLETE_PROFILE_SNAPSHOT'};}
+        else {
         if(session.hasCrashed()||chromeCrash(error)||error.message==='CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY')throw error;
         // An unavailable result never guesses premium status.
         stopUnless(await session.accountEmail()===email,'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
         result=session.membershipWithObservedStatus(parseMembership(''));
+        }
       }
       await post('membership-result',{...check,...result});
       console.log('CR_MEMBERSHIP_CHECK_FINISHED');
