@@ -517,8 +517,8 @@ function controller(page) {
       stopUnless(page.url()==='about:blank','SCAN_RECYCLE_NOT_BLANK');
       await page.goto(origin+(kind==='email'?'/account/email':manage),{waitUntil:'domcontentloaded',timeout:20000});
       await guard();
-      if(kind==='email')return accountEmail();
-      if(kind==='identity')return readTile(name);
+      if(kind==='email')return await accountEmail();
+      if(kind==='identity')return await readTile(name);
       stopUnless(kind==='list','INCOMPLETE_PROFILE_SNAPSHOT');
       await showManage();
       scanStep('PICKER_OPEN');await scanMemoryCheck();await done.click();
