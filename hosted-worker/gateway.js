@@ -670,6 +670,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     });
   }
 
+  function activeCrLogin(){
+    return Boolean(worker&&!stoppingWorker&&!paused&&(resetLoginId||
+      status==='CONNECTING_TO_CHROME'||status==='SIGNING_IN_TO_CRUNCHYROLL'||
+      status==='CHECKING_CRUNCHYROLL_SIGN_IN'||status==='RECOVERING_CHROME_TAB'||
+      status.startsWith('WAITING_FOR_CRUNCHYROLL_')));
+  }
   function canRefreshSignIn() {
     return Boolean(worker?.connected && !stoppingWorker && !paused && !switching && !shuttingDown &&
       ['WAITING_FOR_CRUNCHYROLL_APPROVAL', 'WAITING_FOR_CRUNCHYROLL_SIGN_IN'].includes(status));
@@ -908,6 +914,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
         const key=(await body(req)).get('service');
         if(!Object.hasOwn(services,key))return res.writeHead(400).end();
+        // A service tile is not permission to interrupt a pending account login.
+        if(activeCrLogin()){
+          console.log('SERVICE_LOGIN_DEFERRED_CR_VERIFY',stockId,key.toUpperCase());
+          return html(res,202,'<h1>Crunchyroll · Login in progress</h1><p>Automatic login and account verification are running. They will resume the queue automatically. No manual login is needed unless requested.</p><a class="button" href="/">Live status</a><a class="button" href="'+liveDesktopPath+'">Live desktop · View only</a>');
+        }
         // Preserve a selected manager's pending verification.
         if(key==='youtube'&&pendingFamilySetup&&exclusiveMode==='youtube'){
           if(modeChanging||switching||shuttingDown||familyBusy)return html(res,409,'<h1>Manager verification in progress</h1><a href="/">Back</a>');
@@ -959,6 +970,22 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
         if(pendingFamilySetup)return html(res,409,'<h1>Google login verification pending</h1><p>সঠিক Gmail দিয়ে Login করুন। যাচাই সফল হলে Auto Queue নিজেই চালু হবে।</p><a class="button" href="/">Back</a>');
         if(!exclusiveMode&&!resetHold)return redirect(res);
+        // Do not drain a login worker to check whether that login has finished.
+        if(activeCrLogin()){
+          console.log('SERVICE_RESUME_DEFERRED_CR_VERIFY',stockId);
+          return redirect(res);
+        }
+        if(resetHold&&!accountInventory('/data',{verifiedOnly:true}).accounts.length&&!verifiedFamilyBindings().length){
+          if(!worker&&!familyWorker&&!pendingFamilySetup&&!modeChanging&&!switching&&!shuttingDown&&!familyBusy&&!priorityActive()&&!handoffAt){
+            // Explicit Resume exits an inactive manual mode, but retains the
+            // reset hold. Only a fresh scoped login request can release it.
+            fs.rmSync(exclusiveFile,{force:true});fs.rmSync(familyWindowFile,{force:true});
+            exclusiveMode='';exclusiveRun=false;
+            void wakeForCommand();
+          }
+          console.log('SERVICE_RESUME_AWAITING_VERIFIED_LOGIN',stockId);
+          return redirect(res);
+        }
         if(modeChanging||switching||shuttingDown||familyBusy||(worker&&queueHadJob)||stoppingWorker)return html(res,409,'<h1>Finish current work first</h1><a class="button" href="/">Back</a>');
         modeChanging=true;let timer;
         try{
@@ -968,7 +995,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           if(familyWorker){drains.push(new Promise(resolve=>familyWorker.once('close',resolve)));familyMessage('drain');}
           const done=await Promise.race([Promise.all(drains).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),25000);})]);
           if(!done||worker||familyWorker)throw Error('DRAIN_TIMEOUT');
-          if(resetHold&&!accountInventory('/data',{verifiedOnly:true}).accounts.length&&!verifiedFamilyBindings().length)return html(res,409,'<h1>Login verification required</h1><p>আগে অন্তত একটি Account Login ও Verify করুন। তারপর Resume automatic queue চাপুন।</p><a class="button" href="/">Back</a>');
+          if(resetHold&&!accountInventory('/data',{verifiedOnly:true}).accounts.length&&!verifiedFamilyBindings().length)return redirect(res);
           fs.rmSync(familyWindowFile,{force:true});fs.rmSync(exclusiveFile,{force:true});fs.rmSync(resetHoldFile,{force:true});resetHold=false;exclusiveMode='';console.log('SERVICE_AUTO_QUEUE_RESUMED');
           return redirect(res);
         }catch{return html(res,503,'<h1>Queue still paused</h1><p>Worker is finishing. Try Resume again.</p><a class="button" href="/">Back</a>');}
