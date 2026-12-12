@@ -933,7 +933,7 @@ function controller(page) {
     try {
       await guard();
       stopUnless(!await needsProfile(), 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
-      stopUnless((verifiedEmail || await accountEmail()) === job.email, 'ACCOUNT_EMAIL_MISMATCH');
+      stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
       await emit('account');
       if (isRename(job.mode)) {
         stage = 'RENAME_PROFILES';
@@ -947,7 +947,7 @@ function controller(page) {
         const [name] = job.names;
         const oldName=target.oldName;
         stopUnless(typeof oldName==='string'&&oldName.length>0&&!job.roster.includes(oldName)&&!job.roster.includes(name), 'IMPORT_TARGET_INVALID');
-        for (const current of job.roster) stopUnless(await count(text(current)) === 1, 'OTHER_STOCK_PROFILE_MISMATCH');
+        // The verified account email identifies the account; unrelated profile names may change.
         if(oldName!==name)stopUnless(await count(text(name))===0,'NEW_NAME_ALREADY_EXISTS_ON_SITE');
         const existing = await readTile(oldName);
         stopUnless(existing.primary, 'IMPORT_TARGET_NOT_PRIMARY');
@@ -974,7 +974,7 @@ function controller(page) {
         }
         await showManage();
         stopUnless(await count(text(name)) === 1, 'IMPORT_TARGET_CHANGED');
-        for(const current of job.roster)stopUnless(await count(text(current))===1,'OTHER_STOCK_PROFILE_MISMATCH');
+
         await emit('adopted', target, name);
         await emit('verified');
         return { outcome: 'success', changes: [{ profileId: target.profileId, name, primary: true }] };
@@ -987,9 +987,7 @@ function controller(page) {
         if (job.targets[0].oldName) {
           const oldName = job.targets[0].oldName;
           stopUnless(await count(text(oldName)) === 0, 'STOCK_NAME_STILL_EXISTS_ON_SITE');
-          for (const current of job.roster) {
-            if (current !== oldName) stopUnless(await count(text(current)) === 1, 'OTHER_STOCK_PROFILE_MISMATCH');
-          }
+          // Only check the requested missing slot. Other profile names do not identify the account.
           await emit('roster');
         }
         for (const [index, target] of job.targets.entries()) {
