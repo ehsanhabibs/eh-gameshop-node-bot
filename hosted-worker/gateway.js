@@ -600,6 +600,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(/^SIGN_IN_ATTEMPT_FAILED [A-Z0-9_]{1,56}$/.test(line))crLoginError=line.split(' ')[1];
         if(line==='BROWSER_WORKER_READY'){crLoginStep='ACCOUNT_VERIFIED';crLoginError='';}
       }
+      if(line==='CHROME_TAB_CRASH_EVENT'){const mem=memoryPressure(fs.readFileSync);if(mem)console.warn('CHROME_CRASH_MEMORY',Math.round(mem.usage/1048576),Math.round(mem.limit/1048576),Math.round(mem.percent??0));}
       if(line==='QUEUE_PRIORITY_TURN_FINISHED'){queueHadJob=false;retireCrPending=true;console.log('RUNNER_CRUNCHYROLL_TURN_FINISHED');return;}
       if (line === 'QUEUE_CHECK_OK' || line === 'QUEUE_JOB_CLAIMED') {
         const finished = queueHadJob && line === 'QUEUE_CHECK_OK';
@@ -1136,7 +1137,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
           return html(res, 400, '<p>Crunchyroll-এর পুরো ইমেইল দাও।</p><a href="/">ফিরে যাও</a>');
         }
-        const access = await desktopAccess({ action: 'select', ticket: session.admin, email });
+        const access = await desktopAccess({ action: 'select', ticket: session.admin, email, prepare:true });
         if (access.error === 401) return login(res, 401);
         const nextStock = stockForKey(access.key || '');
         if (!nextStock) return html(res, 404, '<p>এই ইমেইলের সক্রিয় Crunchyroll Stock পাওয়া যায়নি।</p><a href="/">ফিরে যাও</a>');
@@ -1515,19 +1516,20 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }
     // A reset never dispatches old jobs. A fresh explicit admin login can
     // bootstrap one verified account without opening the manual dashboard.
-    if(resetHold&&!exclusiveMode){
-      if(checkingQueue||modeChanging||familySelecting||familyRouting||switching||shuttingDown||stoppingWorker||worker||familyWorker||familyBusy||pendingLogin||desktop()!=='DESKTOP_RUNNING'||!storageReady()||adminViewerSockets.size||scopedViewerSockets.size)return;
+    if(resetHold||exclusiveMode==='crunchyroll'&&!exclusiveRun){
+      if(checkingQueue||modeChanging||familySelecting||familyRouting||switching||shuttingDown||stoppingWorker||worker||familyWorker||familyBusy||pendingFamilySetup||pendingLogin||desktop()!=='DESKTOP_RUNNING'||!storageReady()||adminViewerSockets.size||scopedViewerSockets.size||(exclusiveMode&&exclusiveMode!=='crunchyroll'))return;
       checkingQueue=true;
       try{
         const generation=stopGeneration;
-        const next=await nextQueuedStock(Math.max(resetAt,deploymentCutoff),true);
-        if(!resetHold||generation!==stopGeneration||exclusiveMode||modeChanging||switching||shuttingDown||worker||familyWorker||pendingLogin||adminViewerSockets.size||scopedViewerSockets.size)return;
+        const next=await nextQueuedStock(Math.max(resetAt,deploymentCutoff,Date.now()-600000),true);
+        if(generation!==stopGeneration||(exclusiveMode&&exclusiveMode!=='crunchyroll')||modeChanging||switching||shuttingDown||worker||familyWorker||pendingLogin||adminViewerSockets.size||scopedViewerSockets.size)return;
         const login=next?.login;
         if(!login||login.explicit!==true||login.action!=='prepare'||typeof login.id!=='string'||login.id===resetLoginId||
           !Number.isSafeInteger(login.at)||login.at<=resetAt||Date.now()-login.at>600000||typeof next.key!=='string'||workerIdentity(next.key)?.stockId!==next.stockId)return;
+        if(exclusiveMode==='crunchyroll'){fs.rmSync(exclusiveFile,{force:true});exclusiveMode='';exclusiveRun=false;}
         if(next.stockId!==stockId){if(switchAccount(next.stockId,next.key))console.log('CR_RESET_LOGIN_SWITCH',next.stockId);return;}
         if(!await keyWorks(next.key,stockId))return;
-        if(!resetHold||generation!==stopGeneration||exclusiveMode||modeChanging||switching||shuttingDown||worker||familyWorker||pendingLogin||adminViewerSockets.size||scopedViewerSockets.size)return;
+        if(generation!==stopGeneration||exclusiveMode||modeChanging||switching||shuttingDown||worker||familyWorker||pendingLogin||adminViewerSockets.size||scopedViewerSockets.size)return;
         resetLoginId=login.id;
         fs.rmSync(pausedFile,{force:true});paused=false;
         writePrivateFile(selectedCrFile,'1\n');
