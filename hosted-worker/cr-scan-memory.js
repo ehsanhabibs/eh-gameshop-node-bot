@@ -12,7 +12,7 @@ function createScanMemoryGuard({read,wait,collect=async()=>{},now=Date.now,maxWa
   const start=now();let m=memoryPressure(read);
   if(!scanMemoryHigh(m))return;
   report('WAIT',mib(m.usage),mib(m.limit));
-  await collect().catch(()=>{});
+  await Promise.race([Promise.resolve().then(collect).catch(()=>{}),wait(2000)]);
   for(let tries=0;tries<20;tries++){
    m=memoryPressure(read);
    if(!scanMemoryHigh(m)){report('RESUME',m?mib(m.usage):0,m?mib(m.limit):0);return;}
