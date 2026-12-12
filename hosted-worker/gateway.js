@@ -848,8 +848,21 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function login(res, status = 200, message = '') {
-    html(res, status, '<h1>Chrome runner</h1><p>Codespaces LAB · Terminal-এ দেখানো private access link খোলো। Production Telegram সংযুক্ত নয়।</p>' +
+    html(res, status, '<h1>Chrome runner</h1><p>Codespaces LAB · Private dashboard এখনো প্রস্তুত নয়। 8080 Private Port থেকে আবার খোলো। Production Telegram সংযুক্ত নয়।</p>' +
       (message ? '<p role="alert">' + message + '</p>' : ''));
+  }
+
+  // Only the isolated fixture uses GitHub's PRIVATE port as its outer authentication.
+  async function openLabDashboard(req,res) {
+    const expected=process.env.EH_LAB_EXPECTED_HOST||'';
+    if(!expected||req.headers.host!==expected||botUrl!=='https://127.0.0.1:8443')return false;
+    let access;
+    try{access=JSON.parse(fs.readFileSync(join(stateDir,'lab-dashboard-access.json'),'utf8'));}
+    catch{return false;}
+    if(access.stockId!==stockId||typeof access.key!=='string'||stockForKey(access.key)!==stockId||typeof access.admin!=='string'||!access.admin)return false;
+    if(!await keyWorks(access.key,stockId))return false;
+    sessionCookie(res,saveSession(access.key,stockId,access.admin));
+    res.writeHead(303,{Location:'/'});res.end();return true;
   }
 
   async function desktopAccess(args) {
@@ -932,7 +945,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
 
       const session = readSession(req);
       if (!session) {
-        if (route === '/') return login(res);
+        if(route==='/'&&req.method==='GET'){
+          if(await openLabDashboard(req,res))return;
+          return login(res);
+        }
         res.writeHead(401);
         return res.end('Open the dashboard and sign in.');
       }
