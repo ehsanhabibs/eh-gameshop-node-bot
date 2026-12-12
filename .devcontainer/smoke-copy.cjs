@@ -12,7 +12,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('n
   http.get(base+'/',{headers:{host:'localhost:8080'}},res=>{let html='';res.on('data',c=>html+=c);res.on('end',()=>resolve({status:res.statusCode,html,cookie:res.headers['set-cookie']?.[0]}));}).on('error',reject);
  });
  assert.equal(access.status,200);assert.ok(access.cookie);assert.match(access.html,/OPEN CRUNCHYROLL BROWSER/);
- assert.match(access.html,/SELECT ACCOUNT/);assert.match(access.html,/SCAN PROFILES/);
+ assert.match(access.html,/SELECT ACCOUNT/);assert.match(access.html,/SCAN PROFILES/);assert.match(access.html,/UPDATE &amp; RESTART/);assert.match(access.html,/VIEW LOGS/);
  const cookie=access.cookie.split(';')[0];
  const dashboard=await fetch(base+'/',{headers:{cookie}});assert.equal(dashboard.status,200);assert.match(await dashboard.text(),/PRIVATE CODESPACES RUNNER/);
  const viewer=await fetch(base+'/viewer',{headers:{cookie},redirect:'manual'});assert.equal(viewer.status,303);assert.match(viewer.headers.get('location'),/autoconnect=1/);
@@ -37,6 +37,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('n
  assert.equal(await upgrade('websockify/'+'0'.repeat(64)),401);
  assert.equal(await upgrade(viewerPath,{'sec-fetch-site':'cross-site'}),401);
  assert.equal(await upgrade(viewerPath),101);
+ const logs=await fetch(base+'/lab/logs',{headers:{cookie}});assert.equal(logs.status,200);assert.match(await logs.text(),/Update: READY/);
+ const badUpdate=await fetch(base+'/lab/update',{method:'POST',headers:{cookie,origin:'http://localhost:8080'},body:new URLSearchParams({lab_csrf:'0'.repeat(64)}),redirect:'manual'});assert.equal(badUpdate.status,403);
  const status=await fetch(base+'/lab/scan-status',{headers:{cookie}});assert.deepEqual(await status.json(),{state:'IDLE'});
  const call=(path,body)=>fetch('https://127.0.0.1:8443/api/cr-worker/'+path,{method:'POST',headers:{Authorization:'Bearer '+cfg.key,'Content-Type':'application/json'},body:JSON.stringify(body)});
  const claim=await call('claim',{email:cfg.email});assert.deepEqual(await claim.json(),{job:null});
