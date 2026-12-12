@@ -6,7 +6,6 @@ const { hostname, tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
-const { resetChromeTabs } = require('./chrome-tabs');
 const { browserStorage, clearBrowserCaches, redirectBrowserCaches } = require('./chrome-storage');
 
 const chromeDebugPort = 9222;
@@ -147,14 +146,14 @@ async function main() {
   try { redirectBrowserCaches(chromeDir, process.env.XDG_CACHE_HOME); }
   catch (error) { console.warn('CHROME_TEMP_CACHE_FAILED', error.code || error.name); }
   const chromeArgs = [
-    '--user-data-dir=' + chromeDir, '--disk-cache-dir=' + join(process.env.XDG_CACHE_HOME, 'http'), '--disk-cache-size=16777216',
+    '--user-data-dir=' + chromeDir, '--disk-cache-dir=' + join(process.env.XDG_CACHE_HOME, 'http'),
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + chromeDebugPort,
     '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-    '--disable-extensions', '--disable-component-update', '--disable-background-networking', '--disable-sync', '--renderer-process-limit=3',
+    '--disable-extensions', '--disable-sync',
     '--start-maximized', '--force-device-scale-factor=0.9', '--hide-crash-restore-bubble'
   ];
-  // A fresh tab, not the previous collection of potentially crashed tabs.
-  // The persistent Chrome profile still holds account cookies and login sessions.
+  // Keep the persistent profile and normal Chrome tab behavior.
+  // Disposable caches remain on temporary disk to protect the small login volume.
   chromeArgs.push('about:blank');
   if (process.env.CHROME_NO_SANDBOX === '1') chromeArgs.unshift('--no-sandbox');
   if (process.env.CHROME_SANDBOX_MODE === 'userns') chromeArgs.unshift('--disable-setuid-sandbox');
@@ -168,12 +167,6 @@ async function main() {
       const version = response.ok && await response.json();
       if (version?.webSocketDebuggerUrl && version.Browser) {
         if (/^[A-Za-z0-9./ -]{1,100}$/.test(version.Browser)) console.log('CHROME_RUNTIME_VERSION', version.Browser);
-        try {
-          const tabs = await resetChromeTabs(chromeDebugPort);
-          console.log('CHROME_TAB_RESET', 'closed=' + tabs.closed, 'remaining=' + tabs.remaining);
-        } catch (error) {
-          console.warn('CHROME_TAB_RESET_FAILED', /^[A-Z_]+$/.test(error.message || '') ? error.message : 'CDP_ERROR');
-        }
         desktopStatus = 'DESKTOP_RUNNING';
         return;
       }

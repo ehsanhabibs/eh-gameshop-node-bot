@@ -74,9 +74,8 @@ async function openServiceTab(port,key,request=fetch){
   return tab.id;
 }
 const { profileStorageUsage } = require('./chrome-storage');
-const { retireCrunchyrollTabs } = require('./chrome-tabs');
 const { passwordForManager } = require('./google-login');
-const { memoryPressure,createIdleMemoryGuard } = require('./memory-guard');
+const { memoryPressure } = require('./memory-guard');
 // Read Linux container cgroup counters (not host-wide free memory).
 function runtimeMemory(read=fs.readFileSync){
   const value=path=>Number(String(read(path,'utf8')).trim());
@@ -248,12 +247,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let checkingQueue = false;
   let stopGeneration = 0;
   let lastCleanup = 0;
-  let retireCrPending=false;
   let handledLogin = '';
-  const idleMemoryGuard=createIdleMemoryGuard({threshold:90,idleMs:60000,cooldownMs:300000});
-  const memoryResetStamp=join(stateDir,'last-idle-memory-reset');
-  let lastMemoryReset=0;
-  try{lastMemoryReset=Number(fs.readFileSync(memoryResetStamp,'utf8'))||0;}catch{}
 
   function storageReady() {
     const before = storage();
@@ -629,7 +623,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           try{const stat=fs.statfsSync(dir);console.warn('CHROME_CRASH_FREE_MIB',dir,Math.floor(stat.bavail*stat.bsize/1048576));}catch{}
         }
       }
-      if(line==='QUEUE_PRIORITY_TURN_FINISHED'){queueHadJob=false;retireCrPending=true;console.log('RUNNER_CRUNCHYROLL_TURN_FINISHED');return;}
+      if(line==='QUEUE_PRIORITY_TURN_FINISHED'){queueHadJob=false;console.log('RUNNER_CRUNCHYROLL_TURN_FINISHED');return;}
       if (line === 'QUEUE_CHECK_OK' || line === 'QUEUE_JOB_CLAIMED') {
         const finished = queueHadJob && line === 'QUEUE_CHECK_OK';
         lastQueueCheck = Date.now();
@@ -1614,17 +1608,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
        switching||shuttingDown||stoppingWorker||desktop()!=='DESKTOP_RUNNING'||!storageReady())return;
     checkingQueue=true;
     try{
-      const canRetire=()=>!worker&&!familyWorker&&!familyBusy&&!crDisplayJob&&!familyDisplayJob&&!resetHold&&!exclusiveMode&&!modeChanging&&!switching&&!shuttingDown&&!familySelecting&&!familyRouting&&!pendingLogin&&!familyWindowOpen()&&!priorityActive()&&!adminViewerSockets.size&&!liveViewerSockets.size&&!scopedViewerSockets.size;
-      if(retireCrPending&&canRetire()){
-        try{
-          const result=await retireCrunchyrollTabs(chromeDebugPort,{canRetire});
-          if(!result.deferred){retireCrPending=false;console.log('CR_IDLE_TABS_RETIRED',result.closed);}
-          if(!result.deferred&&canRetire()&&reclaimStorage&&Date.now()-lastCleanup>=60000){
-            lastCleanup=Date.now();const before=storage();reclaimStorage();const after=storage();
-            if(before&&after)console.log('CHROME_IDLE_CACHE_CLEANUP',before.freeMiB,after.freeMiB,after.totalMiB);
-          }
-        }catch(e){retireCrPending=false;console.warn('CR_IDLE_TAB_CLEANUP_FAILED',e.code||e.name);}
-      }
       if(await routeFamilyManager())return;
       if(exclusiveMode||modeChanging||familySelecting||familyRouting||switching||shuttingDown)return;
       if(familyWindowOpen()){
@@ -1674,19 +1657,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }catch(error){if(error.code!=='ENOENT')console.warn('Queue wake check failed:',error.code||error.name);}
     finally{checkingQueue=false;}
   }
-  // Observe separately from queue dispatch. Never restart a busy worker, login,
-  // attached viewer, or manual/exclusive session. Persist cooldown across deploys.
-  const memoryTimer=setInterval(()=>{
-    try{
-      const mem=memoryPressure(fs.readFileSync);
-      const idle=desktop()==='DESKTOP_RUNNING'&&!resetBlockReason()&&!checkingQueue&&!familyRouting&&!pendingLogin&&!restart&&!adminViewerSockets.size&&!liveViewerSockets.size&&!scopedViewerSockets.size&&!worker&&(!familyWorker||familyStatus==='WORKER_READY')&&!crDisplayJob&&!familyDisplayJob;
-      if(!idleMemoryGuard({now:Date.now(),pressure:mem?.percent,idle,lastRestart:lastMemoryReset}))return;
-      lastMemoryReset=Date.now();
-      writePrivateFile(memoryResetStamp,String(lastMemoryReset));
-      if(resetDesktopTabs(false))console.log('IDLE_MEMORY_RESTART',Math.round(mem.percent));
-    }catch(error){console.warn('IDLE_MEMORY_GUARD_FAILED',error.code||error.name);}
-  },15000);
-  memoryTimer.unref();
   const wakeTimer = setInterval(wakeForCommand, 5000);
   wakeTimer.unref();
 
