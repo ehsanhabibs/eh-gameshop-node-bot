@@ -1386,7 +1386,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     familyRouting=true;familyRouteCheckAt=Date.now();
     try{
       const boundManagers=verifiedFamilyBindings();
-      const response=await fetch(botUrl+'/api/youtube-family/routing',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager,boundManagers})});
+      const response=await fetch(botUrl+'/api/youtube-family/routing',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager,boundManagers,loginDeploymentCutoff:deploymentCutoff||undefined})});
       if(!response.ok){console.warn('YOUTUBE_FAMILY_ROUTING_HTTP_'+response.status);return false;}
       const route=await response.json();
       for(const m of route.productionManagers||[])familyKinds.set(m,m===primaryFamilyManager?'PRIMARY':'FAMILY MANAGER');
@@ -1414,11 +1414,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const loginRequest=(route.loginManagers||[]).find(r=>r&&typeof r.email==='string'&&typeof r.id==='string'&&/^[a-f0-9-]{36}$/.test(r.id));
       const restore=(route.restoreManagers||[]).find(m=>typeof m==='string'&&!boundManagers.includes(m)&&!recentLoginAttempt(m));
       const loginTarget=loginRequest?.email||restore;
-      if(!manual&&(!real||real===loginTarget&&/^WAITING_FOR_(GOOGLE_SIGN_IN|MANAGER_VERIFICATION)$/.test(familyStatus))&&!priorityActive()&&loginTarget){
+      // Explicit admin login may precede queued work, never an active mutation or connected manual viewer.
+       const explicitLogin=loginRequest?.explicit===true&&!familyBusy&&!crDisplayJob&&!familyDisplayJob&&!adminViewerSockets.size&&!scopedViewerSockets.size;
+       if(loginTarget&&(!manual||explicitLogin)&&((!real||real===loginTarget&&/^WAITING_FOR_(GOOGLE_SIGN_IN|MANAGER_VERIFICATION)$/.test(familyStatus))&&!priorityActive()||explicitLogin)){
         const binding=familyBinding(loginTarget);
         if(binding&&binding.stock!==stockId&&await keyWorks(binding.key,binding.stock))return switchAccount(binding.stock,binding.key);
         const key=readSavedKey();
-        if(!key||!await keyWorks(key,stockId))return false;
+        if(!key||!await keyWorks(key,stockId)){console.log('YOUTUBE_FAMILY_LOGIN_WAITING_FOR_RUNNER_BINDING');return false;}
         if(worker){if(!queueHadJob&&!stoppingWorker)drainChild();return true;}
         if(familyBusy||switching||shuttingDown||stoppingWorker||modeChanging)return false;
         // If a worker is already ready for this exact manager, its proof is
@@ -1437,7 +1439,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve(false),30000);});
             familyMessage('drain');const done=await Promise.race([closed,timeout]);clearTimeout(timer);if(!done||familyWorker)return false;
           }
-          if(shuttingDown||switching||worker||familyBusy||modeChanging)return false;
+          if(shuttingDown||switching||worker||familyBusy||modeChanging||explicitLogin&&(adminViewerSockets.size||scopedViewerSockets.size))return false;
+           if(explicitLogin){fs.rmSync(priorityFile,{force:true});handoffAt=0;priorityNotice='';}
           writePrivateFile(familySelectionFile,loginTarget);writePrivateFile(familyActiveFile,loginTarget);
           writePrivateFile(exclusiveFile,'youtube\n');writePrivateFile(familyWindowFile,'smart:'+Date.now());
           familyManager=familyPreferred=loginTarget;familyStatus='DISCONNECTED';familyStartedAt=0;familyCheckAt=0;familyTabOpen=false;
