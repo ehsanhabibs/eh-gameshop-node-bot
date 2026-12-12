@@ -434,11 +434,42 @@ test('ready manager claims only never-attempted stale shared production jobs wit
  assert.equal(card.method,'sendRichMessage');
  assert.match(JSON.stringify(card.payload),/YT1001/);
  const blocks=card.payload.rich_message.blocks;
- assert.ok(JSON.stringify(blocks).includes('🟢 ʟɪᴠᴇ ᴜᴘᴅᴀᴛᴇ'));
- assert.match(JSON.stringify(blocks),/☑ ☑ ☐ ☐ ☐/);
+ assert.ok(JSON.stringify(blocks).includes('· ʟɪᴠᴇ ᴜᴘᴅᴀᴛᴇ'));
+ assert.match(JSON.stringify(blocks),/☑\uFE0E ☑\uFE0E ☐ ☐ ☐/);
  const copy=blocks.flatMap(b=>b.cells||[]).flat().flatMap(c=>Array.isArray(c.text)?c.text:[]).find(t=>t?.button?.copy_text);
  assert.equal(copy.button.copy_text.text,'YT1001');
  assert.equal(blocks.at(-1).cells[0][0].align,'center');
  assert.ok(blocks.filter(b=>b.type==='table').every(b=>b.is_compact===true));
  assert.doesNotMatch(JSON.stringify(card.payload),/YT1002/);
+});
+
+test('login updates the original rich card and status refresh never sends a second card',async()=>{
+ const token='test-family-worker-token-for-regression',previous=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
+ process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const commands=new Map(),routes=new Map(),actions=new Map(),calls=[],alerts=[];
+ const email='manager@example.test',data={youtubeRequests:[],youtubeFamilyManagers:[{email,initialUsed:0}]};
+ let rejectEdit=false;
+ try{mount({data,save:async()=>{},requireAdmin:async()=>true,updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),action:(n,h)=>actions.set(n,h),telegram:{sendMessage:async()=>{throw Error('unexpected fallback')},callApi:async(method,payload)=>{calls.push({method,payload});if(rejectEdit&&method==='editMessageText')throw Error("400 message can't be edited");return {message_id:42,chat:{id:1}};}}}});}
+ finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
+ const base={from:{id:1},chat:{id:1,type:'private'},reply:async()=>{throw Error('unexpected reply')}};
+ const cmd=async(text)=>commands.get(text.split(' ')[0].slice(1))({...base,message:{text}});
+ const post=async(route,body)=>{let result;await routes.get('/api/youtube-family/'+route)({body:{manager:email,...body},get:()=> 'Bearer '+token},{set(){},json(x){result=x},sendStatus(x){result=x}});return result;};
+ await cmd('/ytlink '+email);
+ const req=data.youtubeFamilyManagers[0].loginRequest;
+ assert.equal(req.messageId,42);
+ assert.equal(calls[0].method,'sendRichMessage');
+ assert.equal((await post('login-result',{id:req.id,state:'verified'})).ok,true);
+ assert.equal(calls[1].method,'editMessageText');
+ assert.equal(calls[1].payload.message_id,42);
+ assert.match(JSON.stringify(calls[1].payload),/ᴠᴇʀɪꜰɪᴇᴅ/);
+ await cmd('/invitestatus');
+ const card=calls.at(-1),buttons=card.payload.rich_message.blocks.filter(b=>b.type==='buttons').flatMap(b=>b.buttons);
+ const refresh=buttons.find(b=>b.text.includes('ʀᴇꜰʀᴇꜱʜ'));
+ const click=async()=>{const match=refresh.callback_data.match(/^yfp:([a-f0-9-]{36})$/);const handler=[...actions.entries()].find(([key])=>key instanceof RegExp&&key.test(refresh.callback_data))[1];await handler({...base,match,callbackQuery:{message:{message_id:42}},answerCbQuery:async(...args)=>alerts.push(args)});};
+ await click();
+ assert.equal(calls.at(-1).method,'editMessageText');
+ assert.equal(calls.at(-1).payload.message_id,42);
+ rejectEdit=true;await click();
+ assert.equal(calls.filter(c=>c.method==='sendRichMessage').length,2);
+ assert.equal(alerts.at(-1)[1].show_alert,true);
 });
