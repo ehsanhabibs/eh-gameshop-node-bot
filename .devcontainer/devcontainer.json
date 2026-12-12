@@ -33,7 +33,7 @@
     },
     "8080": {
       "label": "EH Railway Runner - PRIVATE LAB",
-      "onAutoForward": "notify",
+      "onAutoForward": "openBrowser",
       "visibility": "private"
     },
     "8443": {
