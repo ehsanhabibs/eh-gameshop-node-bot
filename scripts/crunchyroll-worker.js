@@ -707,7 +707,6 @@ function controller(page) {
         // The picker headline varies across locales and UI versions; the unique add control is the gate.
         await add.or(profilePicker).first().waitFor({timeout:8000});
         await guard();
-        if(await count(add)===0&&await count(profilePicker))throw Error('NO_FREE_CRUNCHYROLL_PROFILE_SLOT');
         await add.first().waitFor({timeout:8000});
         stopUnless(await count(add)===1,'ADD_PROFILE_CONTROL_AMBIGUOUS');
         await add.click();
