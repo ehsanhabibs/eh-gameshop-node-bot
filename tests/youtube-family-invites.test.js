@@ -433,5 +433,12 @@ test('ready manager claims only never-attempted stale shared production jobs wit
  const card=rich.find(x=>JSON.stringify(x.payload).includes('𝗜ɴᴠɪᴛᴇ ꜱᴛᴀᴛᴜꜱ'));
  assert.equal(card.method,'sendRichMessage');
  assert.match(JSON.stringify(card.payload),/YT1001/);
+ const blocks=card.payload.rich_message.blocks;
+ assert.ok(JSON.stringify(blocks).includes('🟢 ʟɪᴠᴇ ᴜᴘᴅᴀᴛᴇ'));
+ assert.match(JSON.stringify(blocks),/☑ ☑ ☐ ☐ ☐/);
+ const copy=blocks.flatMap(b=>b.cells||[]).flat().flatMap(c=>Array.isArray(c.text)?c.text:[]).find(t=>t?.button?.copy_text);
+ assert.equal(copy.button.copy_text.text,'YT1001');
+ assert.equal(blocks.at(-1).cells[0][0].align,'center');
+ assert.ok(blocks.filter(b=>b.type==='table').every(b=>b.is_compact===true));
  assert.doesNotMatch(JSON.stringify(card.payload),/YT1002/);
 });
