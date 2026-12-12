@@ -23,7 +23,7 @@ for name in browser-reset-completed-nonce exclusive-service-mode; do
   if [ -f "$file" ] && [ ! -L "$file" ]; then chown desktop:desktop "$file"; fi
 done
 # Cache maintenance continues under the unprivileged Chrome user.
-env -u EH_BROWSER_RESET_NONCE gosu desktop node /app/hosted-worker/chrome-storage.js /data
+# Normal Codespaces startup: no automatic cache purge.
 selection_key=
 if [ -s "$CRUNCHYROLL_RUNNER_STATE_DIR/selection" ]; then
   {
