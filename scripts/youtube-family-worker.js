@@ -998,7 +998,7 @@ async function main() {
       if (new URL(page.url()).origin === auth) {
         if(autoLoginPassword){
           const password=autoLoginPassword;autoLoginPassword='';
-          const outcome=await attemptGoogleSignIn(page,manager,password);
+          const outcome=await attemptGoogleSignIn(page,manager,password,{trace:code=>console.log(code)});
           console.log(outcome==='SUBMITTED'?'YOUTUBE_FAMILY_AUTO_LOGIN_SUBMITTED':'YOUTUBE_FAMILY_AUTO_LOGIN_MANUAL_REQUIRED');
           if(outcome==='SUBMITTED'){await delay(2000);tabAnnounced=false;continue;}
         }
