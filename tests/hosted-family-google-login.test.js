@@ -23,9 +23,9 @@ test('common password fallback is opt-in, exact override takes priority, malform
 });
 function mockPage({initial='https://accounts.google.com/v3/signin/identifier',identity='manager@example.test',after='https://accounts.google.com/v3/signin/challenge/pwd'}={}){
  let url=initial;const events=[];
- const page={url:()=>url,locator(selector){
-   const email=selector.startsWith('input[type="email"]'),pw=selector.startsWith('input[type="password"]'),identifier=selector.startsWith('#identifierNext'),identityField=selector==='[data-email]';
-   return {filter(){return this},count:async()=>1,waitFor:async()=>{},evaluateAll:async()=>identityField?[identity]:[],fill:async v=>events.push(email?'email':'password'),click:async()=>{events.push(identifier?'identifier-next':'password-next');if(identifier)url=after;}};
+ const page={url:()=>url,waitForURL:async predicate=>{if(!predicate(new URL(url)))throw Error('unexpected route');},locator(selector){
+   const email=selector.startsWith('input[type="email"]'),pw=selector.startsWith('input[type="password"]'),identifier=selector.startsWith('#identifierNext'),identityField=selector.includes('[data-email]');
+   return {filter(){return this},count:async()=>1,isEnabled:async()=>true,waitFor:async()=>{},evaluateAll:async()=>identityField?[identity]:[],fill:async v=>events.push(email?'email':'password'),click:async()=>{events.push(identifier?'identifier-next':'password-next');if(identifier)url=after;}};
  }};
  return {page,events};
 }
@@ -51,7 +51,7 @@ test('Google account chooser requires unique exact identity and verified passwor
  const page={url:()=>url,waitForURL:async()=>{},
  locator(selector){
   const identities=selector==='[data-email]';
-  return {filter(){return this},count:async()=>1,waitFor:async()=>{},evaluateAll:async()=>url.includes('accountchooser')?['other@example.test',manager]:[manager],
+  return {filter(){return this},count:async()=>1,isEnabled:async()=>true,waitFor:async()=>{},evaluateAll:async()=>url.includes('accountchooser')?['other@example.test',manager]:[manager],
     nth(i){return{click:async()=>{assert.equal(i,1);events.push('chooser');url='https://accounts.google.com/v3/signin/challenge/pwd'}}},
     fill:async()=>{assert.ok(!identities);events.push('password')},click:async()=>events.push('password-next')};
  }};
