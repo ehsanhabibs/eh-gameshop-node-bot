@@ -124,3 +124,34 @@ test('scan email recovery only handles the profile picker and remains fail close
  assert.equal(restored,1);
  await assert.rejects(recycledSnapshot(email,async(kind)=>kind==='email'?readScanEmail(gate,async()=> 'wrong@example.test'):[]),/ACCOUNT_EMAIL_MISMATCH/);
 });
+
+test('Google password submission waits for the official route and exact visible account header',async()=>{
+ const {attemptGoogleSignIn,verifiedPasswordIdentity}=require('./google-login');
+ const manager='fixture@example.test';
+ assert.equal(verifiedPasswordIdentity(['',manager,manager.toUpperCase()],manager),true);
+ assert.equal(verifiedPasswordIdentity(['',null],manager),false);
+ assert.equal(verifiedPasswordIdentity([manager,'other@example.test'],manager),false);
+ assert.equal(verifiedPasswordIdentity(['Sign in as '+manager],manager),false);
+ function fixture({evidence=[manager],initial='identifier',after='challenge/pwd',delayIdentity=0,missingPassword=false}={}){
+  let route=initial,reads=0;const actions=[],logs=[];
+  const loc=kind=>({filter(){return this;},count:async()=>kind==='field'&&missingPassword?0:1,isEnabled:async()=>true,
+   fill:async value=>{assert.equal(value,kind==='email'?manager:'test-only-password');actions.push(kind+'-fill');},
+   click:async()=>{actions.push(kind+'-click');},evaluateAll:async()=>++reads<=delayIdentity?[]:evidence});
+  const page={url:()=> 'https://accounts.google.com/v3/signin/'+route,locator:s=>loc(s.includes('identifierId')?'email':s.includes('identifierNext')?'email-next':s.includes('Passwd')?'field':s.includes('passwordNext')?'submit':'identity'),
+   waitForURL:async predicate=>{route=after;if(!predicate(new URL(page.url())))throw Error('timeout');}};
+  return {actions,logs,run:()=>attemptGoogleSignIn(page,manager,'test-only-password',{sleep:async()=>{},trace:code=>logs.push(code)})};
+ }
+ const ok=fixture({delayIdentity:2});assert.equal(await ok.run(),'SUBMITTED');
+ assert.deepEqual(ok.actions,['email-fill','email-next-click','field-fill','submit-click']);
+ assert.ok(ok.logs.includes('YOUTUBE_FAMILY_LOGIN_PASSWORD_SUBMITTED'));
+ for(const [options,code] of [
+  [{evidence:['other@example.test']},'ACCOUNT_IDENTITY_MISMATCH'],
+  [{evidence:[]},'ACCOUNT_IDENTITY_UNAVAILABLE'],
+  [{after:'challenge/totp'},'MANUAL_STEP_OR_UNEXPECTED_PAGE'],
+  [{missingPassword:true},'PASSWORD_FIELD_UNAVAILABLE']
+ ]){
+  const bad=fixture(options);assert.equal(await bad.run(),'MANUAL_REQUIRED');
+  assert.ok(!bad.actions.includes('field-fill')&&!bad.actions.includes('submit-click'));
+  assert.ok(bad.logs.includes('YOUTUBE_FAMILY_LOGIN_'+code));
+ }
+});
