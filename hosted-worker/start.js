@@ -6,8 +6,7 @@ const { hostname, tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startGateway } = require('./gateway');
-const { resetChromeTabs } = require('./chrome-tabs');
-const { browserStorage, clearBrowserCaches, redirectBrowserCaches } = require('./chrome-storage');
+const { browserStorage, clearBrowserCaches, restoreNormalBrowserCaches } = require('./chrome-storage');
 
 const chromeDebugPort = 9222;
 const children = new Set();
@@ -143,14 +142,13 @@ async function main() {
   // Separate server-enforced read-only display: no keyboard, pointer or clipboard input.
   start('x11vnc', ['-display', ':99', '-localhost', '-rfbport', '5902', '-forever', '-shared', '-nopw', '-viewonly', '-nosel', '-noremote'], true);
   start('websockify', ['127.0.0.1:6081', '127.0.0.1:5902'], true);
-  process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'cr-browser-cache-'));
-  try { redirectBrowserCaches(chromeDir, process.env.XDG_CACHE_HOME); }
-  catch (error) { console.warn('CHROME_TEMP_CACHE_FAILED', error.code || error.name); }
+  // Normal local Chrome cache. Only unlink obsolete managed cache symlinks.
+  restoreNormalBrowserCaches(chromeDir);
   const chromeArgs = [
-    '--user-data-dir=' + chromeDir, '--disk-cache-dir=' + join(process.env.XDG_CACHE_HOME, 'http'), '--disk-cache-size=16777216',
+    '--user-data-dir=' + chromeDir,
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + chromeDebugPort,
     '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-    '--disable-extensions', '--disable-component-update', '--disable-background-networking', '--disable-sync', '--renderer-process-limit=3',
+    '--disable-extensions', '--disable-sync',
     '--start-maximized', '--force-device-scale-factor=0.9', '--hide-crash-restore-bubble'
   ];
   // A fresh tab, not the previous collection of potentially crashed tabs.
@@ -168,12 +166,6 @@ async function main() {
       const version = response.ok && await response.json();
       if (version?.webSocketDebuggerUrl && version.Browser) {
         if (/^[A-Za-z0-9./ -]{1,100}$/.test(version.Browser)) console.log('CHROME_RUNTIME_VERSION', version.Browser);
-        try {
-          const tabs = await resetChromeTabs(chromeDebugPort);
-          console.log('CHROME_TAB_RESET', 'closed=' + tabs.closed, 'remaining=' + tabs.remaining);
-        } catch (error) {
-          console.warn('CHROME_TAB_RESET_FAILED', /^[A-Z_]+$/.test(error.message || '') ? error.message : 'CDP_ERROR');
-        }
         desktopStatus = 'DESKTOP_RUNNING';
         return;
       }
