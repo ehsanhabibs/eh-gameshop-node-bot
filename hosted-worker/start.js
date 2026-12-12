@@ -147,9 +147,10 @@ async function main() {
   try { redirectBrowserCaches(chromeDir, process.env.XDG_CACHE_HOME); }
   catch (error) { console.warn('CHROME_TEMP_CACHE_FAILED', error.code || error.name); }
   const chromeArgs = [
-    '--user-data-dir=' + chromeDir, '--disk-cache-dir=' + join(process.env.XDG_CACHE_HOME, 'http'), '--disk-cache-size=33554432',
+    '--user-data-dir=' + chromeDir, '--disk-cache-dir=' + join(process.env.XDG_CACHE_HOME, 'http'), '--disk-cache-size=16777216',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + chromeDebugPort,
     '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--disable-extensions', '--disable-component-update', '--disable-background-networking', '--disable-sync', '--renderer-process-limit=3',
     '--start-maximized', '--force-device-scale-factor=0.9', '--hide-crash-restore-bubble'
   ];
   // A fresh tab, not the previous collection of potentially crashed tabs.
