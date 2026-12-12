@@ -473,3 +473,50 @@ test('login updates the original rich card and status refresh never sends a seco
  assert.equal(calls.filter(c=>c.method==='sendRichMessage').length,2);
  assert.equal(alerts.at(-1)[1].show_alert,true);
 });
+
+test('explicit login receipts are separate per request, receive only matching capacity, and member view preserves receipts',async()=>{
+ const token='test-family-worker-token-for-regression',previous=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
+ process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const commands=new Map(),routes=new Map(),actions=new Map(),calls=[];
+ const a='first@example.test',b='second@example.test';
+ const data={youtubeRequests:[],youtubeFamilyManagers:[{email:a,initialUsed:0},{email:b,initialUsed:0}]};
+ let messageId=100;
+ try{mount({data,save:async()=>{},requireAdmin:async ctx=>ctx.from.id===1,updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),action:(n,h)=>actions.set(n,h),telegram:{callApi:async(method,payload)=>{calls.push({method,payload});return {message_id:method==='sendRichMessage'?++messageId:payload.message_id,chat:{id:1}};}}}});}
+ finally{if(previous===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=previous;}
+ const base={from:{id:1},chat:{id:1,type:'private'},reply:async()=>{throw Error('unexpected reply')}};
+ const cmd=async text=>commands.get('ytlink')({...base,message:{text}});
+ const post=async(route,manager,body={})=>{let result;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(x){result=x},sendStatus(x){result=x}});return result;};
+ async function login(manager){
+  await cmd('/ytlink '+manager);
+  const q=data.youtubeFamilyManagers.find(m=>m.email===manager).loginRequest;
+  assert.equal((await post('login-result',manager,{id:q.id,state:'verified'})).ok,true);
+  assert.match(JSON.stringify(calls.at(-1).payload),/Checking Google Family capacity/);
+  return q;
+ }
+ const one=await login(a),two=await login(b);
+ assert.notEqual(one.messageId,two.messageId);
+ const scan=(await post('claim',a,{supportsInspect:true})).job;
+ assert.equal(scan.action,'inspect');
+ const snapshot={free:3,members:[{email:'joined@example.test',state:'joined'},{email:'invited@example.test',state:'invited'}]};
+ assert.equal(await post('result',b,{id:scan.id,claim:scan.claim,outcome:'inspected',snapshot}),409);
+ assert.equal((await post('result',a,{id:scan.id,claim:scan.claim,outcome:'inspected',snapshot})).state,'inspected');
+ assert.equal(calls.at(-1).payload.message_id,one.messageId);
+ assert.equal(one.capacitySummary.joined,1);assert.equal(one.capacitySummary.invited,1);assert.equal(one.capacitySummary.available,3);
+ assert.equal(two.capacityState,'pending');
+ const card=calls.at(-1).payload.rich_message.blocks;
+ const view=card.filter(x=>x.type==='buttons').flatMap(x=>x.buttons).find(x=>x.callback_data==='ytfl:'+one.id);
+ assert.ok(view);
+ const third=await login(a);
+ assert.notEqual(third.messageId,one.messageId);
+ assert.equal(data.youtubeFamilyManagers[0].loginHistory[0].id,one.id);
+ const handler=[...actions].find(([k])=>k instanceof RegExp&&k.test(view.callback_data))[1];
+ await handler({...base,match:view.callback_data.match(/^ytfl:([a-f0-9-]{36})$/),callbackQuery:{message:{message_id:one.messageId}},answerCbQuery:async()=>{}});
+ assert.equal(calls.at(-1).method,'sendRichMessage');
+ assert.match(JSON.stringify(calls.at(-1).payload),/joined@example.test/);
+ const secondScan=(await post('claim',b,{supportsInspect:true})).job;
+ assert.equal((await post('result',b,{id:secondScan.id,claim:secondScan.claim,outcome:'inspected',snapshot:{free:0,members:[{email:'unknown@example.test',state:'unknown'}]}})).state,'inspected');
+ assert.equal(calls.at(-1).payload.message_id,two.messageId);
+ assert.equal(two.capacitySummary.complete,false);assert.equal(two.capacitySummary.unknown,5);
+ assert.match(JSON.stringify(calls.at(-1).payload),/Partial result/);
+ assert.equal(calls.filter(x=>x.method==='sendRichMessage').length,4);
+});
