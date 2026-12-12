@@ -676,9 +676,10 @@ test('verified primary rename import produces a sale-ready unassigned stock prof
  const {id,claimId}=job;
  await call('progress',{id,claimId,code:'renaming',profileId:job.targets[0].profileId,name:job.names[0]});
  await call('progress',{id,claimId,code:'adopted',profileId:job.targets[0].profileId,name:job.names[0]});
- assert.equal((await call('result',{id,claimId,outcome:'success',changes:[{profileId:job.targets[0].profileId,name:job.names[0],primary:true}]})).status,'done');
+ assert.equal((await call('result',{id,claimId,outcome:'success',changes:[{profileId:job.targets[0].profileId,name:job.names[0],primary:true,profileRoute:'/profiles/manage/verified-primary-id'}]})).status,'done');
  assert.equal(account.profiles.length,4);
  assert.equal(JSON.stringify(account.profiles.slice(0,3)),original);
  const imported=account.profiles[3];assert.equal(imported.primary,true);assert.equal(imported.status,'Available');assert.equal(imported.profile,'EH Gameshop');
+ assert.equal(imported.crProfileRoute,'/profiles/manage/verified-primary-id');assert.equal(imported.crIdentityEmail,account.email.toLowerCase());
  assert.equal(require('../lib/domain').isAvailableProfile(imported),true);
 });
