@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const fs=require('node:fs');
-const {attemptGoogleSignIn}=require('../hosted-worker/google-login');
+const {attemptGoogleSignIn,openGoogleAccountEntry}=require('../hosted-worker/google-login');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const familyUrl = 'https://myaccount.google.com/family/details?hl=en';
@@ -906,17 +906,11 @@ async function main() {
     const switched=await restoreIndexedFamilyTab(context,manager,{trace:code=>console.log(code)});
     if(switched){page=switched;if(process.env.YOUTUBE_FAMILY_FOCUS_ON_START==='1')await page.bringToFront().catch(()=>{});}
   }
-  if(autoLoginPassword&&!await verifyManager(page,manager).catch(()=>false)&&new URL(page.url()).origin!==auth){
-    // Use Google's ordinary sign-in entry with the exact requested manager
-    // and the first-party Family return URL. Never operate security challenges.
-    const loginUrl=new URL('/ServiceLogin',auth);
-    loginUrl.searchParams.set('continue',selectedManagerUrl);
-    loginUrl.searchParams.set('login_hint',manager);
-    const loginPage=await context.newPage();
-    try{await loginPage.goto(loginUrl.href,{waitUntil:'domcontentloaded',timeout:25000});
-      if(new URL(loginPage.url()).origin===auth||await verifyManager(loginPage,manager)){page=loginPage;console.log('YOUTUBE_FAMILY_LOGIN_PAGE_OPENED');}
-      else await loginPage.close().catch(()=>{});
-    }catch{await loginPage.close().catch(()=>{});}
+  if(!await verifyManager(page,manager).catch(()=>false)&&new URL(page.url()).origin!==auth){
+    if(autoLoginPassword){
+      const loginPage=await openGoogleAccountEntry(context,manager,selectedManagerUrl,verifyManager,{trace:code=>console.log(code)});
+      if(loginPage){page=loginPage;if(process.env.YOUTUBE_FAMILY_FOCUS_ON_START==='1')await page.bringToFront().catch(()=>{});}
+    }else console.log('YOUTUBE_FAMILY_LOGIN_PASSWORD_NOT_CONFIGURED');
   }
   let stopped = false;
   let draining = false;

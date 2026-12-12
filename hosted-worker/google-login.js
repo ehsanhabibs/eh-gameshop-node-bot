@@ -97,4 +97,33 @@ async function attemptGoogleSignIn(page,manager,password,{trace=()=>{},sleep=ms=
   return 'SUBMITTED';
  }catch{return stop('CONTROL_ERROR');}
 }
-module.exports={passwordForManager,attemptGoogleSignIn,verifiedPasswordIdentity};
+// Use ordinary Google account entry in a separate tab. If ServiceLogin
+// returns an already signed-in, different account, open Google's AddSession
+// entry once. Never sign out, clear cookies, or retry a security challenge.
+async function openGoogleAccountEntry(context,manager,returnUrl,verify,{trace=()=>{}}={}){
+ const target=new URL(returnUrl);
+ if(target.origin!=='https://myaccount.google.com'||target.pathname!=='/family/details'||target.searchParams.get('authuser')!==manager)return null;
+ for(const entry of ['/ServiceLogin','/AddSession']){
+  const url=new URL(entry,'https://accounts.google.com');
+  url.searchParams.set('continue',target.href);
+  url.searchParams.set('login_hint',manager);
+  let page,keep=false,tryAnother=false;
+  try{
+   page=await context.newPage();
+   trace(entry==='/AddSession'?'YOUTUBE_FAMILY_LOGIN_ADD_ACCOUNT_OPENING':'YOUTUBE_FAMILY_LOGIN_ENTRY_OPENING');
+   await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:25000});
+   const destination=new URL(page.url());
+   if(destination.origin==='https://accounts.google.com'){
+    keep=true;trace('YOUTUBE_FAMILY_LOGIN_PAGE_OPENED');return page;
+   }
+   if(['https://myaccount.google.com','https://families.google.com'].includes(destination.origin)){
+    if(await verify(page,manager)){keep=true;trace('YOUTUBE_FAMILY_ACCOUNT_RESTORED');return page;}
+    tryAnother=true;trace('YOUTUBE_FAMILY_LOGIN_RETURNED_OTHER_ACCOUNT');
+   }else trace('YOUTUBE_FAMILY_LOGIN_ENTRY_UNEXPECTED_DESTINATION');
+  }catch{trace('YOUTUBE_FAMILY_LOGIN_ENTRY_UNAVAILABLE');}
+  finally{if(page&&!keep)await page.close().catch(()=>{});}
+  if(!tryAnother)break;
+ }
+ return null;
+}
+module.exports={passwordForManager,attemptGoogleSignIn,verifiedPasswordIdentity,openGoogleAccountEntry};

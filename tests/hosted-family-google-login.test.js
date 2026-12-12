@@ -58,3 +58,24 @@ test('Google account chooser requires unique exact identity and verified passwor
  assert.equal(await attemptGoogleSignIn(page,manager,'fixture'),'SUBMITTED');
  assert.deepEqual(events,['chooser','password','password-next']);
 });
+
+test('account entry uses AddSession only after ordinary sign-in returns another logged-in account',async()=>{
+ const {openGoogleAccountEntry}=require('../hosted-worker/google-login');
+ const manager='manager@example.test',returnUrl='https://myaccount.google.com/family/details?authuser='+encodeURIComponent(manager);
+ function fixture(destinations){
+  const opened=[],closed=[],logs=[];
+  const context={newPage:async()=>{const id=opened.length;let destination;return {goto:async url=>{opened.push(new URL(url));destination=destinations[id];},url:()=>destination,close:async()=>closed.push(id)};}};
+  return {opened,closed,logs,run:(verify=async()=>false)=>openGoogleAccountEntry(context,manager,returnUrl,verify,{trace:x=>logs.push(x)})};
+ }
+ const wrong='https://myaccount.google.com/u/0/family/details';
+ const add='https://accounts.google.com/v3/signin/identifier';
+ const next=fixture([wrong,add]);assert.equal((await next.run()).url(),add);
+ assert.deepEqual(next.opened.map(u=>u.pathname),['/ServiceLogin','/AddSession']);
+ assert.deepEqual(next.closed,[0]);
+ for(const u of next.opened){assert.equal(u.origin,'https://accounts.google.com');assert.equal(u.searchParams.get('continue'),returnUrl);assert.equal(u.searchParams.get('login_hint'),manager);}
+ const saved=fixture([wrong]);assert.equal((await saved.run(async()=>true)).url(),wrong);assert.equal(saved.opened.length,1);assert.deepEqual(saved.closed,[]);
+ const challenge='https://accounts.google.com/v3/signin/challenge/totp';
+ const security=fixture([challenge]);assert.equal((await security.run()).url(),challenge);assert.equal(security.opened.length,1);assert.deepEqual(security.closed,[]);
+ const foreign=fixture(['https://example.test/']);assert.equal(await foreign.run(),null);assert.equal(foreign.opened.length,1);
+ const bothWrong=fixture([wrong,wrong]);assert.equal(await bothWrong.run(),null);assert.deepEqual(bothWrong.closed,[0,1]);
+});
