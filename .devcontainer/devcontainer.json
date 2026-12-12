@@ -1,0 +1,28 @@
+{
+  "name": "EH Gameshop - Runner Lab (test only)",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/desktop-lite:1": {}
+  },
+  "forwardPorts": [
+    8080,
+    6080
+  ],
+  "portsAttributes": {
+    "6080": {
+      "label": "Chrome Desktop (private)",
+      "onAutoForward": "notify",
+      "visibility": "private"
+    },
+    "8080": {
+      "label": "EH Runner Lab",
+      "onAutoForward": "openBrowser",
+      "visibility": "private"
+    }
+  },
+  "postCreateCommand": "cd hosted-worker && npm ci --ignore-scripts --no-audit --no-fund && npx playwright install --with-deps chromium",
+  "postStartCommand": "bash .devcontainer/start-lab.sh",
+  "remoteEnv": {
+    "EH_RUNNER_LAB": "1"
+  }
+}
