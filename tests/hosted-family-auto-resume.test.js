@@ -9,6 +9,8 @@ function fixture({ready='WORKER_READY',wrong=false,fail=false,changing=false}={}
  const exclusiveFile='exclusive',resetHoldFile='reset',familyWindowFile='manual';
  const familyFile=n=>n,writePrivateFile=(name,data)=>{events.push(name);if(fail&&name.includes('last-verified'))throw Error('fixture');};
  const fs={rmSync:n=>events.push('remove:'+n)},console={log(){},warn(){}};
+ const loginAttemptFile=()=> 'login-attempt';
+ const reportLoginSetup=async(_setup,status)=>{events.push('report:'+status);};
  ${fn}
  const ok=finishFamilySetup(child);return {ok,resetHold,exclusiveMode,pending:!!pendingFamilySetup};`);
  return {result:run(setup,child,events,ready,wrong,fail,changing),events};
@@ -16,7 +18,7 @@ function fixture({ready='WORKER_READY',wrong=false,fail=false,changing=false}={}
 test('only matching freshly ready worker saves binding and verification then releases hold',()=>{
  const {result,events}=fixture();
  assert.deepEqual(result,{ok:true,resetHold:false,exclusiveMode:'',pending:false});
- assert.deepEqual(events,['youtube-family-chrome','youtube-family-last-verified','remove:exclusive','remove:reset','remove:manual']);
+ assert.deepEqual(events,['youtube-family-chrome','youtube-family-last-verified','remove:exclusive','remove:reset','remove:manual','remove:login-attempt','report:verified']);
 });
 test('wrong manager, waiting sign in, transitions and failed proof persistence never resume queue',()=>{
  for(const opts of [{wrong:true},{ready:'WAITING_FOR_GOOGLE_SIGN_IN'},{changing:true},{fail:true}]){
