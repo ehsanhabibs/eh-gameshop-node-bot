@@ -232,7 +232,7 @@ test('Family group and bulk screens emit native rich tables with supported butto
  let last;
  const base={from:{id:1},chat:{id:1,type:'private'},reply:async(message,opts)=>{last=opts;}};
  async function cmd(text){await commands.get(text.split(' ')[0].slice(1))({...base,message:{text}});}
- async function click(button){const match=button.callback_data.match(/^yfp:([a-f0-9-]{36})$/);assert.ok(match);const action=[...actions.entries()].find(([key])=>key instanceof RegExp&&key.test(button.callback_data))[1];await action({...base,match,answerCbQuery:async()=>{}});}
+ async function click(button){const match=button.callback_data.match(/^yfp:([a-f0-9-]{36})$/);assert.ok(match);const action=[...actions.entries()].find(([key])=>key instanceof RegExp&&key.test(button.callback_data))[1];await action({...base,match,callbackQuery:{message:{message_id:9}},answerCbQuery:async()=>{}});}
  async function post(route,body={}){let result;await routes.get('/api/youtube-family/'+route)({body:{manager:'primary@example.test',...body},get:()=> 'Bearer '+token},{set(){},json(v){result=v},sendStatus(v){result=v}});return result;}
  await cmd('/invitemanager primary@example.test 0');
  await cmd('/invitecheck member@example.test');
