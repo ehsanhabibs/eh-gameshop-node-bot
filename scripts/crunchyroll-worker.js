@@ -117,6 +117,18 @@ async function openChrome(environment) {
     address = `ws://127.0.0.1:${port}${endpoint}`;
   }
   const browser = await chromium.connectOverCDP(address, { timeout: 60000 });
+  // Browser-level CDP reports termination status even when the renderer
+  // cannot answer Playwright. Never log target IDs, URLs or page content.
+  try {
+    const diagnostics=await browser.newBrowserCDPSession();
+    diagnostics.on('Target.targetCrashed',event=>{
+      const status=String(event.status||'unknown').replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,48)||'unknown';
+      const code=Number.isSafeInteger(event.errorCode)?event.errorCode:0;
+      console.warn('CR_CDP_TARGET_CRASH',status,code);
+    });
+    await diagnostics.send('Target.setDiscoverTargets',{discover:true});
+    console.log('CR_CDP_DIAGNOSTICS_READY');
+  }catch{console.warn('CR_CDP_DIAGNOSTICS_UNAVAILABLE');}
   const crunchyrollTabs = () => browser.contexts().flatMap(context => context.pages())
     .filter(page => authOrigin(new URL(page.url())));
   let tabs = crunchyrollTabs();
@@ -170,7 +182,9 @@ function parseMembership(text){
 function controller(page) {
   let tabCrashed = false;
   let inactiveMembershipObserved = false;
-  page.on('crash', () => { tabCrashed = true; console.warn('CHROME_TAB_CRASH_EVENT'); });
+  let scanStage='OUTSIDE_SCAN';
+  const scanStep=stage=>{scanStage=stage;console.log('CR_PROFILE_SCAN_STAGE',stage);};
+  page.on('crash', () => { tabCrashed = true; console.warn('CHROME_TAB_CRASH_EVENT');console.warn('CR_PROFILE_SCAN_CRASH_STAGE',scanStage); });
   const text = label => page.getByText(label, { exact: true }).filter({ visible: true });
   const deleteProfile = text(/^delete profile$/i);
   const field = page.getByLabel(/^profile name$/i).or(text(/^profile name$/i)
@@ -480,11 +494,12 @@ function controller(page) {
   }
 
   async function profileSnapshot(expected){
+    scanStep('EMAIL_CHECK');
     stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
     console.log('CR_PROFILE_SCAN_EMAIL_VERIFIED');
     const list=async()=>{
-      await showManage();
-      await done.click();
+      scanStep('MANAGE_OPEN');await showManage();
+      scanStep('PICKER_OPEN');await done.click();
       await profilePicker.waitFor({timeout:8000});
       const labels=page.locator('[data-t="profile-name"]').filter({visible:true});
       await labels.first().waitFor({timeout:6000});
@@ -494,11 +509,13 @@ function controller(page) {
     };
     const names=await list(),profiles=[];
     console.log('CR_PROFILE_SCAN_PICKER_COUNT',names.length);
-    for(const name of names){const identity=await readTile(name);profiles.push({name,...identity});console.log('CR_PROFILE_SCAN_IDENTITY_READ',profiles.length,names.length);}
-    const finalNames=await list();
+    for(const name of names){scanStep('IDENTITY_'+(profiles.length+1));const identity=await readTile(name);profiles.push({name,...identity});console.log('CR_PROFILE_SCAN_IDENTITY_READ',profiles.length,names.length);}
+    scanStep('FINAL_LIST');const finalNames=await list();
     stopUnless(JSON.stringify([...names].sort())===JSON.stringify([...finalNames].sort())&&new Set(profiles.map(p=>p.route)).size===profiles.length&&profiles.filter(p=>p.primary).length===1,'INCOMPLETE_PROFILE_SNAPSHOT');
+    scanStep('FINAL_EMAIL_CHECK');
     await showManage();
     stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
+    scanStep('COMPLETE');scanStage='OUTSIDE_SCAN';
     return {email:expected,profiles};
   }
 

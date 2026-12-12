@@ -65,3 +65,12 @@ test('dashboard resume and service selection guard live account verification bef
  const i=source.indexOf("route==='/service/resume'");
  assert.ok(source.indexOf('SERVICE_RESUME_AWAITING_VERIFIED_LOGIN',i)<source.indexOf('drainChild()',i));
 });
+
+test('gateway permits bounded crash diagnostics without forwarding arbitrary page content',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'gateway.js'),'utf8');
+ const start=source.indexOf('      if(/^(?:CR_PROFILE_SCAN_'),end=source.indexOf('{console.log(line);return;}',start);
+ assert.ok(start>=0&&end>start);
+ const check=new Function('line','return '+source.slice(start,end).trim().slice(3,-1));
+ for(const line of ['CR_PROFILE_SCAN_STAGE EMAIL_CHECK','CR_PROFILE_SCAN_STAGE IDENTITY_5','CR_PROFILE_SCAN_CRASH_STAGE PICKER_OPEN','CR_PROFILE_SYNC_ATTEMPT_FAILED 2 CHROME_TAB_CRASHED','CR_CDP_TARGET_CRASH crashed 11','CR_PROFILE_SYNC_FINISHED verified'])assert.equal(check(line),true,line);
+ for(const line of ['CR_PROFILE_SCAN_STAGE person@example.test','CR_CDP_TARGET_CRASH https://example.test 1','CR_PROFILE_SCAN_IDENTITY_READ 99 99'])assert.equal(check(line),false,line);
+});
