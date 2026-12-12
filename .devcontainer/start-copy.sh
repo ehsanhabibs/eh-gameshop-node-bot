@@ -23,15 +23,16 @@ for i in {1..20}; do
 done
 curl -fsS --cacert /tmp/eh-lab-ca.crt https://127.0.0.1:8443/health >/dev/null
 if ! curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
- bridge="$(node -p 'require("/data/lab/config.json").bridge')"
- setsid -f env -i PATH="$PATH" HOME=/data/home DISPLAY=:99 PORT=8080 NODE_ENV=production RAILWAY_VOLUME_MOUNT_PATH=/data CRUNCHYROLL_STOCK_ID=STK-0005 CRUNCHYROLL_PROFILE_PIN_BRIDGE="$bridge" NODE_EXTRA_CA_CERTS=/tmp/eh-lab-ca.crt CHROME_NO_SANDBOX=1 /app/hosted-worker/entrypoint.sh >/data/lab/runner.log 2>&1 </dev/null
+ setsid -f bash "$PWD/.devcontainer/supervise-copy.sh" >/data/lab/runner.log 2>&1 </dev/null
 fi
 for i in {1..60}; do
  if curl -fsS http://127.0.0.1:8080/ready >/dev/null 2>&1; then
   echo "Railway copy: DESKTOP_RUNNING"
-  ticket="$(node -p 'require("/data/lab/config.json").ticket')"
-  domain="$GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN"
-  echo "Private first-use dashboard: https://$CODESPACE_NAME-8080.$domain/access#$ticket"
+  if [[ "${EH_LAB_SMOKE:-0}" != 1 ]]; then
+   ticket="$(node -p 'require("/data/lab/config.json").ticket')"
+   domain="${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
+   echo "Private first-use dashboard: https://$CODESPACE_NAME-8080.$domain/access#$ticket"
+  fi
   exit 0
  fi
  sleep 1
