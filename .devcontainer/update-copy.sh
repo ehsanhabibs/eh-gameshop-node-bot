@@ -5,8 +5,10 @@ cd "$(dirname "$0")/.."
 for file in hosted-worker/gateway.js /app/hosted-worker/gateway.js; do
  grep -Fq "const botUrl = 'https://127.0.0.1:8443';" "$file" || { echo "Not an isolated lab image. Refusing update."; exit 1; }
 done
-node --check hosted-worker/gateway.js
-node --check hosted-worker/codespaces-local-scan.js
+for file in hosted-worker/gateway.js hosted-worker/start.js hosted-worker/chrome-storage.js hosted-worker/codespaces-local-scan.js scripts/crunchyroll-worker.js; do
+ node --check "$file"
+done
+sh -n hosted-worker/entrypoint.sh
 mapfile -t pids < <(pgrep -u desktop -f '^([^ ]*/)?node /app/hosted-worker/start\.js$' || true)
 if (( ${#pids[@]} > 1 )); then echo "Unexpected runner processes; rebuild this Codespace."; exit 1; fi
 if (( ${#pids[@]} == 0 )) && curl -fsS --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then echo "Unrecognized runner process; rebuild this Codespace."; exit 1; fi
@@ -19,6 +21,8 @@ if (( ${#pids[@]} == 1 )); then
  done
  if kill -0 "${pids[0]}" 2>/dev/null || curl -fsS --max-time 1 http://127.0.0.1:8080/health >/dev/null 2>&1; then echo "Desktop did not stop safely; rebuild this Codespace."; exit 1; fi
 fi
-install -m 0644 hosted-worker/gateway.js /app/hosted-worker/gateway.js
-install -m 0644 hosted-worker/codespaces-local-scan.js /app/hosted-worker/codespaces-local-scan.js
+for file in hosted-worker/gateway.js hosted-worker/start.js hosted-worker/chrome-storage.js hosted-worker/codespaces-local-scan.js scripts/crunchyroll-worker.js; do
+ install -m 0644 "$file" "/app/$file"
+done
+install -m 0755 hosted-worker/entrypoint.sh /app/hosted-worker/entrypoint.sh
 bash .devcontainer/start-copy.sh
