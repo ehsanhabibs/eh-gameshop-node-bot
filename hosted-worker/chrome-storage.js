@@ -21,7 +21,7 @@ function clearBrowserCaches(volume, { activeChrome } = {}) {
   const roots = [volume];
   if (directoryExists(accounts)) {
     for (const entry of readdirSync(accounts, { withFileTypes: true })) {
-      if (entry.isDirectory() && /^STK-\d{4}$/.test(entry.name)) roots.push(join(accounts, entry.name));
+      if (entry.isDirectory() && /^STK-\d{4}(?:-[a-f0-9]{16})?$/.test(entry.name)) roots.push(join(accounts, entry.name));
     }
   }
   for (const root of roots) {
@@ -93,7 +93,7 @@ async function profileStorageUsage(volume, run = execFile) {
   const roots = [{ label: 'Base profile', path: join(volume, 'chrome') }];
   const accounts = join(volume, 'accounts');
   if (directoryExists(accounts)) for (const entry of readdirSync(accounts, { withFileTypes: true })) {
-    if (entry.isDirectory() && /^STK-\d{4}$/.test(entry.name)) roots.push({label:entry.name,path:join(accounts,entry.name,'chrome')});
+    if (entry.isDirectory() && /^STK-\d{4}(?:-[a-f0-9]{16})?$/.test(entry.name)) roots.push({label:entry.name,path:join(accounts,entry.name,'chrome')});
   }
   const available = roots.filter(r=>directoryExists(r.path));
   if (!available.length) return [];
@@ -126,7 +126,7 @@ function resetRequestedProfiles(volume) {
   const accounts = join(volume, 'accounts');
   if (directoryExists(accounts)) {
     for (const entry of readdirSync(accounts, { withFileTypes:true })) {
-      if (entry.isDirectory() && /^STK-\d{4}$/.test(entry.name)) roots.push(join(accounts,entry.name));
+      if (entry.isDirectory() && /^STK-\d{4}(?:-[a-f0-9]{16})?$/.test(entry.name)) roots.push(join(accounts,entry.name));
     }
   }
   for (const root of roots) {
