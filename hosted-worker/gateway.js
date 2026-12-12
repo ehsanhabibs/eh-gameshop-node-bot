@@ -582,6 +582,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function launch(key) {
+    // Live Telegram jobs are not routed here. Manual Chrome is independent.
+    if(privateLab){console.log('LAB_MANUAL_ONLY_NO_TELEGRAM_QUEUE');return;}
     if(!runnerFenceReady){console.log('RUNNER_WAITING_FOR_DEPLOYMENT_FENCE');return;}
     if(typeof key!=='string'||workerIdentity(key)?.stockId!==stockId){console.warn('SESSION_LAUNCH_SCOPE_REJECTED');return;}
     if ((exclusiveMode&&!(exclusiveMode==='crunchyroll'&&exclusiveRun))||modeChanging||familyWorker||familyBusy||familyRouting||worker || stoppingWorker || paused || switching || shuttingDown || familyWindowOpen()) return;
@@ -847,22 +849,30 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       'else message.textContent="ট্যাব নিজে না খুললে নিচে Chrome ডেস্কটপ খোলো চাপো।";}check();</script>');
   }
 
+  function badgeLab(value){return '<p class="status" data-tone="'+(value==='DESKTOP_RUNNING'?'good':'warn')+'">'+escapeHtml(value.replaceAll('_',' '))+'</p>';}
   function login(res, status = 200, message = '') {
-    html(res, status, '<h1>Chrome runner</h1><p>Codespaces LAB · Private dashboard এখনো প্রস্তুত নয়। 8080 Private Port থেকে আবার খোলো। Production Telegram সংযুক্ত নয়।</p>' +
+    html(res, status, '<h1>Chrome runner</h1><p>Standalone Runner startup state is missing. Update the existing Codespace once; keep 8080 Private.</p>' +
       (message ? '<p role="alert">' + message + '</p>' : ''));
   }
 
-  // Only the isolated fixture uses GitHub's PRIVATE port as its outer authentication.
-  async function openLabDashboard(req,res) {
-    const expected=process.env.EH_LAB_EXPECTED_HOST||'';
-    if(!expected||req.headers.host!==expected||botUrl!=='https://127.0.0.1:8443')return false;
+  // The GitHub PRIVATE forwarded port is the outer access boundary of this
+  // standalone runner. Host can be rewritten by the port proxy; it is not
+  // an authentication credential. This code never runs in the Railway branch.
+  const labHost=process.env.EH_LAB_EXPECTED_HOST||'';
+  const labOrigin='https://'+labHost;
+  const privateLab=botUrl==='https://127.0.0.1:8443'&&(/^[a-z0-9-]+-8080\.[a-z0-9.-]+$/.test(labHost)||labHost==='127.0.0.1:8080');
+  const sameOrigin=req=>privateLab&&req.headers.origin===labOrigin;
+  function openLabDashboard(req,res) {
+    if(!privateLab){console.warn('LAB_ACCESS_CONFIGURATION_MISSING');return null;}
+    if(req.headers['sec-fetch-site']==='cross-site'&&req.headers['sec-fetch-mode']!=='navigate')return null;
     let access;
     try{access=JSON.parse(fs.readFileSync(join(stateDir,'lab-dashboard-access.json'),'utf8'));}
-    catch{return false;}
-    if(access.stockId!==stockId||typeof access.key!=='string'||stockForKey(access.key)!==stockId||typeof access.admin!=='string'||!access.admin)return false;
-    if(!await keyWorks(access.key,stockId))return false;
+    catch{console.warn('LAB_ACCESS_STATE_UNAVAILABLE');return null;}
+    if(access.stockId!==stockId||typeof access.key!=='string'||stockForKey(access.key)!==stockId||typeof access.admin!=='string'||!access.admin){console.warn('LAB_ACCESS_STATE_INVALID');return null;}
+    // The local identity grants manual desktop access only. No live bot token
+    // or fake stock verification is needed to open the Chrome dashboard.
     sessionCookie(res,saveSession(access.key,stockId,access.admin));
-    res.writeHead(303,{Location:'/'});res.end();return true;
+    return {...access,expires:Date.now()+cookieLifetime*1000};
   }
 
   async function desktopAccess(args) {
@@ -896,7 +906,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return res.end(state);
       }
       if (shuttingDown && req.method === 'POST') return html(res, 503, '<p>Chrome রিস্টার্ট হচ্ছে। একটু পরে ড্যাশবোর্ড খোলো।</p>');
-      if (req.method === 'POST' && req.headers.origin && req.headers.origin !== 'https://' + req.headers.host) {
+      if (req.method === 'POST' && req.headers.origin && !sameOrigin(req)) {
         return html(res, 403, '<h1>Chrome runner</h1><p>এই পেজ থেকে ফর্ম জমা দেওয়া যায়নি। ড্যাশবোর্ড আবার খুলে চেষ্টা করো।</p><a href="/">ড্যাশবোর্ড খোলো</a>');
       }
       if (route === '/ops/runner' && req.method === 'POST') {
@@ -943,12 +953,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         } finally { pendingLogin--; }
       }
 
-      const session = readSession(req);
+      let session = readSession(req);
+      if(!session&&route==='/'&&req.method==='GET')session=openLabDashboard(req,res);
       if (!session) {
-        if(route==='/'&&req.method==='GET'){
-          if(await openLabDashboard(req,res))return;
-          return login(res);
-        }
+        if(route==='/'&&req.method==='GET')return login(res,503);
         res.writeHead(401);
         return res.end('Open the dashboard and sign in.');
       }
@@ -957,7 +965,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return res.end(JSON.stringify(statusInfo(session.key)));
       }
       if(route==='/service/login'&&req.method==='POST'){
-        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(!session.admin||!sameOrigin(req))return res.writeHead(403).end();
         const key=(await body(req)).get('service');
         if(!Object.hasOwn(services,key))return res.writeHead(400).end();
         // A service tile is not permission to interrupt a pending account login.
@@ -990,7 +998,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         finally{clearTimeout(timer);modeChanging=false;}
       }
       if(route==='/prime/profile/create'&&req.method==='POST'){
-        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(!session.admin||!sameOrigin(req))return res.writeHead(403).end();
         if(exclusiveMode!=='prime'||exclusiveRun||modeChanging||worker||familyWorker||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||priorityActive()||handoffAt||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Amazon Prime · Browser unavailable</h1><p>Open Amazon Prime using Manual login / control first. Finish any current operation.</p><a class="button" href="/">Back</a>');
         const params=await body(req),name=String(params.get('profileName')||'').trim();
         const prime=require('../scripts/prime-profile-name-worker');
@@ -1013,7 +1021,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         finally{if(browser)await browser.close().catch(()=>{});modeChanging=false;}
       }
       if(route==='/service/resume'&&req.method==='POST'){
-        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(!session.admin||!sameOrigin(req))return res.writeHead(403).end();
         if(pendingFamilySetup)return html(res,409,'<h1>Google login verification pending</h1><p>সঠিক Gmail দিয়ে Login করুন। যাচাই সফল হলে Auto Queue নিজেই চালু হবে।</p><a class="button" href="/">Back</a>');
         if(!exclusiveMode&&!resetHold)return redirect(res);
         // Do not drain a login worker to check whether that login has finished.
@@ -1047,8 +1055,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         }catch{return html(res,503,'<h1>Queue still paused</h1><p>Worker is finishing. Try Resume again.</p><a class="button" href="/">Back</a>');}
         finally{clearTimeout(timer);modeChanging=false;}
       }
+      if(privateLab&&req.method==='POST'&&['/start','/service/run','/service/resume','/switch'].includes(route)){
+        return html(res,409,'<h1>Standalone browser</h1><p>Live Telegram queue and stock switching are not connected. Use the real Chrome browser to sign in, switch accounts and manage profiles.</p><a class="button primary" href="/">Back to dashboard</a>');
+      }
       if(route==='/service/run'&&req.method==='POST'){
-        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(!session.admin||!sameOrigin(req))return res.writeHead(403).end();
         if(pendingFamilySetup)return redirect(res);
         if(!['crunchyroll','youtube'].includes(exclusiveMode)||modeChanging||worker||familyWorker||switching||shuttingDown||desktop()!=='DESKTOP_RUNNING'||!storageReady())return redirect(res);
         const chosen=exclusiveMode;modeChanging=true;
@@ -1090,7 +1101,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if((exclusiveMode||modeChanging)&&req.method==='POST'&&['/switch','/youtube-family/select','/youtube-family/open','/youtube-family/done'].includes(route)&&!((route==='/youtube-family/select'&&exclusiveMode==='youtube'&&(!exclusiveRun&&!familyWorker||pendingFamilySetup&&!familyBusy)||route==='/switch'&&exclusiveMode==='crunchyroll'&&!exclusiveRun&&!familyWorker)&&!modeChanging&&!worker))return html(res,409,'<h1>Selected service active</h1><p>Resume automatic queue করে আগের account controls ব্যবহার করুন।</p><a class="button" href="/">Back</a>');
       if(route==='/youtube-family/select'&&req.method==='POST'&&familyEnabled){
-        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(!session.admin||!sameOrigin(req))return res.writeHead(403).end();
         if(priorityActive()||handoffAt||familySelecting||familyBusy||switching||shuttingDown||modeChanging||familyRouting||stoppingWorker||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING'||!storageReady())return html(res,409,'<h1>Family worker busy</h1><p>Finish the current invite or cancellation before changing accounts.</p><a href="/">Back</a>');
         familySelecting=true;
         try{
@@ -1140,7 +1151,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         finally{familySelecting=false;if(pendingFamilySetup&&!pendingFamilySetup.child&&exclusiveMode==='youtube'&&exclusiveRun)startFamilyTab(true,true);}
       }
       if (route === '/youtube-family/open' && req.method === 'POST' && familyEnabled) {
-        if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
+        if (!session.admin || !sameOrigin(req)) return res.writeHead(403).end();
         if(!familyChosen())return html(res,409,'<h1>Select a manager first</h1><a class="button" href="/#family-controls">Select manager</a>');
         if (desktop() !== 'DESKTOP_RUNNING' || switching || shuttingDown || familySelecting || familyRouting || modeChanging || priorityActive() || !storageReady()) return redirect(res);
         familySelecting=true;
@@ -1163,7 +1174,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         }finally{familySelecting=false;}
       }
       if (route === '/youtube-family/done' && req.method === 'POST' && familyEnabled) {
-        if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
+        if (!session.admin || !sameOrigin(req)) return res.writeHead(403).end();
         disconnectAdmin();fs.rmSync(familyWindowFile, { force: true });handoffAt=0;priorityNotice='';
         void wakeForCommand();
         return redirect(res);
@@ -1180,19 +1191,19 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return html(res,200,'<section class="panel">'+heading('trash','Reset all browser profiles','শুধু Browser data · irreversible')+'<div class="reset-confirm"><p>সব saved Google ও Crunchyroll Chrome login, cookies, browser history ও profiles মুছে যাবে। অন্যান্য Browser login-ও চলে যাবে। আবার Login ও Google Family binding করতে হবে।</p><p>Telegram bot, MongoDB, stock, order এবং customer data মুছবে না। Pending jobs বাতিল হবে না।</p><form method="post" action="/browser/reset-all"><label for="reset-confirm">নিশ্চিত করতে RESET লিখুন</label><input id="reset-confirm" name="confirm" autocomplete="off" required pattern="RESET" placeholder="RESET"><button class="danger">'+glyph('trash')+' Reset all browser profiles</button></form></div><a class="button" href="/">Cancel · Back to dashboard</a></section>');
       }
       if (route === '/browser/reset-all' && req.method === 'POST') {
-        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        if(!session.admin||!sameOrigin(req))return res.writeHead(403).end();
         const form=await body(req);
         if(form.get('confirm')!=='RESET')return html(res,400,'<h1>Confirmation required</h1><a class="button" href="/browser/reset-all">Go back</a>');
         if(!resetDesktopTabs(true))return html(res,409,'<h1>Reset blocked</h1><p>'+escapeHtml(resetBlockReason(true)||'Retry later')+'</p><a class="button" href="/">Back to dashboard</a>');
         return html(res,202,'<h1>Browser reset requested</h1><p>Workers are draining. On safe restart, the saved browser profiles will be deleted. Wait for the dashboard to reconnect, then sign in again.</p><a class="button" href="/">Back to dashboard</a>');
       }
       if (route === '/tabs/reset' && req.method === 'POST') {
-        if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
+        if (!session.admin || !sameOrigin(req)) return res.writeHead(403).end();
         if (!resetDesktopTabs()) return html(res, 409, '<h1>Chrome reset এখন করা যাবে না</h1><p>'+escapeHtml(resetBlockReason() || 'আবার চেষ্টা করো।')+'</p><p><a href="/">ফিরে যাও</a></p>');
         return html(res, 202, '<h1>Chrome নতুন করে খোলা হচ্ছে</h1><p>পুরোনো ট্যাব বন্ধ হবে এবং Startup-এ disposable cache পরিষ্কার হবে। সেভ করা লগইন মুছবে না।</p><p><a href="/">ড্যাশবোর্ডে ফেরো</a></p>');
       }
       if (route === '/storage/cleanup' && req.method === 'POST' && reclaimStorage) {
-        if (!session.admin || req.headers.origin !== 'https://' + req.headers.host) return res.writeHead(403).end();
+        if (!session.admin || !sameOrigin(req)) return res.writeHead(403).end();
         const before = storage();
         reclaimStorage();
         const after = storage();
@@ -1205,7 +1216,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if (route === '/switch' && req.method === 'POST') {
         if (!session.admin) return login(res, 401);
-        if (!restartDesktop || switching || shuttingDown || familyWindowOpen() || req.headers.origin!=='https://'+req.headers.host) return redirect(res);
+        if (!restartDesktop || switching || shuttingDown || familyWindowOpen() || !sameOrigin(req)) return redirect(res);
         const email = ((await body(req)).get('email') || '').trim().toLowerCase();
         if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
           return html(res, 400, '<p>Crunchyroll-এর পুরো ইমেইল দাও।</p><a href="/">ফিরে যাও</a>');
@@ -1287,14 +1298,17 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return redirect(res,liveDesktopPath);
       }
       if (route === '/viewer' && req.method === 'GET') {
-        return html(res, 200, '<h1>Chrome ডেস্কটপ</h1>' + viewerMenu + '<p><a href="/">Runner ড্যাশবোর্ড</a></p>');
+        if(!session.admin)return res.writeHead(403).end();
+        return redirect(res,desktopPath);
       }
       if (route === '/' && req.method === 'GET') {
         const info = statusInfo(session.key);
+        // Keep the Railway design but make the standalone/manual mode explicit.
+        const labControls='<section class="panel engine-panel"><div class="eyebrow">CODESPACES · PRIVATE RUNNER</div><h2>Crunchyroll browser control</h2><p class="muted">Real Chrome · Manual account sign-in · Local profile session. Production Telegram is not connected.</p>'+badgeLab(info.desktop)+'<form method="post" action="/service/login"><input type="hidden" name="service" value="crunchyroll"><button class="success">'+glyph('monitor')+' OPEN CRUNCHYROLL BROWSER</button></form><a class="button primary" href="/viewer">'+glyph('monitor')+' OPEN CHROME DESKTOP</a><a class="button" href="/live-desktop" target="_blank" rel="noopener">'+glyph('monitor')+' LIVE DESKTOP · View only</a><small>Keep port 8080 private. Sign in directly on the official website.</small></section>';
         const free = info.totalMiB > 0 && Number.isFinite(info.freeMiB) ? Math.max(0, Math.min(100, 100 * info.freeMiB / info.totalMiB)) : 0;
         const badge = (id, value) => '<span class="status" role="status" aria-live="polite" id="' + id + '" data-tone="' + statusTone(value) + '">'+glyph('statuscheck')+glyph('statusclock')+glyph('statusalert')+'<span class="status-label">' + escapeHtml(value.replaceAll('_',' ')) + '</span></span>';
         const fact = (label,id,value) => '<div class="fact"><span>'+escapeHtml(label)+'</span><strong id="'+id+'">'+escapeHtml(value)+'</strong></div>';
-        return html(res, 200, '<section class="panel hero"><div class="eyebrow tech-eyebrow">Runner overview<svg class="circuit-line" viewBox="0 0 160 13" preserveAspectRatio="none" aria-hidden="true"><path d="M0 11h9l10-9h141" stroke="currentColor" fill="none" stroke-width="1"/></svg><span class="tech-stripes" aria-hidden="true">///</span></div><h1><span class="overview-title-bot">'+glyph('bot')+'</span>Automation Center</h1>' + '<span class="overview-status" id="worker-status" role="status" data-service="'+info.overview.tone+'" data-active="'+(info.overview.active?'yes':'no')+'" data-waiting="'+(info.overview.text.endsWith('WAITING FOR ORDER')?'yes':'no')+'"><span class="overview-mode" id="worker-mode" data-mode="'+(info.overviewMode==='AUTO MODE'?'auto':'manual')+'" title="'+escapeHtml(info.overviewMode)+'" aria-label="'+escapeHtml(info.overviewMode)+'">'+glyph('bot')+glyph('operator')+'<span>MODE</span></span><span class="overview-state"><span class="overview-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="worker-state">'+escapeHtml(info.overview.text)+'</span></span></span>' +
+        return html(res, 200, labControls+'<section class="panel hero"><div class="eyebrow tech-eyebrow">Runner overview<svg class="circuit-line" viewBox="0 0 160 13" preserveAspectRatio="none" aria-hidden="true"><path d="M0 11h9l10-9h141" stroke="currentColor" fill="none" stroke-width="1"/></svg><span class="tech-stripes" aria-hidden="true">///</span></div><h1><span class="overview-title-bot">'+glyph('bot')+'</span>Automation Center</h1>' + '<span class="overview-status" id="worker-status" role="status" data-service="'+info.overview.tone+'" data-active="'+(info.overview.active?'yes':'no')+'" data-waiting="'+(info.overview.text.endsWith('WAITING FOR ORDER')?'yes':'no')+'"><span class="overview-mode" id="worker-mode" data-mode="'+(info.overviewMode==='AUTO MODE'?'auto':'manual')+'" title="'+escapeHtml(info.overviewMode)+'" aria-label="'+escapeHtml(info.overviewMode)+'">'+glyph('bot')+glyph('operator')+'<span>MODE</span></span><span class="overview-state"><span class="overview-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="worker-state">'+escapeHtml(info.overview.text)+'</span></span></span>' +
           '<p id="worker-detail" role="status" class="muted">' + escapeHtml(info.detail) + '</p><div class="overview-meta"><small class="live-caption" id="live-caption"><i aria-hidden="true"></i><span>Live status · 3s REFRESH</span></small><details class="appearance-menu" id="appearance-menu"><summary aria-label="Change appearance" title="Change appearance"><svg class="appearance-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.5a1.8 1.8 0 0 0 1.3-3c-.8-.8-.2-2 1-2H18a3 3 0 0 0 3-3 9 9 0 0 0-9-10Z"/><path d="M7.5 10h.01M10 6.7h.01M15 7.5h.01M17.5 11h.01" stroke-width="2.8"/></svg><span>Theme</span></summary><div class="appearance-options"><small>Appearance</small><div class="theme-tabs" id="runner-theme" role="group" aria-label="Dashboard appearance"><button type="button" data-theme="classic" aria-pressed="true">Classic</button><button type="button" data-theme="soft" aria-pressed="false">Soft</button><button type="button" data-theme="hybrid" aria-pressed="false">Hybrid</button></div><small class="clock-options-title">Clock style</small><div class="clock-options" id="clock-options" role="group" aria-label="Clock style"><button type="button" data-clock="rail" aria-pressed="true">Precision Rail</button><button type="button" data-clock="terminal" aria-pressed="false">Digital Terminal</button><button type="button" data-clock="segmented" aria-pressed="false">Segmented Clock</button><button type="button" data-clock="warm" aria-pressed="false">Warm Champagne</button></div></div></details></div>'+(session.admin?'<nav class="nav">'+tile('#browser-controls','monitor','Browser Controls','Start · Stop')+tile('/saved-accounts','users','Saved Accounts','Full email · Switch')+(familyEnabled?tile('#family-controls','mail','Google Family','Manager · Login'):'')+tile('#storage-controls','drive','Storage &amp; Cleanup','Cache · Reset')+'</nav>':'')+'</section>' +
           (session.admin?'<section class="panel engine-panel" id="service-logins">'+engineHeading()+Object.keys(services).map(k=>serviceRow(k,info.exclusiveMode)).join('')+'<a class="button success" href="/live-desktop" target="_blank" rel="noopener">'+glyph('monitor')+' LIVE DESKTOP · View only</a><small>Automation চলবে · Keyboard / touch input বন্ধ</small>':'')+
           (session.admin?'<div class="mode-info"><strong id="service-mode-label">'+escapeHtml(info.exclusiveMode?services[info.exclusiveMode].name+' · Selected':info.resetHold?'Login required · Queue paused':'Automatic queue')+'</strong><small id="service-mode-note">'+(info.resetHold?'Login ও Verify করার পরে Resume করুন।':info.exclusiveMode?'Login first, then run selected service or resume auto.':'YouTube orders have priority.')+'</small></div><div class="global-controls"><form id="service-run" method="post" action="/service/run"'+(!['crunchyroll','youtube'].includes(info.exclusiveMode)||info.exclusiveRun||info.familySetupPending?' hidden':'')+'><button class="success">'+glyph('play')+' Verify &amp; run</button></form><form id="service-resume" method="post" action="/service/resume"'+(info.familySetupPending||!info.exclusiveMode&&!info.resetHold?' hidden':'')+'><button>'+glyph('exit')+' Resume auto</button></form></div>'+'</section>':'') +
@@ -1364,13 +1378,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const path = req.url?.split('?')[0];
     const session = readSession(req);
     if(path==='/websockify-live'){
-      if(!session?.admin||req.headers.origin!=='https://'+req.headers.host||switching||shuttingDown){socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
+      if(!session?.admin||!sameOrigin(req)||switching||shuttingDown){socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
       liveViewerSockets.add(socket);socket.once('close',()=>liveViewerSockets.delete(socket));
       delete req.headers.cookie;req.url='/websockify';liveProxy.ws(req,socket,head);return;
     }
     if (path !== '/websockify' || !session ||
       (!session.admin && (exclusiveMode||modeChanging||familyBinding()?.stock === stockId)) ||
-      req.headers.origin !== 'https://' + req.headers.host) {
+      !sameOrigin(req)) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
@@ -1575,6 +1589,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   // One browser worker at a time. Real YouTube jobs receive priority;
   // Crunchyroll executes one command then yields at the result boundary.
   async function wakeForCommand() {
+    if(privateLab)return;
     if(!runnerFenceReady){
       if(runnerFenceChecking||switching||shuttingDown||desktop()!=='DESKTOP_RUNNING')return;
       runnerFenceChecking=true;
