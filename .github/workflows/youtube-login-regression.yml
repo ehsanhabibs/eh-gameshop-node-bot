@@ -1,0 +1,17 @@
+name: YouTube login regression
+on:
+  pull_request:
+    branches: [railway-crunchyroll-worker]
+permissions:
+  contents: read
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check hosted-worker/google-login.js
+      - run: node --check scripts/youtube-family-worker.js
+      - run: node --test tests/hosted-family-google-login.test.js hosted-worker/session-hygiene.test.js
