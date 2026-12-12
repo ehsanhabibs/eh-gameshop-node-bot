@@ -38,6 +38,13 @@ for i in {1..20}; do
 done
 curl -fsS --cacert /tmp/eh-lab-ca.crt https://127.0.0.1:8443/health >/dev/null
 if ! curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+ install -d -m 0755 /usr/local/lib/eh-runner
+ install -m 0700 .devcontainer/dashboard-update.sh /usr/local/lib/eh-runner/dashboard-update.sh
+ if [[ ! -f /data/runner/lab-update-status.json ]]; then
+  tmpstatus=$(mktemp /data/lab/status.XXXXXX)
+  printf '{"state":"READY","commit":"","at":0}\n' > "$tmpstatus"
+  chmod 0640 "$tmpstatus"; chgrp desktop "$tmpstatus"; mv -Tf "$tmpstatus" /data/runner/lab-update-status.json
+ fi
  setsid -f bash "$PWD/.devcontainer/supervise-copy.sh" >/data/lab/runner.log 2>&1 </dev/null
 fi
 for i in {1..60}; do
