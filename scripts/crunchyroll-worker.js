@@ -372,10 +372,60 @@ function controller(page) {
       await delay(250);
       try {
         await guard();
-        if (!await count(dialog) && !await count(profileGate)) return 'selected';
+        const resetOffer=page.getByRole('dialog').filter({hasText:/\b(?:set|create|change|reset)\b[^\n]{0,60}\bpin\b/i,visible:true});
+        const decline=resetOffer.getByRole('button',{name:/^no[ ,]*thanks[.!]?$/i}).filter({visible:true});
+        if(await count(resetOffer)===1&&await count(decline)===1){await decline.click({timeout:4000});console.log('CR_PRIMARY_PIN_RESET_DECLINED');}
+        if (!await count(dialog) && !await count(profileGate) && !await count(resetOffer)) return 'selected';
       } catch (error) {
         if (!/execution context was destroyed/i.test(error?.message || '')) throw error;
       }
+    }
+    return 'form';
+  }
+
+  // Choose the first LIVE tile only after verifying it is the actual primary
+  // in Manage Profiles. Stock ordering is never used for the primary PIN.
+  async function selectLivePrimary(options, primaryPin, authorizeClick, authorizePin, getPassword) {
+    await guard();
+    if(await count(pinPrompt)){
+      await page.goto(origin+'/discover',{waitUntil:'domcontentloaded',timeout:15000});
+      await guard();
+    }
+    await profilePicker.waitFor({timeout:5000}).catch(()=>{});
+    if(await count(pinPrompt)||await count(profilePicker)!==1)return 'unmatched';
+    await dismissCookieNotice();
+    const tiles=page.locator('[data-t="profile-button"]').filter({visible:true});
+    if(await count(tiles)<1||await count(tiles)>5)return 'unmatched';
+    const label=tiles.first().locator('[data-t="profile-name"]');
+    if(await count(label)!==1)return 'unmatched';
+    const name=(await label.innerText()).trim();
+    if(!name||(options.avoidProfiles||[]).includes(name))return 'unmatched';
+    const manageButton=text(/^manage profiles$/i);
+    if(await count(manageButton)!==1)return 'unmatched';
+    await manageButton.click();
+    const identity=await readTile(name);
+    if(!identity.primary){await showManage();await done.click();return 'unmatched';}
+    await showManage();
+    await done.click();
+    await profilePicker.waitFor({timeout:8000});
+    await guard();
+    const first=tiles.first().locator('[data-t="profile-name"]');
+    if(await count(first)!==1||(await first.innerText()).trim()!==name||!authorizeClick())return 'unmatched';
+    console.log('CR_PROFILE_STEP_LIVE_PRIMARY_VERIFIED');
+    await tiles.first().click({timeout:5000});
+    for(let i=0;i<25;i++){
+      await guard();
+      if(await count(pinPrompt)){
+        if(!authorizePin())return 'form';
+        const result=/^\d{4}$/.test(primaryPin)?await enterProfilePin(primaryPin):'rejected';
+        if(result==='rejected'){
+          console.log('CR_PROFILE_STEP_PRIMARY_PIN_REJECTED');
+          return enterPrimaryWithAccountPassword(getPassword);
+        }
+        return result;
+      }
+      if(!await count(profileGate))return 'selected';
+      await delay(250);
     }
     return 'form';
   }
@@ -602,7 +652,7 @@ function controller(page) {
       for(let i=0;i<20;i++){
         await guard();
         if(await pinPrompt.count()){
-          if(!pin)return 'form';
+          if(!pin){console.log('CR_UNEXPECTED_PROFILE_PIN');if(await returnToPicker())break;return 'form';}
           const result=await enterProfilePin(pin);
           if(result!=='rejected')return result;
           rejected=true;
@@ -1203,7 +1253,7 @@ function controller(page) {
   return { accountEmail, profileSnapshot, membershipInfo, membershipWithObservedStatus, resubscribeNotice, enterPrimaryFromResubscribe,
     checkProfileReview, renewDeleteSession, signIn, replace, needsProfile, needsSignIn,
     waitForProfile, requiresVerification, refreshSignIn, selectUnlockedProfile, captureBrowserView,
-    selectPinnedProfile, selectRecoveryProfile, hasCrashed: () => tabCrashed };
+    selectPinnedProfile, selectRecoveryProfile, selectLivePrimary, hasCrashed: () => tabCrashed };
 }
 
 function scopedEmail(token) {
@@ -1288,6 +1338,7 @@ async function run() {
     let explicitRetry = false;
     let recoverySelectionChecked = false;
     let primaryExpiryAttempted = false;
+    let livePrimaryAttempted=false;
     let expiredPrimaryOwnsGate = false;
     let pinResult;
     for (;;) {
@@ -1339,6 +1390,23 @@ async function run() {
             if (pinResult === 'selected') continue;
             expiredPrimaryOwnsGate = pinResult === 'form' || pinResult === 'rejected';
           }
+        }
+        if(!signIn&&autoSelect&&pinBridge&&!livePrimaryAttempted&&!expiredPrimaryOwnsGate){
+          livePrimaryAttempted=true;
+          const options=await post('profile-options',{});
+          try{
+            pinResult=await session.selectLivePrimary({...options,avoidProfiles:[avoidProfile,...(options.avoidProfiles||[])]},primaryPin,
+              ()=>!recovery.pending||recovery.allowUnlocked(),()=>!recovery.pending||recovery.allowProfile(),async()=>{
+                const credentials=await post('session-login',{email:expectedEmail});
+                return credentials.email===expectedEmail&&typeof credentials.password==='string'?credentials.password:'';
+              });
+          }catch(error){
+            if(chromeCrash(error)||session.hasCrashed())throw error;
+            console.warn('CR_LIVE_PRIMARY_ENTRY_UNAVAILABLE',failureCode(error,'PRIMARY_ENTRY_UNAVAILABLE'));
+            pinResult='unmatched';
+          }
+          if(pinResult==='selected')continue;
+          expiredPrimaryOwnsGate=pinResult==='form'||pinResult==='rejected';
         }
         if (!signIn && autoSelect && recovery.pending && !expiredPrimaryOwnsGate && !recoverySelectionChecked && !Number.isFinite(loginDeadline)) {
           recoverySelectionChecked = true;
