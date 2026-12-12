@@ -699,12 +699,27 @@ function controller(page) {
   }
 
   async function createProfile(name, beforeSubmit) {
-    await done.click();
-    await text(/^who['’]s going on an adventure\?$/i).waitFor();
-    const add = text(/^add new(?: profile)?$/i);
-    stopUnless(await add.count() === 1, 'NO_FREE_CRUNCHYROLL_PROFILE_SLOT');
-    await add.click();
-    await field.waitFor();
+    const add = text(/^add new(?: profile)?$/i).or(page.getByRole('button',{name:/^add(?: new)? profile$/i})).filter({visible:true});
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        await showManage();
+        await done.click();
+        // The picker headline varies across locales and UI versions; the unique add control is the gate.
+        await add.or(profilePicker).first().waitFor({timeout:8000});
+        await guard();
+        if(await count(add)===0&&await count(profilePicker))throw Error('NO_FREE_CRUNCHYROLL_PROFILE_SLOT');
+        await add.first().waitFor({timeout:8000});
+        stopUnless(await count(add)===1,'ADD_PROFILE_CONTROL_AMBIGUOUS');
+        await add.click();
+        await field.waitFor({timeout:8000});
+        await guard();
+        break;
+      }catch(error){
+        if(chromeCrash(error)||attempt===1||['NO_FREE_CRUNCHYROLL_PROFILE_SLOT','ADD_PROFILE_CONTROL_AMBIGUOUS'].includes(error.message))throw error;
+        console.warn('CR_ADD_PROFILE_NAV_RETRY');
+        await guard();
+      }
+    }
     const createUrl = page.url();
     let avatarChosen = false;
     try { avatarChosen = await chooseAvatar(); }
@@ -927,18 +942,40 @@ function controller(page) {
       }
       await showManage();
       if (job.mode === 'adopt') {
-        // Read-only import: never create, rename or delete a live profile.
         stage = 'VERIFY_EXISTING_PRIMARY';
         stopUnless(job.targets.length === 1 && job.names.length === 1, 'IMPORT_TARGET_INVALID');
         const [target] = job.targets;
         const [name] = job.names;
-        stopUnless(target.oldName === name && !job.roster.includes(name), 'IMPORT_TARGET_INVALID');
+        const oldName=target.oldName;
+        stopUnless(typeof oldName==='string'&&oldName.length>0&&!job.roster.includes(oldName)&&!job.roster.includes(name), 'IMPORT_TARGET_INVALID');
         for (const current of job.roster) stopUnless(await count(text(current)) === 1, 'OTHER_STOCK_PROFILE_MISMATCH');
-        const existing = await readTile(name);
+        if(oldName!==name)stopUnless(await count(text(name))===0,'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+        const existing = await readTile(oldName);
         stopUnless(existing.primary, 'IMPORT_TARGET_NOT_PRIMARY');
-        stopUnless(await edit(existing.route) === name && await count(deleteProfile) === 0, 'IMPORT_TARGET_CHANGED');
+        stopUnless(await edit(existing.route) === oldName && await count(deleteProfile) === 0, 'IMPORT_TARGET_CHANGED');
+        if(oldName!==name){
+          stage='SAVE_PRIMARY_IMPORT_NAME';
+          await dismissCookieNotice();
+          await field.fill(name);
+          await save.click({trial:true});
+          await guard();
+          // Persist a mutation marker before sending Save. Never auto-replay an uncertain import.
+          await emit('renaming',target,name);
+          sentMutation=true;
+          replaySafe=false;
+          await guard();
+          await save.click();
+          await page.waitForURL(url=>url.origin===origin&&url.pathname!==existing.route,{waitUntil:'domcontentloaded',timeout:5000}).catch(error=>{if(error.name!=='TimeoutError')throw error;});
+          await showManage();
+          await text(name).waitFor();
+          stopUnless(await count(text(name))===1&&await count(text(oldName))===0,'IMPORT_RENAME_NOT_VERIFIED');
+          const renamedPrimary=await readTile(name);
+          stopUnless(renamedPrimary.primary&&renamedPrimary.route===existing.route,'IMPORT_PRIMARY_ID_CHANGED');
+          await emit('renamed',target,name);
+        }
         await showManage();
         stopUnless(await count(text(name)) === 1, 'IMPORT_TARGET_CHANGED');
+        for(const current of job.roster)stopUnless(await count(text(current))===1,'OTHER_STOCK_PROFILE_MISMATCH');
         await emit('adopted', target, name);
         await emit('verified');
         return { outcome: 'success', changes: [{ profileId: target.profileId, name, primary: true }] };
