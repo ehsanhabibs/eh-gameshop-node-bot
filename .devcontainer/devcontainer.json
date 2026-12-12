@@ -24,5 +24,6 @@
   "postStartCommand": "bash .devcontainer/start-lab.sh",
   "remoteEnv": {
     "EH_RUNNER_LAB": "1"
-  }
+  },
+  "postAttachCommand": "bash .devcontainer/start-lab.sh"
 }
