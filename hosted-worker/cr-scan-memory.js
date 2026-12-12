@@ -37,7 +37,7 @@ function verifiedManageLinks(names,rows,origin){
  }
  return new Set(routes.map(p=>p.route)).size===routes.length?routes:null;
 }
-// Each segment uses a separate, recycled page in the same authenticated context.
+// Read every segment in the authenticated browser context.
 // Partial observations are never sent to the bot, including on interrupted scans.
 async function recycledSnapshot(expected,read,report=()=>{}){
  const fail=()=>{throw Error('INCOMPLETE_PROFILE_SNAPSHOT');};
