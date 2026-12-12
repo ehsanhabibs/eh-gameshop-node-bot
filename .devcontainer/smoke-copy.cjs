@@ -17,7 +17,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('n
  const dashboard=await fetch(base+'/',{headers:{cookie}});assert.equal(dashboard.status,200);assert.match(await dashboard.text(),/PRIVATE CODESPACES RUNNER/);
  const viewer=await fetch(base+'/viewer',{headers:{cookie},redirect:'manual'});assert.equal(viewer.status,303);assert.match(viewer.headers.get('location'),/autoconnect=1/);
  const vnc=await fetch(base+'/vnc.html',{headers:{cookie}});assert.equal(vnc.status,200);assert.match(await vnc.text(),/noVNC/i);
- const cross=await fetch(base+'/lab/open',{method:'POST',headers:{cookie,origin:'https://wrong.example.test'}});assert.equal(cross.status,403);
+ const token=access.html.match(/name="lab_csrf" value="([a-f0-9]{64})"/)?.[1];assert.ok(token);
+ const action=(fields,headers={})=>fetch(base+'/lab/select',{method:'POST',headers:{cookie,origin:'http://localhost:8080',...headers},body:new URLSearchParams(fields),redirect:'manual'});
+ assert.equal((await action({base:'1'})).status,403);
+ assert.equal((await action({base:'1',lab_csrf:'0'.repeat(64)})).status,403);
+ assert.equal((await action({base:'1',lab_csrf:token},{'sec-fetch-site':'cross-site'})).status,403);
+ assert.equal((await action({base:'1',lab_csrf:token})).status,303);
+ const other=await fetch(base+'/',{redirect:'manual'});const otherCookie=other.headers.get('set-cookie').split(';')[0];
+ assert.equal((await action({base:'1',lab_csrf:token},{cookie:otherCookie})).status,403);
+ const viewerPath=new URL(viewer.headers.get('location'),base).searchParams.get('path');assert.match(viewerPath,/^websockify\/[a-f0-9]{64}$/);
+ const live=await fetch(base+'/live-desktop',{headers:{cookie},redirect:'manual'});assert.match(new URL(live.headers.get('location'),base).searchParams.get('path'),/^websockify-live\/[a-f0-9]{64}$/);
  const status=await fetch(base+'/lab/scan-status',{headers:{cookie}});assert.deepEqual(await status.json(),{state:'IDLE'});
  const call=(path,body)=>fetch('https://127.0.0.1:8443/api/cr-worker/'+path,{method:'POST',headers:{Authorization:'Bearer '+cfg.key,'Content-Type':'application/json'},body:JSON.stringify(body)});
  const claim=await call('claim',{email:cfg.email});assert.deepEqual(await claim.json(),{job:null});
