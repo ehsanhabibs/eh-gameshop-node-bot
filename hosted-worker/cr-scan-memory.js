@@ -37,4 +37,25 @@ function verifiedManageLinks(names,rows,origin){
  }
  return new Set(routes.map(p=>p.route)).size===routes.length?routes:null;
 }
-module.exports={scanMemoryHigh,createScanMemoryGuard,verifiedManageLinks};
+// Each segment uses a separate, recycled page in the same authenticated context.
+// Partial observations are never sent to the bot, including on interrupted scans.
+async function recycledSnapshot(expected,read,report=()=>{}){
+ const fail=()=>{throw Error('INCOMPLETE_PROFILE_SNAPSHOT');};
+ const validNames=names=>Array.isArray(names)&&names.length>=1&&names.length<=5&&names.every(n=>typeof n==='string'&&n.trim()===n&&n.length>0&&n.length<=60)&&new Set(names).size===names.length;
+ if(await read('email')!==expected)throw Error('ACCOUNT_EMAIL_MISMATCH');
+ const names=await read('list');
+ if(!validNames(names))fail();
+ report('LIST',names.length);
+ const profiles=[];
+ for(const name of names){
+  const row=await read('identity',name,profiles.length+1);
+  if(!row||typeof row.primary!=='boolean'||!/^\/profiles\/manage\/[\w-]{1,128}$/.test(row.route)||profiles.some(p=>p.route===row.route))fail();
+  profiles.push({name,route:row.route,primary:row.primary});
+  report('IDENTITY',profiles.length,names.length);
+ }
+ const finalNames=await read('list');
+ if(!validNames(finalNames)||JSON.stringify([...names].sort())!==JSON.stringify([...finalNames].sort())||profiles.filter(p=>p.primary).length!==1)fail();
+ if(await read('email')!==expected)throw Error('ACCOUNT_EMAIL_MISMATCH');
+ return {email:expected,profiles};
+}
+module.exports={scanMemoryHigh,createScanMemoryGuard,verifiedManageLinks,recycledSnapshot};
