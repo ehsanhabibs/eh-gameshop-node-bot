@@ -10,7 +10,7 @@ test('initial mapping reports external profiles, real capacity and preserves ori
  assert.equal(result.profiles[0].crProfileRoute,'/profiles/manage/abc');assert.equal(result.profiles[0].customerId,'customerA');
  assert.equal(result.profiles[0].pin,'1234');assert.equal(result.profiles.length,1);assert.equal(stock.profiles[0].crProfileRoute,undefined);
  const renamed=reconcileProfiles({...stock,profiles:result.profiles},[p('Nova','abc',true),p('Farian Ahmed','xyz')],email);
- assert.equal(renamed.profiles[0].profile,'Nova');assert.equal(renamed.profiles[0].assignedOrderItemId,'itemA');assert.equal(renamed.profiles[0].history[0].oldName,'Kenzo');
+ assert.equal(renamed.profiles[0].profile,'Nova');assert.equal(renamed.profiles[0].assignedOrderItemId,'itemA');assert.equal(renamed.profiles[0].history.find(h=>h.type==='CR_PROFILE_NAME_SYNC').oldName,'Kenzo');assert.equal(renamed.profiles[0].history.find(h=>h.type==='CR_PROFILE_IDENTITY_LINKED').route,'/profiles/manage/abc');
  assert.equal(renamed.report.changed.length,1);
 });
 test('same name with a new identity is not silently reassigned or sold',()=>{
@@ -27,4 +27,15 @@ test('unknown legacy mapping stays unconfirmed and invalid snapshots cannot chan
  assert.throws(()=>reconcileProfiles(stock,[p('Nova','abc',true)],'wrong@example.test'),/INCOMPLETE/);
  assert.throws(()=>reconcileProfiles(stock,[p('Nova','abc',true),p('Other','abc')],email),/INCOMPLETE/);
  assert.equal(stock.profiles[0].profile,'Kenzo');
+});
+
+test('report exposes stable site IDs without linking unknown owners',()=>{
+ const stock={email,profiles:[{id:'original',profile:'Gold Fish',crProfileRoute:'/profiles/manage/old',crIdentityEmail:email,assignedOrderItemId:'order-1'}]};
+ const renamed=reconcileProfiles(stock,[p('Joy','old',true)],email);
+ assert.equal(renamed.report.identities[0].state,'RENAMED');
+ assert.equal(renamed.profiles[0].assignedOrderItemId,'order-1');
+ const replaced=reconcileProfiles({...stock,profiles:renamed.profiles},[p('Joy','new',true)],email);
+ assert.equal(replaced.report.identities[0].state,'MISSING');
+ assert.equal(replaced.report.unmapped[0].route,'/profiles/manage/new');
+ assert.equal(replaced.profiles[0].assignedOrderItemId,'order-1');
 });
