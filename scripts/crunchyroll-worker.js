@@ -433,6 +433,8 @@ function controller(page) {
     stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
     const list=async()=>{
       await showManage();
+      await done.click();
+      await profilePicker.waitFor({timeout:8000});
       const labels=page.locator('[data-t="profile-name"]').filter({visible:true});
       await labels.first().waitFor({timeout:6000});
       const names=(await labels.allTextContents()).map(n=>n.trim());
