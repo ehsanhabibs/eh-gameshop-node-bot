@@ -1,7 +1,7 @@
 FROM node:22-bookworm-slim
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 NODE_ENV=production
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl dbus-x11 gosu tini xvfb x11vnc x11-utils xauth openbox \
+      ca-certificates curl git dbus-x11 gosu tini xvfb x11vnc x11-utils xauth openbox \
       novnc websockify fonts-liberation \
  && install -d /etc/apt/keyrings \
  && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o /etc/apt/keyrings/google-chrome.asc \
