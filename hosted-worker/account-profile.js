@@ -2,6 +2,8 @@
 
 const { readFileSync, readdirSync, statSync, lstatSync } = require('node:fs');
 const { join, dirname, basename, resolve } = require('node:path');
+const { createHash } = require('node:crypto');
+const accountDirectoryName=/^STK-\d{4}(?:-[a-f0-9]{16})?$/;
 
 function workerIdentity(key) {
   const match = String(key || '').match(/^cr1\.([\w-]{1,420})\.[\w-]{43}$/);
@@ -34,7 +36,7 @@ function accountDirectories(volume) {
   const accounts = join(volume, 'accounts');
   try {
     for (const entry of readdirSync(accounts, { withFileTypes: true })) {
-      if (entry.isDirectory() && /^STK-\d{4}$/.test(entry.name)) directories.push(join(accounts, entry.name));
+      if (entry.isDirectory() && accountDirectoryName.test(entry.name)) directories.push(join(accounts, entry.name));
     }
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   return directories;
@@ -50,12 +52,27 @@ function resolveAccountDirectory(volume, stockId, selectionKey = '') {
   }));
 
   if (requested) {
+    if(requested.stockId!==stockId)throw Error('PROFILE_STOCK_SCOPE_MISMATCH');
     const matches = keyed.filter(item => item.identity?.email === requested.email);
     if (matches.length) {
       matches.sort((left, right) => Number(right.identity.stockId === stockId) - Number(left.identity.stockId === stockId) ||
         right.modifiedAt - left.modifiedAt);
       return matches[0].directory;
     }
+    // If a Stock was replaced with a different email, never open the old
+    // account's browser state for the new identity. Keep the old directory
+    // intact (it may hold a legitimate Google binding) and use a separate
+    // deterministic session directory. Do not copy authentication state.
+    const canonical=stockId==='STK-0005'?volume:join(volume,'accounts',stockId);
+    const conflict=keyed.some(item=>item.identity&&(item.directory===canonical||item.identity.stockId===stockId));
+    if(conflict){
+      const suffix=createHash('sha256').update(requested.email).digest('hex').slice(0,16);
+      const separate=join(volume,'accounts',stockId+'-'+suffix);
+      const prior=keyed.find(item=>item.directory===separate);
+      if(prior?.identity&&(prior.identity.stockId!==stockId||prior.identity.email!==requested.email))throw Error('PROFILE_DIRECTORY_IDENTITY_CONFLICT');
+      return separate;
+    }
+    return canonical;
   }
 
   const existing = keyed.find(item => item.identity?.stockId === stockId);
@@ -91,13 +108,13 @@ function accountInventory(volume, { activeChrome, activeKey = '', activeVerified
   let scanErrors = 0;
   try {
     for (const entry of readdirSync(join(root, 'accounts'), { withFileTypes: true })) {
-      if (entry.isDirectory() && /^STK-\d{4}$/.test(entry.name)) directories.add(join(root, 'accounts', entry.name));
+      if (entry.isDirectory() && accountDirectoryName.test(entry.name)) directories.add(join(root, 'accounts', entry.name));
     }
   } catch (error) { if (error.code !== 'ENOENT') scanErrors++; }
   const active = activeChrome ? resolve(activeChrome) : '';
   const activeRoot = active ? dirname(active) : '';
   if (basename(active) === 'chrome' && (activeRoot === root ||
-      (dirname(activeRoot) === join(root,'accounts') && /^STK-\d{4}$/.test(basename(activeRoot))))) directories.add(activeRoot);
+      (dirname(activeRoot) === join(root,'accounts') && accountDirectoryName.test(basename(activeRoot))))) directories.add(activeRoot);
   const known = new Map(), unidentified = [];
   let profileCount = 0;
   for (const directory of directories) {
@@ -132,7 +149,7 @@ function accountInventory(volume, { activeChrome, activeKey = '', activeVerified
 function labelUnknownProfiles(inventory, catalogRows) {
   const emails = new Map((Array.isArray(catalogRows)?catalogRows:[]).filter(row=>row&&/^STK-\d{4}$/.test(row.stockId)&&typeof row.email==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)).map(row=>[row.stockId,row.email]));
   return inventory.unidentified.map(row=>{
-    const stockId = row.label === 'Base profile' ? 'STK-0005' : row.label;
+    const stockId = row.label === 'Base profile' ? 'STK-0005' : row.label.match(/^STK-\d{4}/)?.[0];
     const email = emails.get(stockId);
     return {...row,stockId,email:email||null};
   });

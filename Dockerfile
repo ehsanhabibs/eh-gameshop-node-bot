@@ -13,6 +13,7 @@ WORKDIR /app
 COPY hosted-worker/package*.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
 COPY hosted-worker/ /app/hosted-worker/
+RUN node --test /app/hosted-worker/session-hygiene.test.js
 RUN node /app/hosted-worker/fix-novnc-touch.js /usr/share/novnc/core/input/gesturehandler.js
 RUN cat /app/hosted-worker/mobile-view.css >> /usr/share/novnc/app/styles/base.css
 COPY scripts/crunchyroll-worker.js /app/scripts/crunchyroll-worker.js

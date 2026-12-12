@@ -38,4 +38,46 @@ async function resetChromeTabs(port, request = fetch) {
   }
   throw Error('CDP_TAB_RESET_INCOMPLETE');
 }
-module.exports = { resetChromeTabs };
+// Retire only the completed service's renderer pages, not cookies or login
+// storage. The gateway must confirm it is idle before each browser action.
+async function retireCrunchyrollTabs(port,{request=fetch,canRetire=()=>false}={}){
+  if(!Number.isInteger(port)||port<1||port>65535)throw Error('INVALID_LOCAL_CDP_PORT');
+  if(!canRetire())return {closed:0,deferred:true};
+  const endpoint='http://127.0.0.1:'+port;
+  const call=(route,method='GET')=>request(endpoint+route,{method,signal:AbortSignal.timeout(3000)});
+  const valid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(id);
+  const pages=async()=>{
+    const response=await call('/json/list');
+    if(!response.ok)throw Error('CDP_TARGET_LIST_FAILED');
+    const rows=await response.json();
+    if(!Array.isArray(rows))throw Error('CDP_TARGET_LIST_INVALID');
+    const tabs=rows.filter(p=>p.type==='page');
+    if(tabs.some(p=>!valid(p.id)))throw Error('CDP_TARGET_ID_INVALID');
+    return tabs;
+  };
+  const crunchyroll=tab=>{
+    try{return ['https://www.crunchyroll.com','https://sso.crunchyroll.com','https://crunchyroll.com'].includes(new URL(tab.url).origin);}
+    catch{return false;}
+  };
+  const tabs=await pages(),targets=tabs.filter(crunchyroll);
+  if(!targets.length)return {closed:0,deferred:false};
+  if(!canRetire())return {closed:0,deferred:true};
+  if(targets.length===tabs.length){
+    const blank=await call('/json/new?'+encodeURIComponent('about:blank'),'PUT');
+    if(!blank.ok||!valid((await blank.json()).id))throw Error('CDP_TAB_OPEN_FAILED');
+  }
+  let closed=0;
+  for(const target of targets){
+    if(!canRetire())return {closed,deferred:true};
+    // Re-read target identity immediately before closing, since manual
+    // navigation can change the service served by a previously seen tab.
+    const current=(await pages()).find(p=>p.id===target.id);
+    if(!current||!crunchyroll(current))continue;
+    if(!canRetire())return {closed,deferred:true};
+    const response=await call('/json/close/'+encodeURIComponent(target.id));
+    if(!response.ok&&(await pages()).some(p=>p.id===target.id))throw Error('CDP_TAB_CLOSE_FAILED');
+    closed++;
+  }
+  return {closed,deferred:false};
+}
+module.exports = { resetChromeTabs, retireCrunchyrollTabs };
