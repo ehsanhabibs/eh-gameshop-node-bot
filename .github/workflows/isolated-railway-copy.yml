@@ -1,0 +1,26 @@
+name: Isolated Railway copy smoke test
+on:
+  push:
+    branches: [codespaces-railway-runner-copy]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the copied Railway image
+        run: docker build -t eh-runner-copy .
+      - name: Start isolated runtime
+        run: |
+          docker run -d --name eh-copy --entrypoint /bin/bash -v "$PWD/.devcontainer:/workspace/.devcontainer:ro" eh-runner-copy -c 'sleep infinity'
+          docker exec -e EH_LAB_SMOKE=1 eh-copy bash /workspace/.devcontainer/start-copy.sh
+      - name: Verify browser, private dashboard, noVNC and local-only API
+        run: docker exec -e NODE_EXTRA_CA_CERTS=/tmp/eh-lab-ca.crt eh-copy node /workspace/.devcontainer/smoke-copy.cjs
+      - name: Print fixed readiness on failure
+        if: failure()
+        run: docker exec eh-copy curl -sS http://127.0.0.1:8080/ready || true
+      - name: Stop isolated test
+        if: always()
+        run: docker rm -f eh-copy || true
