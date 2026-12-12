@@ -1,0 +1,48 @@
+{
+  "name": "EH Gameshop - Railway Runner Copy (isolated)",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": ".."
+  },
+  "overrideCommand": true,
+  "remoteUser": "root",
+  "containerEnv": {
+    "HOME": "/root"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "installZsh": false,
+      "username": "root"
+    }
+  },
+  "forwardPorts": [
+    8080
+  ],
+  "portsAttributes": {
+    "5901": {
+      "onAutoForward": "ignore"
+    },
+    "5902": {
+      "onAutoForward": "ignore"
+    },
+    "6080": {
+      "onAutoForward": "ignore"
+    },
+    "6081": {
+      "onAutoForward": "ignore"
+    },
+    "8080": {
+      "label": "EH Railway Runner - PRIVATE LAB",
+      "onAutoForward": "notify",
+      "visibility": "private"
+    },
+    "8443": {
+      "onAutoForward": "ignore"
+    },
+    "9222": {
+      "onAutoForward": "ignore"
+    }
+  },
+  "postStartCommand": "bash .devcontainer/start-copy.sh",
+  "postAttachCommand": "bash .devcontainer/start-copy.sh"
+}
