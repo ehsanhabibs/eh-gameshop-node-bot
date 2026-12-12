@@ -601,6 +601,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(line==='BROWSER_WORKER_READY'){crLoginStep='ACCOUNT_VERIFIED';crLoginError='';}
       }
       // Forward only fixed diagnostic codes and counts, never page text or URLs.
+      if(/^(?:CR_SCAN_MEMORY_(?:WAIT|RESUME) \d{1,8} \d{1,8}|CR_SCAN_MEMORY_PEAK \d{1,8} \d{1,8} \d{1,8}|CR_PROFILE_SCAN_LINK_FAST_PATH [1-5]|CR_PROFILE_SCAN_LINK_FALLBACK)$/.test(line)){console.log(line);return;}
       if(/^(?:CR_PROFILE_SCAN_(?:STAGE|CRASH_STAGE) (?:OUTSIDE_SCAN|EMAIL_CHECK|MANAGE_OPEN|PICKER_OPEN|IDENTITY_[1-5]|FINAL_LIST|FINAL_EMAIL_CHECK|COMPLETE)|CR_PROFILE_SCAN_EMAIL_VERIFIED|CR_PROFILE_SCAN_PICKER_COUNT [1-5]|CR_PROFILE_SCAN_IDENTITY_READ [1-5] [1-5]|CR_PROFILE_SYNC_(?:STARTED|CRASH_RETRY)|CR_PROFILE_SYNC_ATTEMPT_FAILED [12] [A-Z0-9_]{1,60}|CR_PROFILE_SYNC_FINISHED (?:verified|[A-Z0-9_]{1,60})|CR_CDP_DIAGNOSTICS_(?:READY|UNAVAILABLE)|CR_CDP_TARGET_CRASH [a-zA-Z0-9_-]{1,48} -?\d{1,16})$/.test(line)){console.log(line);return;}
       if(line==='CHROME_TAB_CRASH_EVENT'){
         const mem=memoryPressure(fs.readFileSync);
