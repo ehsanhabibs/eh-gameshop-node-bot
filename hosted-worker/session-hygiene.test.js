@@ -1,0 +1,42 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {resolveAccountDirectory,accountInventory}=require('./account-profile');
+const {clearBrowserCaches,resetRequestedProfiles}=require('./chrome-storage');
+const {retireCrunchyrollTabs}=require('./chrome-tabs');
+const key=(stock,email)=>'cr1.'+Buffer.from(stock+':'+email).toString('base64url')+'.'+'x'.repeat(43);
+function setup(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'session-hygiene-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));return root;}
+function bind(root,id,email){fs.mkdirSync(path.join(root,'home'),{recursive:true});fs.mkdirSync(path.join(root,'chrome'),{recursive:true});fs.writeFileSync(path.join(root,'home','crunchyroll-worker-key'),key(id,email));fs.writeFileSync(path.join(root,'chrome','Cookies'),'fixture');}
+test('replacement email gets its own directory without deleting previous session',t=>{
+ const root=setup(t),old=path.join(root,'accounts','STK-0003');bind(old,'STK-0003','old@example.test');
+ const next=resolveAccountDirectory(root,'STK-0003',key('STK-0003','new@example.test'));
+ assert.notEqual(next,old);assert.match(path.basename(next),/^STK-0003-[a-f0-9]{16}$/);
+ assert.equal(fs.readFileSync(path.join(old,'chrome','Cookies'),'utf8'),'fixture');
+ bind(next,'STK-0003','new@example.test');
+ assert.equal(resolveAccountDirectory(root,'STK-0003',key('STK-0003','new@example.test')),next);
+ assert.equal(resolveAccountDirectory(root,'STK-0003',key('STK-0003','old@example.test')),old);
+ assert.throws(()=>resolveAccountDirectory(root,'STK-0003',key('STK-0004','new@example.test')),/SCOPE_MISMATCH/);
+ assert.equal(accountInventory(root).profileCount,2);
+});
+test('cleanup covers replacement directories but preserves cookies until explicit reset',t=>{
+ const root=setup(t),dir=path.join(root,'accounts','STK-0003-0123456789abcdef');bind(dir,'STK-0003','new@example.test');
+ fs.mkdirSync(path.join(dir,'chrome','Default','Cache'),{recursive:true});clearBrowserCaches(root);
+ assert.equal(fs.existsSync(path.join(dir,'chrome','Default','Cache')),false);
+ assert.equal(fs.existsSync(path.join(dir,'chrome','Cookies')),true);
+ fs.mkdirSync(path.join(root,'runner'));fs.writeFileSync(path.join(root,'runner','browser-reset-requested'),'RESET_BROWSER_PROFILES_V1\n');
+ assert.equal(resetRequestedProfiles(root),true);assert.equal(fs.existsSync(path.join(dir,'chrome')),false);
+});
+function mockTabs(initial){let rows=initial.map(x=>({...x})),events=[];const response=data=>({ok:true,json:async()=>data});
+ return {events,rows:()=>rows,request:async(url,opts)=>{const u=new URL(url);if(u.pathname==='/json/list')return response(rows.map(x=>({...x})));
+ if(u.pathname==='/json/new'){assert.equal(opts.method,'PUT');events.push('blank');const item={id:'blank',type:'page',url:'about:blank'};rows.push(item);return response(item);}
+ if(u.pathname.startsWith('/json/close/')){const id=u.pathname.split('/').at(-1);events.push(id);rows=rows.filter(x=>x.id!==id);return response({});}
+ throw Error('unexpected route');}};
+}
+test('retire completed CR tabs without closing Google or other services',async()=>{
+ const m=mockTabs([{id:'cr',type:'page',url:'https://www.crunchyroll.com/discover'},{id:'google',type:'page',url:'https://families.google.com/families'},{id:'sso',type:'page',url:'https://sso.crunchyroll.com/login'}]);
+ const result=await retireCrunchyrollTabs(9222,{request:m.request,canRetire:()=>true});assert.equal(result.closed,2);assert.deepEqual(m.events,['cr','sso']);assert.deepEqual(m.rows().map(x=>x.id),['google']);
+});
+test('keep Chrome alive with blank tab, and defer retirement when active',async()=>{
+ const m=mockTabs([{id:'cr',type:'page',url:'https://www.crunchyroll.com/discover'}]);
+ assert.equal((await retireCrunchyrollTabs(9222,{request:m.request,canRetire:()=>false})).deferred,true);assert.deepEqual(m.events,[]);
+ assert.equal((await retireCrunchyrollTabs(9222,{request:m.request,canRetire:()=>true})).closed,1);assert.deepEqual(m.events,['blank','cr']);assert.equal(m.rows()[0].url,'about:blank');
+});
