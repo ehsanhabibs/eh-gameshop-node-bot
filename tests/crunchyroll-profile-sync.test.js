@@ -10,7 +10,7 @@ test('initial mapping reports external profiles, real capacity and preserves ori
  assert.equal(result.profiles[0].crProfileRoute,'/profiles/manage/abc');assert.equal(result.profiles[0].customerId,'customerA');
  assert.equal(result.profiles[0].pin,'1234');assert.equal(result.profiles.length,1);assert.equal(stock.profiles[0].crProfileRoute,undefined);
  const renamed=reconcileProfiles({...stock,profiles:result.profiles},[p('Nova','abc',true),p('Farian Ahmed','xyz')],email);
- assert.equal(renamed.profiles[0].profile,'Nova');assert.equal(renamed.profiles[0].assignedOrderItemId,'itemA');assert.equal(renamed.profiles[0].history[0].oldName,'Kenzo');
+ assert.equal(renamed.profiles[0].profile,'Nova');assert.equal(renamed.profiles[0].assignedOrderItemId,'itemA');assert.equal(renamed.profiles[0].history.find(h=>h.type==='CR_PROFILE_NAME_SYNC').oldName,'Kenzo');assert.equal(renamed.profiles[0].history.find(h=>h.type==='CR_PROFILE_IDENTITY_LINKED').route,'/profiles/manage/abc');
  assert.equal(renamed.report.changed.length,1);
 });
 test('same name with a new identity is not silently reassigned or sold',()=>{
