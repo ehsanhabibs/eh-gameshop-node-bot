@@ -1,0 +1,16 @@
+name: Crunchyroll report and identity
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check lib/crunchyroll-stock.js
+      - run: node --test tests/crunchyroll-profile-sync.test.js tests/cr-scan-report-ui.test.js tests/screen-cleanup.test.js
