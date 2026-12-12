@@ -13,6 +13,17 @@ install -d -m 0700 /data/lab
 if [[ ! -s /data/lab/config.json ]]; then
  node -e 'const fs=require("fs"),crypto=require("crypto"),rand=()=>crypto.randomBytes(32).toString("base64url");const stockId="STK-0005",email="fixture@example.test";fs.writeFileSync("/data/lab/config.json",JSON.stringify({stockId,email,key:"cr1."+Buffer.from(stockId+":"+email).toString("base64url")+"."+rand(),bridge:rand(),ticket:rand(),admin:rand()}),{mode:0o600})'
 fi
+if [[ "${EH_LAB_SMOKE:-0}" == 1 ]]; then
+ export EH_LAB_EXPECTED_HOST="127.0.0.1:8080"
+else
+ : "${CODESPACE_NAME:?Open this inside the Codespace}"
+ domain="${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
+ export EH_LAB_EXPECTED_HOST="$CODESPACE_NAME-8080.$domain"
+fi
+# Only fixture identity; never import real credentials or Railway sessions.
+install -d -m 0700 -o desktop -g desktop /data/runner
+node -e 'const fs=require("fs"),{stockId,key,admin}=require("/data/lab/config.json");if(stockId!=="STK-0005"||!key||!admin)throw Error("Invalid lab fixture");fs.writeFileSync("/data/lab/dashboard-access.json",JSON.stringify({stockId,key,admin}),{mode:0o600})'
+install -m 0600 -o desktop -g desktop /data/lab/dashboard-access.json /data/runner/lab-dashboard-access.json
 if [[ ! -s /data/lab/tls.crt ]]; then
  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout /data/lab/tls.key -out /data/lab/tls.crt >/dev/null 2>&1
  chmod 0644 /data/lab/tls.crt
@@ -32,11 +43,7 @@ fi
 for i in {1..60}; do
  if curl -fsS http://127.0.0.1:8080/ready >/dev/null 2>&1; then
   echo "Railway copy: DESKTOP_RUNNING"
-  if [[ "${EH_LAB_SMOKE:-0}" != 1 ]]; then
-   ticket="$(node -p 'require("/data/lab/config.json").ticket')"
-   domain="${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
-   echo "Private first-use dashboard: https://$CODESPACE_NAME-8080.$domain/access#$ticket"
-  fi
+  echo "Open Port 8080 (Private) to enter the dashboard directly."
   exit 0
  fi
  sleep 1
