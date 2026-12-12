@@ -2,6 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { browserStorage } = require('../hosted-worker/chrome-storage');
+const { memoryPressure } = require('../hosted-worker/memory-guard');
+const { createScanMemoryGuard, verifiedManageLinks } = require('../hosted-worker/cr-scan-memory');
 const { adaptiveSignIn, enterLogin, classifyLoginFailure, watchAuthNetwork } = require('../hosted-worker/cr-adaptive-login');
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
@@ -182,7 +184,7 @@ function parseMembership(text){
 function controller(page) {
   let tabCrashed = false;
   let inactiveMembershipObserved = false;
-  let scanStage='OUTSIDE_SCAN';
+  let scanStage='OUTSIDE_SCAN',scanMemoryCheck=null;
   const scanStep=stage=>{scanStage=stage;console.log('CR_PROFILE_SCAN_STAGE',stage);};
   page.on('crash', () => { tabCrashed = true; console.warn('CHROME_TAB_CRASH_EVENT');console.warn('CR_PROFILE_SCAN_CRASH_STAGE',scanStage); });
   const text = label => page.getByText(label, { exact: true }).filter({ visible: true });
@@ -251,7 +253,10 @@ function controller(page) {
   }
   async function open(route) {
     await guard();
-    if (new URL(page.url()).pathname !== route) await page.goto(origin + route, { waitUntil: 'domcontentloaded' });
+    if (new URL(page.url()).pathname !== route) {
+      if(scanMemoryCheck)await scanMemoryCheck();
+      await page.goto(origin + route, { waitUntil: 'domcontentloaded' });
+    }
     await guard();
   }
   async function accountEmail() {
@@ -485,6 +490,7 @@ function controller(page) {
     await showManage();
     const tile = text(name);
     stopUnless(await count(tile) === 1, 'STOCK_PROFILE_NOT_FOUND_ON_SITE');
+    if(scanMemoryCheck)await scanMemoryCheck();
     await tile.click();
     await text(/^edit profile$/i).waitFor();
     await guard();
@@ -494,29 +500,95 @@ function controller(page) {
   }
 
   async function profileSnapshot(expected){
-    scanStep('EMAIL_CHECK');
-    stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
-    console.log('CR_PROFILE_SCAN_EMAIL_VERIFIED');
-    const list=async()=>{
-      scanStep('MANAGE_OPEN');await showManage();
-      scanStep('PICKER_OPEN');await done.click();
-      await profilePicker.waitFor({timeout:8000});
-      const labels=page.locator('[data-t="profile-name"]').filter({visible:true});
-      await labels.first().waitFor({timeout:6000});
-      const names=(await labels.allTextContents()).map(n=>n.trim());
-      stopUnless(names.length>=1&&names.length<=5&&names.every(Boolean)&&new Set(names).size===names.length,'INCOMPLETE_PROFILE_SNAPSHOT');
-      return names;
-    };
-    const names=await list(),profiles=[];
-    console.log('CR_PROFILE_SCAN_PICKER_COUNT',names.length);
-    for(const name of names){scanStep('IDENTITY_'+(profiles.length+1));const identity=await readTile(name);profiles.push({name,...identity});console.log('CR_PROFILE_SCAN_IDENTITY_READ',profiles.length,names.length);}
-    scanStep('FINAL_LIST');const finalNames=await list();
-    stopUnless(JSON.stringify([...names].sort())===JSON.stringify([...finalNames].sort())&&new Set(profiles.map(p=>p.route)).size===profiles.length&&profiles.filter(p=>p.primary).length===1,'INCOMPLETE_PROFILE_SNAPSHOT');
-    scanStep('FINAL_EMAIL_CHECK');
-    await showManage();
-    stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
-    scanStep('COMPLETE');scanStage='OUTSIDE_SCAN';
-    return {email:expected,profiles};
+    let peakRaw=0,peakWorking=0,limit=0,cdp;
+    const sample=()=>{const m=memoryPressure(fs.readFileSync);if(m){peakRaw=Math.max(peakRaw,m.usage);peakWorking=Math.max(peakWorking,m.workingSet??m.usage);limit=m.limit;}};
+    const timer=setInterval(sample,150);timer.unref?.();sample();
+    const pattern='**/*';
+    // Only suppress nonessential media for the read-only inspection.
+    // Keep JS, CSS, API requests, cookies and all verification controls intact.
+    const lightRoute=route=>['image','media','font'].includes(route.request().resourceType())?route.abort():route.continue();
+    let routed=false;
+    try{
+      await page.route(pattern,lightRoute);routed=true;
+      scanMemoryCheck=createScanMemoryGuard({read:fs.readFileSync,wait:delay,report:(state,used,max)=>console.log('CR_SCAN_MEMORY_'+state,used,max),collect:async()=>{
+        try{
+          if(!cdp)cdp=await page.context().newCDPSession(page);
+          await cdp.send('HeapProfiler.collectGarbage');
+        }catch{}
+      }});
+      scanStep('EMAIL_CHECK');await scanMemoryCheck();
+      stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
+      console.log('CR_PROFILE_SCAN_EMAIL_VERIFIED');
+      const list=async()=>{
+        scanStep('MANAGE_OPEN');await showManage();
+        scanStep('PICKER_OPEN');await scanMemoryCheck();await done.click();
+        await profilePicker.waitFor({timeout:8000});
+        const labels=page.locator('[data-t="profile-name"]').filter({visible:true});
+        await labels.first().waitFor({timeout:6000});
+        const names=(await labels.allTextContents()).map(n=>n.trim());
+        stopUnless(names.length>=1&&names.length<=5&&names.every(Boolean)&&new Set(names).size===names.length,'INCOMPLETE_PROFILE_SNAPSHOT');
+        return names;
+      };
+      const manageLinks=async names=>{
+        await showManage();
+        const rows=[];
+        for(const name of names){
+          const tile=text(name);
+          if(await count(tile)!==1)return null;
+          const href=await tile.evaluate(el=>{
+            const link=el.closest('a[href]');
+            return link?.getAttribute('href')||null;
+          });
+          rows.push({name,href});
+        }
+        return verifiedManageLinks(names,rows,origin);
+      };
+      const names=await list(),profiles=[];
+      console.log('CR_PROFILE_SCAN_PICKER_COUNT',names.length);
+      let links=await manageLinks(names);
+      if(links){
+        // The actual first live picker entry must also be verified as primary
+        // by the existing edit-page check. Never use stock order.
+        scanStep('IDENTITY_1');const primary=await readTile(names[0]);
+        if(primary.primary&&primary.route===links[0].route){
+          profiles.push(...links.map((p,i)=>({...p,primary:i===0})));
+          console.log('CR_PROFILE_SCAN_LINK_FAST_PATH',profiles.length);
+        }else links=null;
+      }
+      if(!links){
+        console.log('CR_PROFILE_SCAN_LINK_FALLBACK');
+        for(const name of names){
+          await scanMemoryCheck();
+          scanStep('IDENTITY_'+(profiles.length+1));
+          const identity=await readTile(name);profiles.push({name,...identity});
+          console.log('CR_PROFILE_SCAN_IDENTITY_READ',profiles.length,names.length);
+          // Reuse the previous manage document on SPA history navigation.
+          // On unexpected route, the next readTile/showManage does a checked load.
+          if(profiles.length<names.length){
+            await scanMemoryCheck();
+            await page.goBack({waitUntil:'domcontentloaded',timeout:8000}).catch(error=>{if(chromeCrash(error)||tabCrashed)throw error;});
+            await guard();
+          }
+        }
+      }
+      scanStep('FINAL_LIST');const finalNames=await list();
+      stopUnless(JSON.stringify([...names].sort())===JSON.stringify([...finalNames].sort())&&new Set(profiles.map(p=>p.route)).size===profiles.length&&profiles.filter(p=>p.primary).length===1,'INCOMPLETE_PROFILE_SNAPSHOT');
+      if(links){
+        const finalLinks=await manageLinks(finalNames);
+        stopUnless(finalLinks&&JSON.stringify(finalLinks.map(p=>p.name+'='+p.route).sort())===JSON.stringify(links.map(p=>p.name+'='+p.route).sort())&&finalNames[0]===names[0],'INCOMPLETE_PROFILE_SNAPSHOT');
+      }
+      scanStep('FINAL_EMAIL_CHECK');
+      await showManage();
+      stopUnless(await accountEmail()===expected,'ACCOUNT_EMAIL_MISMATCH');
+      scanStep('COMPLETE');
+      return {email:expected,profiles};
+    }finally{
+      scanMemoryCheck=null;clearInterval(timer);sample();
+      console.log('CR_SCAN_MEMORY_PEAK',Math.round(peakRaw/1048576),Math.round(peakWorking/1048576),Math.round(limit/1048576));
+      if(cdp)await cdp.detach().catch(()=>{});
+      if(routed)await page.unroute(pattern,lightRoute).catch(()=>{});
+      scanStage='OUTSIDE_SCAN';
+    }
   }
 
   async function enterProfilePin(pin) {

@@ -74,3 +74,21 @@ test('gateway permits bounded crash diagnostics without forwarding arbitrary pag
  for(const line of ['CR_PROFILE_SCAN_STAGE EMAIL_CHECK','CR_PROFILE_SCAN_STAGE IDENTITY_5','CR_PROFILE_SCAN_CRASH_STAGE PICKER_OPEN','CR_PROFILE_SYNC_ATTEMPT_FAILED 2 CHROME_TAB_CRASHED','CR_CDP_TARGET_CRASH crashed 11','CR_PROFILE_SYNC_FINISHED verified'])assert.equal(check(line),true,line);
  for(const line of ['CR_PROFILE_SCAN_STAGE person@example.test','CR_CDP_TARGET_CRASH https://example.test 1','CR_PROFILE_SCAN_IDENTITY_READ 99 99'])assert.equal(check(line),false,line);
 });
+
+test('scan link fast path requires complete exact unique same-origin routes',()=>{
+ const {verifiedManageLinks}=require('./cr-scan-memory'),origin='https://www.crunchyroll.com';
+ const names=['One','Two'],rows=[{name:'One',href:'/profiles/manage/a'},{name:'Two',href:'/profiles/manage/b'}];
+ assert.deepEqual(verifiedManageLinks(names,rows,origin),[{name:'One',route:'/profiles/manage/a'},{name:'Two',route:'/profiles/manage/b'}]);
+ for(const bad of [[rows[0]],[rows[0],{...rows[1],href:'/profiles/manage/a'}],[rows[0],{...rows[1],href:'https://elsewhere.example/profiles/manage/b'}],[rows[0],{...rows[1],name:'Other'}],[rows[0],{...rows[1],href:'/profiles/manage/b?x=1'}]])assert.equal(verifiedManageLinks(names,bad,origin),null);
+});
+test('scan memory guard waits and resumes or fails closed under sustained pressure',async()=>{
+ const {createScanMemoryGuard,scanMemoryHigh}=require('./cr-scan-memory');
+ assert.equal(scanMemoryHigh({usage:950,limit:1000,workingSet:400}),false);
+ assert.equal(scanMemoryHigh({usage:850,limit:1000,workingSet:800}),true);
+ let usage=850,now=0,events=[];
+ const read=p=>p.endsWith('memory.current')?String(usage):p.endsWith('memory.max')?'1000':p.endsWith('memory.stat')?'inactive_file 0':(()=>{throw Error('missing')})();
+ const guard=createScanMemoryGuard({read,now:()=>now,wait:async ms=>{now+=ms;},collect:async()=>{usage=500;},report:state=>events.push(state)});
+ await guard();assert.deepEqual(events,['WAIT','RESUME']);
+ usage=850;now=0;
+ await assert.rejects(createScanMemoryGuard({read,now:()=>now,wait:async ms=>{now+=ms;},maxWaitMs:3000})(),/SCAN_MEMORY_PRESSURE/);
+});
