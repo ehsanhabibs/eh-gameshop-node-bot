@@ -27,6 +27,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('n
  assert.equal((await action({base:'1',lab_csrf:token},{cookie:otherCookie})).status,403);
  const viewerPath=new URL(viewer.headers.get('location'),base).searchParams.get('path');assert.match(viewerPath,/^websockify\/[a-f0-9]{64}$/);
  const live=await fetch(base+'/live-desktop',{headers:{cookie},redirect:'manual'});assert.match(new URL(live.headers.get('location'),base).searchParams.get('path'),/^websockify-live\/[a-f0-9]{64}$/);
+ const upgrade=(path,extra={})=>new Promise((resolve,reject)=>{
+  const request=http.request(base+'/'+path,{headers:{cookie,origin:'http://localhost:8080',connection:'Upgrade',upgrade:'websocket','sec-websocket-version':'13','sec-websocket-key':'dGhlIHNhbXBsZSBub25jZQ==','sec-websocket-protocol':'binary',...extra}});
+  request.setTimeout(5000,()=>request.destroy(Error('upgrade timeout')));
+  request.on('upgrade',(response,socket)=>{socket.destroy();resolve(response.statusCode);});
+  request.on('response',response=>{response.resume();resolve(response.statusCode);});
+  request.on('error',reject);request.end();
+ });
+ assert.equal(await upgrade('websockify/'+'0'.repeat(64)),401);
+ assert.equal(await upgrade(viewerPath,{'sec-fetch-site':'cross-site'}),401);
+ assert.equal(await upgrade(viewerPath),101);
  const status=await fetch(base+'/lab/scan-status',{headers:{cookie}});assert.deepEqual(await status.json(),{state:'IDLE'});
  const call=(path,body)=>fetch('https://127.0.0.1:8443/api/cr-worker/'+path,{method:'POST',headers:{Authorization:'Bearer '+cfg.key,'Content-Type':'application/json'},body:JSON.stringify(body)});
  const claim=await call('claim',{email:cfg.email});assert.deepEqual(await claim.json(),{job:null});
