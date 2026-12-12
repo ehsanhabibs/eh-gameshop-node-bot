@@ -28,3 +28,14 @@ test('unknown legacy mapping stays unconfirmed and invalid snapshots cannot chan
  assert.throws(()=>reconcileProfiles(stock,[p('Nova','abc',true),p('Other','abc')],email),/INCOMPLETE/);
  assert.equal(stock.profiles[0].profile,'Kenzo');
 });
+
+test('report exposes stable site IDs without linking unknown owners',()=>{
+ const stock={email,profiles:[{id:'original',profile:'Gold Fish',crProfileRoute:'/profiles/manage/old',crIdentityEmail:email,assignedOrderItemId:'order-1'}]};
+ const renamed=reconcileProfiles(stock,[p('Joy','old',true)],email);
+ assert.equal(renamed.report.identities[0].state,'RENAMED');
+ assert.equal(renamed.profiles[0].assignedOrderItemId,'order-1');
+ const replaced=reconcileProfiles({...stock,profiles:renamed.profiles},[p('Joy','new',true)],email);
+ assert.equal(replaced.report.identities[0].state,'MISSING');
+ assert.equal(replaced.report.unmapped[0].route,'/profiles/manage/new');
+ assert.equal(replaced.profiles[0].assignedOrderItemId,'order-1');
+});
