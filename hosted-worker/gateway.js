@@ -167,6 +167,26 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const cleanSlate=fs.existsSync(join(stateDir,'browser-reset-clean-slate'));
   let resetHold=fs.existsSync(resetHoldFile);
   let resetLoginId='';
+  // Railway deployment ID is stable across Chrome/account switches.
+  // Never invalidate fresh requests on ordinary internal desktop restarts.
+  const deploymentId=process.env.RAILWAY_DEPLOYMENT_ID||'';
+  const deploymentFenceFile=join(stateDir,'cr-deployment-fence.json');
+  let deploymentCutoff=0,runnerFenceReady=!deploymentId,runnerFenceChecking=false;
+  if(deploymentId){
+    let previous;
+    try{previous=JSON.parse(fs.readFileSync(deploymentFenceFile,'utf8'));}catch{}
+    if(previous?.id===deploymentId&&Number.isSafeInteger(previous.at)&&previous.at>0)deploymentCutoff=previous.at;
+    else{
+      deploymentCutoff=Date.now();
+      const tmp=deploymentFenceFile+'.tmp';
+      fs.writeFileSync(tmp,JSON.stringify({id:deploymentId,at:deploymentCutoff}),{mode:0o600});
+      fs.renameSync(tmp,deploymentFenceFile);
+      // Old manual service selection must not obstruct fresh Telegram login.
+      fs.rmSync(exclusiveFile,{force:true});
+      fs.rmSync(familyWindowFile,{force:true});
+      console.log('RUNNER_DEPLOYMENT_FENCE_CREATED',deploymentCutoff);
+    }
+  }
   let resetAt=resetHold?Math.floor(fs.statSync(resetHoldFile).mtimeMs):0;
   const selectedCrFile=join(home,'crunchyroll-selected');
   const familyChosen=()=>!cleanSlate||fs.existsSync(familySelectionFile)||Boolean(familyBinding());
@@ -216,7 +236,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let lastCleanup = 0;
   let retireCrPending=false;
   let handledLogin = '';
-  const idleMemoryGuard=createIdleMemoryGuard();
+  const idleMemoryGuard=createIdleMemoryGuard({threshold:90,idleMs:60000,cooldownMs:300000});
   const memoryResetStamp=join(stateDir,'last-idle-memory-reset');
   let lastMemoryReset=0;
   try{lastMemoryReset=Number(fs.readFileSync(memoryResetStamp,'utf8'))||0;}catch{}
@@ -547,6 +567,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function launch(key) {
+    if(!runnerFenceReady){console.log('RUNNER_WAITING_FOR_DEPLOYMENT_FENCE');return;}
     if(typeof key!=='string'||workerIdentity(key)?.stockId!==stockId){console.warn('SESSION_LAUNCH_SCOPE_REJECTED');return;}
     if ((exclusiveMode&&!(exclusiveMode==='crunchyroll'&&exclusiveRun))||modeChanging||familyWorker||familyBusy||familyRouting||worker || stoppingWorker || paused || switching || shuttingDown || familyWindowOpen()) return;
     clearTimeout(restart);
@@ -1289,12 +1310,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     proxy.ws(req, socket, head);
   });
 
-  async function nextQueuedStock(after,resetLoginOnly=false) {
+  async function nextQueuedStock(after,resetLoginOnly=false,fenceOnly=false) {
     if (bridge.length >= 32) {
       const response = await fetch(botUrl + '/api/cr-worker/dispatch', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { 'X-Cr-Profile-Bridge': bridge, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: workerVersion, after, resetLoginOnly, activeStockId: stockId,
+        body: JSON.stringify({ version: workerVersion, after:Math.max(after,deploymentCutoff), resetLoginOnly, fenceOnly, ...(deploymentCutoff?{deploymentCutoff}:{}), activeStockId: stockId,
           waitingForLogin: canRefreshSignIn(), verificationRequired: status==='WAITING_FOR_CRUNCHYROLL_APPROVAL', loginFailureCode:crLoginError, waitingForProfile: waitingForProfile(),
           workerPresent: Boolean(worker || stoppingWorker),
           loginReady: status === 'BROWSER_WORKER_READY', handledLogin })
@@ -1304,7 +1325,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return response.json();
       }
     }
-    if(resetLoginOnly)return null;
+    if(resetLoginOnly||fenceOnly||deploymentCutoff&&!runnerFenceReady)return null;
     // A runner can still wake for its selected Stock during a bot rollout.
     const key = !worker && readSavedKey();
     if (!key) return null;
@@ -1464,6 +1485,18 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   // One browser worker at a time. Real YouTube jobs receive priority;
   // Crunchyroll executes one command then yields at the result boundary.
   async function wakeForCommand() {
+    if(!runnerFenceReady){
+      if(runnerFenceChecking||switching||shuttingDown||desktop()!=='DESKTOP_RUNNING')return;
+      runnerFenceChecking=true;
+      try{
+        const reply=await nextQueuedStock(deploymentCutoff,false,true);
+        if(Number.isSafeInteger(reply?.deploymentCutoff)&&reply.deploymentCutoff>=deploymentCutoff){
+          runnerFenceReady=true;console.log('RUNNER_DEPLOYMENT_FENCE_READY');
+        }
+      }catch(e){console.warn('RUNNER_DEPLOYMENT_FENCE_RETRY',e.code||e.name);}
+      finally{runnerFenceChecking=false;}
+      if(!runnerFenceReady)return;
+    }
     // A running profile job can pause for security approval during re-login.
     // Dispatch only its login response here and retain the ordinary busy guards.
     if (!checkingQueue && (!resetHold||resetLoginId||exclusiveMode==='crunchyroll'&&exclusiveRun) && !modeChanging && canRefreshSignIn() &&
@@ -1487,18 +1520,18 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       checkingQueue=true;
       try{
         const generation=stopGeneration;
-        const next=await nextQueuedStock(resetAt,true);
+        const next=await nextQueuedStock(Math.max(resetAt,deploymentCutoff),true);
         if(!resetHold||generation!==stopGeneration||exclusiveMode||modeChanging||switching||shuttingDown||worker||familyWorker||pendingLogin||adminViewerSockets.size||scopedViewerSockets.size)return;
         const login=next?.login;
         if(!login||login.explicit!==true||login.action!=='prepare'||typeof login.id!=='string'||login.id===resetLoginId||
           !Number.isSafeInteger(login.at)||login.at<=resetAt||Date.now()-login.at>600000||typeof next.key!=='string'||workerIdentity(next.key)?.stockId!==next.stockId)return;
-        if(next.stockId!==stockId){switchAccount(next.stockId,next.key);return;}
+        if(next.stockId!==stockId){if(switchAccount(next.stockId,next.key))console.log('CR_RESET_LOGIN_SWITCH',next.stockId);return;}
         if(!await keyWorks(next.key,stockId))return;
         if(!resetHold||generation!==stopGeneration||exclusiveMode||modeChanging||switching||shuttingDown||worker||familyWorker||pendingLogin||adminViewerSockets.size||scopedViewerSockets.size)return;
         resetLoginId=login.id;
         fs.rmSync(pausedFile,{force:true});paused=false;
         writePrivateFile(selectedCrFile,'1\n');
-        console.log('CR_RESET_LOGIN_BOOTSTRAP',stockId);
+        console.log('CR_RESET_LOGIN_BOOTSTRAP',stockId,'source=explicit-crlink');
         rememberKey(next.key);
       }catch(e){console.warn('CR_RESET_LOGIN_BOOTSTRAP_FAILED',e.code||e.name);}
       finally{checkingQueue=false;}
@@ -1563,7 +1596,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if(!paused&&restart)return;
       fs.rmSync(pausedFile,{force:true});paused=false;
-      console.log('RUNNER_PRIORITY_CRUNCHYROLL_TURN',stockId);
+      console.log('RUNNER_PRIORITY_CRUNCHYROLL_TURN',stockId,'source='+(next.login?.action||'queued-job-or-scan'));
       rememberKey(next.key);
     }catch(error){if(error.code!=='ENOENT')console.warn('Queue wake check failed:',error.code||error.name);}
     finally{checkingQueue=false;}
