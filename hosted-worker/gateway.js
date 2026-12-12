@@ -166,6 +166,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const resetHoldFile=join(stateDir,'browser-reset-hold');
   const cleanSlate=fs.existsSync(join(stateDir,'browser-reset-clean-slate'));
   let resetHold=fs.existsSync(resetHoldFile);
+  let resetLoginId='';
+  let resetAt=resetHold?Math.floor(fs.statSync(resetHoldFile).mtimeMs):0;
   const selectedCrFile=join(home,'crunchyroll-selected');
   const familyChosen=()=>!cleanSlate||fs.existsSync(familySelectionFile)||Boolean(familyBinding());
   const crChosen=()=>!cleanSlate||fs.existsSync(selectedCrFile)||fs.existsSync(join(home,'crunchyroll-last-verified'));
@@ -609,12 +611,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           const identity = workerIdentity(readSavedKey());
           if (identity?.stockId === stockId && maskEmail(identity.email) === chromeEmail) {
             writePrivateFile(join(home, 'crunchyroll-last-verified'), JSON.stringify({ email: identity.email, at: Date.now() }));
-            if(exclusiveMode==='crunchyroll'&&exclusiveRun&&!modeChanging){
+            if(((exclusiveMode==='crunchyroll'&&exclusiveRun)||(resetHold&&resetLoginId))&&!modeChanging){
               // Explicit Verify & Run has now passed exact account verification.
               // Preserve the worker and queue; close only input-enabled viewers.
               disconnectAdmin();for(const socket of scopedViewerSockets)socket.destroy();
               fs.rmSync(exclusiveFile,{force:true});fs.rmSync(resetHoldFile,{force:true});fs.rmSync(familyWindowFile,{force:true});
-              exclusiveMode='';exclusiveRun=false;resetHold=false;
+              exclusiveMode='';exclusiveRun=false;resetHold=false;resetLoginId='';
               console.log('CR_ACCOUNT_VERIFIED_AUTO_RESUMED');
             }
           }
@@ -744,9 +746,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const selectedReady=exclusiveRun&&(exclusiveMode==='youtube'?familyStatus==='WORKER_READY':status==='BROWSER_WORKER_READY');
     return { status: exclusiveMode ? (modeChanging?'SWITCHING_SERVICE':exclusiveRun?(selectedReady?'SELECTED_SERVICE_READY':selectedWorkerStatus):'SERVICE_MANUAL_MODE') : familyManual ? 'GOOGLE_FAMILY_MANUAL_MODE' : status,
       overviewMode:(exclusiveMode&&!exclusiveRun)||familyManual||(resetHold&&!exclusiveRun)?'MANUAL MODE':'AUTO MODE',
-      overview:resetHold&&!exclusiveMode?{text:'LOGIN REQUIRED · QUEUE PAUSED',tone:'warn',active:false}:overviewBadge({familyJob:familyDisplayJob,crJob:crDisplayJob,mode:exclusiveMode,run:exclusiveRun,raw:status,family:familyStatus,desktopState:desktop(),changing:modeChanging||switching,manual:familyManual}),
+      overview:resetHold&&!exclusiveMode&&!worker?{text:'LOGIN REQUIRED · QUEUE PAUSED',tone:'warn',active:false}:overviewBadge({familyJob:familyDisplayJob,crJob:crDisplayJob,mode:exclusiveMode,run:exclusiveRun,raw:status,family:familyStatus,desktopState:desktop(),changing:modeChanging||switching,manual:familyManual}),
       exclusiveMode,exclusiveRun,selectedReady,serviceBusy:modeChanging||switching||familyBusy||Boolean(worker&&queueHadJob)||stoppingWorker,
-      detail: pendingFamilySetup?(familyStatus==='WAITING_FOR_GOOGLE_SIGN_IN'?'Google Login করুন · সঠিক Gmail যাচাই হলে Auto Queue চালু হবে।':familyStatus==='WAITING_FOR_MANAGER_VERIFICATION'?'নির্বাচিত Gmail মিলছে না · সঠিক Account নির্বাচন করুন।':familyStatus==='WORKER_START_FAILED'||familyStatus==='DISCONNECTED'?'Verification থেমেছে · Manager আবার Select করুন।':'Manager যাচাই চলছে · সফল হলে Auto Queue নিজে চালু হবে।'):resetHold&&!exclusiveMode?'Reset সম্পন্ন। নতুন Account Login ও Verify করে Resume চাপুন।':exclusiveMode ? services[exclusiveMode].name+' selected · অন্য Service-এর কাজ অপেক্ষায় থাকবে।'+(exclusiveRun&&exclusiveMode==='crunchyroll'?' '+detail:'') : familyManual ? (priorityNotice||'Google Family browsing · নতুন reseller order নিরাপদ জায়গায় এলে অগ্রাধিকার পাবে।') : priorityActive()?(priorityNotice||'Reseller order priority · Browser automation চলছে।'):detail,
+      detail: pendingFamilySetup?(familyStatus==='WAITING_FOR_GOOGLE_SIGN_IN'?'Google Login করুন · সঠিক Gmail যাচাই হলে Auto Queue চালু হবে।':familyStatus==='WAITING_FOR_MANAGER_VERIFICATION'?'নির্বাচিত Gmail মিলছে না · সঠিক Account নির্বাচন করুন।':familyStatus==='WORKER_START_FAILED'||familyStatus==='DISCONNECTED'?'Verification থেমেছে · Manager আবার Select করুন।':'Manager যাচাই চলছে · সফল হলে Auto Queue নিজে চালু হবে।'):resetHold&&!exclusiveMode?(worker?' '+detail:'Reset সম্পন্ন। Telegram থেকে /crlink email দিন। Login ও Verify হলে Auto Queue চালু হবে।'):exclusiveMode ? services[exclusiveMode].name+' selected · অন্য Service-এর কাজ অপেক্ষায় থাকবে।'+(exclusiveRun&&exclusiveMode==='crunchyroll'?' '+detail:'') : familyManual ? (priorityNotice||'Google Family browsing · নতুন reseller order নিরাপদ জায়গায় এলে অগ্রাধিকার পাবে।') : priorityActive()?(priorityNotice||'Reseller order priority · Browser automation চলছে।'):detail,
       familySetupPending:Boolean(pendingFamilySetup), resetHold, stockId:crChosen()?stockId:'', chromeEmail, memory, storageView, ramView, storageText, freeMiB: space?.freeMiB ?? null, totalMiB: space?.totalMiB ?? null, stockEmail: crChosen()&&key ? maskEmail(scopedEmail(key)) : '', desktop: desktop(),
       priorityNotice, priorityActive:priorityActive(), handoffChecking:Boolean(handoffAt),
       familyStatus:familyChosen()?familyStatus:'NOT_SELECTED', familyManager:familyChosen()?familyManager:'', familyManagerKind:familyChosen()?familyKind(familyManager):'', familyManual, familyCanView: familyManual && familyDesktopAvailable() && familyTabOpen,
@@ -1287,12 +1289,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     proxy.ws(req, socket, head);
   });
 
-  async function nextQueuedStock(after) {
+  async function nextQueuedStock(after,resetLoginOnly=false) {
     if (bridge.length >= 32) {
       const response = await fetch(botUrl + '/api/cr-worker/dispatch', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { 'X-Cr-Profile-Bridge': bridge, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: workerVersion, after, activeStockId: stockId,
+        body: JSON.stringify({ version: workerVersion, after, resetLoginOnly, activeStockId: stockId,
           waitingForLogin: canRefreshSignIn(), verificationRequired: status==='WAITING_FOR_CRUNCHYROLL_APPROVAL', loginFailureCode:crLoginError, waitingForProfile: waitingForProfile(),
           workerPresent: Boolean(worker || stoppingWorker),
           loginReady: status === 'BROWSER_WORKER_READY', handledLogin })
@@ -1302,6 +1304,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return response.json();
       }
     }
+    if(resetLoginOnly)return null;
     // A runner can still wake for its selected Stock during a bot rollout.
     const key = !worker && readSavedKey();
     if (!key) return null;
@@ -1463,8 +1466,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   async function wakeForCommand() {
     // A running profile job can pause for security approval during re-login.
     // Dispatch only its login response here and retain the ordinary busy guards.
-    if (!checkingQueue && !resetHold && !modeChanging && canRefreshSignIn() &&
-        ((worker && queueHadJob) || (exclusiveMode === 'crunchyroll' && exclusiveRun))) {
+    if (!checkingQueue && (!resetHold||resetLoginId||exclusiveMode==='crunchyroll'&&exclusiveRun) && !modeChanging && canRefreshSignIn() &&
+        ((worker && queueHadJob) || (exclusiveMode === 'crunchyroll' && exclusiveRun) || (resetHold&&resetLoginId))) {
       checkingQueue = true;
       try {
         const generation = stopGeneration;
@@ -1475,6 +1478,30 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         }
       } catch { /* existing polling retries without changing the active job */ }
       finally { checkingQueue = false; }
+      return;
+    }
+    // A reset never dispatches old jobs. A fresh explicit admin login can
+    // bootstrap one verified account without opening the manual dashboard.
+    if(resetHold&&!exclusiveMode){
+      if(checkingQueue||modeChanging||familySelecting||familyRouting||switching||shuttingDown||stoppingWorker||worker||familyWorker||familyBusy||pendingLogin||desktop()!=='DESKTOP_RUNNING'||!storageReady()||adminViewerSockets.size||scopedViewerSockets.size)return;
+      checkingQueue=true;
+      try{
+        const generation=stopGeneration;
+        const next=await nextQueuedStock(resetAt,true);
+        if(!resetHold||generation!==stopGeneration||exclusiveMode||modeChanging||switching||shuttingDown||worker||familyWorker||pendingLogin||adminViewerSockets.size||scopedViewerSockets.size)return;
+        const login=next?.login;
+        if(!login||login.explicit!==true||login.action!=='prepare'||typeof login.id!=='string'||login.id===resetLoginId||
+          !Number.isSafeInteger(login.at)||login.at<=resetAt||Date.now()-login.at>600000||typeof next.key!=='string'||workerIdentity(next.key)?.stockId!==next.stockId)return;
+        if(next.stockId!==stockId){switchAccount(next.stockId,next.key);return;}
+        if(!await keyWorks(next.key,stockId))return;
+        if(!resetHold||generation!==stopGeneration||exclusiveMode||modeChanging||switching||shuttingDown||worker||familyWorker||pendingLogin||adminViewerSockets.size||scopedViewerSockets.size)return;
+        resetLoginId=login.id;
+        fs.rmSync(pausedFile,{force:true});paused=false;
+        writePrivateFile(selectedCrFile,'1\n');
+        console.log('CR_RESET_LOGIN_BOOTSTRAP',stockId);
+        rememberKey(next.key);
+      }catch(e){console.warn('CR_RESET_LOGIN_BOOTSTRAP_FAILED',e.code||e.name);}
+      finally{checkingQueue=false;}
       return;
     }
     if(resetHold||exclusiveMode||modeChanging||familySelecting||familyRouting||checkingQueue||

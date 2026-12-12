@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {resolveAccountDirectory,accountInventory}=require('./account-profile');
-const {clearBrowserCaches,resetRequestedProfiles}=require('./chrome-storage');
+const {clearBrowserCaches,resetRequestedProfiles,redirectBrowserCaches}=require('./chrome-storage');
 const {retireCrunchyrollTabs}=require('./chrome-tabs');
 const key=(stock,email)=>'cr1.'+Buffer.from(stock+':'+email).toString('base64url')+'.'+'x'.repeat(43);
 function setup(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'session-hygiene-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));return root;}
@@ -39,4 +39,12 @@ test('keep Chrome alive with blank tab, and defer retirement when active',async(
  const m=mockTabs([{id:'cr',type:'page',url:'https://www.crunchyroll.com/discover'}]);
  assert.equal((await retireCrunchyrollTabs(9222,{request:m.request,canRetire:()=>false})).deferred,true);assert.deepEqual(m.events,[]);
  assert.equal((await retireCrunchyrollTabs(9222,{request:m.request,canRetire:()=>true})).closed,1);assert.deepEqual(m.events,['blank','cr']);assert.equal(m.rows()[0].url,'about:blank');
+});
+
+test('first-launch cache redirection preserves login data',t=>{
+ const root=setup(t),chrome=path.join(root,'chrome'),temporary=fs.mkdtempSync(path.join(os.tmpdir(),'cr-browser-cache-'));t.after(()=>fs.rmSync(temporary,{recursive:true,force:true}));
+ fs.mkdirSync(chrome);redirectBrowserCaches(chrome,temporary);
+ const profile=path.join(chrome,'Default');assert.ok(fs.lstatSync(path.join(profile,'Cache')).isSymbolicLink());
+ fs.writeFileSync(path.join(profile,'Cookies'),'fixture');fs.mkdirSync(path.join(profile,'Local Storage'));fs.mkdirSync(path.join(profile,'IndexedDB'));fs.mkdirSync(path.join(profile,'Service Worker'));
+ redirectBrowserCaches(chrome,temporary);assert.equal(fs.readFileSync(path.join(profile,'Cookies'),'utf8'),'fixture');assert.ok(fs.existsSync(path.join(profile,'Local Storage')));assert.ok(fs.existsSync(path.join(profile,'IndexedDB')));assert.ok(fs.lstatSync(path.join(profile,'Service Worker','ScriptCache')).isSymbolicLink());
 });

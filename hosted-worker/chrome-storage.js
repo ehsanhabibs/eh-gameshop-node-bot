@@ -80,11 +80,19 @@ function redirectBrowserCaches(chrome, temporary) {
   }
   redirect(chrome, join(temporary, 'browser'), browserCaches);
   redirect(chrome, join(temporary, 'root-profile'), caches);
-  // Chrome creates Default on first launch; safely redirect it on subsequent starts.
+  // Prepare the initial profile before Chrome writes its first cache files.
+  const defaultProfile=join(chrome,'Default');
+  try{mkdirSync(defaultProfile,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
+  if(!directoryExists(defaultProfile))throw Error('INVALID_DEFAULT_PROFILE_DIRECTORY');
   const profiles = readdirSync(chrome, { withFileTypes: true }).filter(entry => entry.isDirectory() &&
     /^(?:Default|Profile \d+|Guest Profile|System Profile)$/.test(entry.name));
   for (const profile of profiles) {
-    redirect(join(chrome, profile.name), join(temporary, 'profiles', profile.name), caches);
+    const root=join(chrome,profile.name),target=join(temporary,'profiles',profile.name);
+    redirect(root,target,caches);
+    // Only regenerable compiled/script caches, never service worker database,
+    // cookies, local storage, IndexedDB or session storage.
+    const serviceWorker=join(root,'Service Worker');
+    if(directoryExists(serviceWorker))redirect(serviceWorker,join(target,'service-worker'),['ScriptCache']);
   }
 }
 
