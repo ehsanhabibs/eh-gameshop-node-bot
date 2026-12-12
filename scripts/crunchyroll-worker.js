@@ -744,8 +744,9 @@ function controller(page) {
         const name = job.names[0];
         stopUnless(name && name !== oldName && count === 0 && await text(name).count() === 1,
           'RENAMED_PROFILE_NOT_UNIQUE');
-        const { primary } = await readTile(name);
-        return { outcome: 'renameVerified', primary };
+        const { primary, route } = await readTile(name);
+        stopUnless(!target.expectedRoute||route===target.expectedRoute,'RENAME_PROFILE_ID_CHANGED');
+        return { outcome: 'renameVerified', primary, profileRoute: route };
       }
       stopUnless(count <= 1, 'DUPLICATE_OLD_PROFILE_NAME');
       const replacement = job.names[0];
@@ -930,6 +931,7 @@ function controller(page) {
       const alreadySaved = await count(text(name)) === 1;
       stopUnless(!alreadySaved || checkpoint || legacyVerified.has(profileId), 'NEW_NAME_ALREADY_EXISTS_ON_SITE');
       const profile = await readTile(alreadySaved ? name : currentName);
+      stopUnless(!target.expectedRoute||profile.route===target.expectedRoute,'PROFILE_IDENTITY_CHANGED');
       stopUnless(!checkpoint || (profile.route === checkpoint.route && profile.primary === checkpoint.primary),
         'RENAME_PROFILE_ID_CHANGED');
       await emit('opened', target);
@@ -965,7 +967,7 @@ function controller(page) {
     }
     await emit('verified');
     return { outcome: 'success', changes: targets.map(({ profileId, name }) => ({
-      profileId, name, primary: progress.get(profileId).primary
+      profileId, name, primary: progress.get(profileId).primary, profileRoute: progress.get(profileId).route
     })) };
   }
 
@@ -1014,7 +1016,7 @@ function controller(page) {
         });
       }
       stopUnless(!created.primary && created.route !== target.route, 'CREATION_NOT_VERIFIED');
-      finish(target, { name, primary: false });
+      finish(target, { name, primary: false, profileRoute: created.route });
       await emit('created', target, name);
     }
     try {
@@ -1064,7 +1066,7 @@ function controller(page) {
 
         await emit('adopted', target, name);
         await emit('verified');
-        return { outcome: 'success', changes: [{ profileId: target.profileId, name, primary: true }] };
+        return { outcome: 'success', changes: [{ profileId: target.profileId, name, primary: true, profileRoute: existing.route }] };
       }
       const remove = isRemove(job.mode);
       const removeLive = job.mode === 'remove-live';
@@ -1133,6 +1135,7 @@ function controller(page) {
           'REAUTH_DELETE_NOT_RETRIED');
         await emit('retryDelete', target);
       }
+      for(const target of targets)if(target.expectedRoute&&!target.completed)stopUnless(target.route===target.expectedRoute,'PROFILE_IDENTITY_CHANGED');
       const routes = targets.flatMap(target => target.route ? [target.route] : []);
       stopUnless(new Set(routes).size === routes.length, 'EDIT_TARGETS_AMBIGUOUS');
       if (primaryFirst) {
@@ -1158,7 +1161,7 @@ function controller(page) {
           continue;
         }
         if (target.savedPrimary) {
-          finish(target, { name, primary: true });
+          finish(target, { name, primary: true, profileRoute: target.route });
           await emit('renamed', target, name);
           continue;
         }
@@ -1167,7 +1170,7 @@ function controller(page) {
           stopUnless(await text(target.oldName).count() === 0, 'EDIT_TARGET_CHANGED');
           stopUnless(await edit(target.route) === name, 'ADOPTED_NAME_CHANGED');
           await emit('adopted', target, name);
-          finish(target, { name, primary: target.primary });
+          finish(target, { name, primary: target.primary, profileRoute: target.route });
           continue;
         }
         const oldName = target.liveName || target.oldName;
@@ -1186,7 +1189,7 @@ function controller(page) {
           await save.click();
           await showManage();
           stopUnless(await edit(target.route) === name && await deleteProfile.count() === Number(!target.primary), 'RENAME_NOT_VERIFIED');
-          finish(target, { name, primary: true });
+          finish(target, { name, primary: true, profileRoute: target.route });
           await emit('renamed', target, name);
         } else {
           stage = 'OPEN_DELETE_DIALOG';
@@ -1308,7 +1311,7 @@ async function run() {
   });
   async function post(action, body) {
     const hosted = hostedQueue && ['queue', 'claim'].includes(action);
-    const bridgeRequest = hosted || (pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login', 'membership-claim', 'membership-result', 'membership-observation', 'login-state'].includes(action));
+    const bridgeRequest = hosted || (pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login', 'membership-claim', 'membership-result', 'membership-progress', 'membership-observation', 'login-state'].includes(action));
     let response;
     try {
       response = await fetch(new URL('/api/cr-worker/' + action, base), {
@@ -1758,6 +1761,9 @@ async function run() {
       const profileSync=check.kind==='profile-sync';
       console.log(profileSync?'CR_PROFILE_SYNC_STARTED':'CR_MEMBERSHIP_CHECK_STARTED');
       let result;
+      // Best-effort progress from actual execution; old servers remain compatible.
+      const scanProgress=stage=>post('membership-progress',{...check,stage}).catch(()=>{});
+      await scanProgress(2);
       if(profileSync){
         // A profile scan is read-only. Retry once after a crashed renderer,
         // from a fresh tab and a newly verified account. Never merge partial scans.
@@ -1789,6 +1795,7 @@ async function run() {
           result=session.membershipWithObservedStatus(parseMembership(''));
         }
       }
+      if(!result.error)await scanProgress(3);
       await post('membership-result',{...check,...result});
       console.log(profileSync?'CR_PROFILE_SYNC_FINISHED':'CR_MEMBERSHIP_CHECK_FINISHED',profileSync?(result.error||'verified'):'');
       claimOrJobInProgress=false;
