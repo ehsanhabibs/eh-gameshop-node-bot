@@ -2,7 +2,7 @@
 
 const http = require('node:http');
 const fs = require('node:fs');
-const { randomBytes, timingSafeEqual, createHash } = require('node:crypto');
+const { randomBytes, timingSafeEqual, createHash, createHmac } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { join } = require('node:path');
@@ -862,6 +862,22 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   const labOrigin='https://'+labHost;
   const privateLab=botUrl==='https://127.0.0.1:8443'&&(/^[a-z0-9-]+-8080\.[a-z0-9.-]+$/.test(labHost)||labHost==='127.0.0.1:8080');
   const sameOrigin=req=>privateLab&&req.headers.origin===labOrigin;
+  const labActions=new Set(['/lab/open','/lab/select','/lab/scan','/lab/restart','/storage/cleanup']);
+  // Session-bound CSRF proof is independent of proxy rewriting Origin.
+  const labCookieId=req=>(req.headers.cookie||'').match(/(?:^|;\s*)__Host-crdesktop=([a-f0-9]{64})(?:;|$)/)?.[1];
+  function labProof(req,session,purpose){
+    const id=session?.labSessionId||labCookieId(req);
+    if(!privateLab||!id||!session?.admin)return '';
+    return createHmac('sha256',session.admin).update(purpose+':'+id).digest('hex');
+  }
+  function validLabProof(req,session,value,purpose){
+    const expected=labProof(req,session,purpose);
+    return Boolean(expected&&typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)&&timingSafeEqual(Buffer.from(expected),Buffer.from(value))&&!['cross-site','same-site'].includes(req.headers['sec-fetch-site']));
+  }
+  function labViewerPath(req,session,live=false){
+    const path=(live?'websockify-live':'websockify')+'/'+labProof(req,session,'desktop');
+    return '/vnc.html?'+new URLSearchParams({autoconnect:'1',resize:'scale',...(live?{view_only:'1',reconnect:'1'}:{}),path}).toString();
+  }
   function openLabDashboard(req,res) {
     if(!privateLab){console.warn('LAB_ACCESS_CONFIGURATION_MISSING');return null;}
     if(req.headers['sec-fetch-site']==='cross-site'&&req.headers['sec-fetch-mode']!=='navigate')return null;
@@ -871,8 +887,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     if(access.stockId!==stockId||typeof access.key!=='string'||stockForKey(access.key)!==stockId||typeof access.admin!=='string'||!access.admin){console.warn('LAB_ACCESS_STATE_INVALID');return null;}
     // The local identity grants manual desktop access only. No live bot token
     // or fake stock verification is needed to open the Chrome dashboard.
-    sessionCookie(res,saveSession(access.key,stockId,access.admin));
-    return {...access,expires:Date.now()+cookieLifetime*1000};
+    const labSessionId=saveSession(access.key,stockId,access.admin);
+    sessionCookie(res,labSessionId);
+    return {...access,labSessionId,expires:Date.now()+cookieLifetime*1000};
   }
 
   const labAccountsFile=join(stateDir,'local-browser-accounts.json');
@@ -890,7 +907,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   function labWaitPage(res,label){
     return html(res,202,'<section class="panel"><h1>'+escapeHtml(label)+'</h1><p>Chrome session is restarting. Saved cookies are retained.</p><a class="button primary" href="/">Dashboard</a></section><script>setTimeout(()=>{setInterval(async()=>{try{const r=await fetch("/ready",{cache:"no-store"});if(r.ok)location.replace("/")}catch{}},2000)},2500)</script>');
   }
-  function localDashboard(res){
+  function localDashboard(req,res,session){
     const info=statusInfo();
     const selected=workerIdentity(readSavedKey())?.email||'';
     const rows=localAccounts(),selectedReal=rows.some(r=>r.email===selected);
@@ -898,12 +915,14 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const accounts=rows.map(row=>'<form method="post" action="/lab/select"><input type="hidden" name="email" value="'+escapeHtml(row.email)+'"><button class="compact-action'+(row.email===selected?' success':'')+'"'+disabled+'>'+escapeHtml(row.email)+(row.email===selected?' · SELECTED':' · OPEN')+'</button></form>').join('');
     const stat=(label,v)=>'<div class="fact"><span>'+label+'</span><strong>'+escapeHtml(v.main)+'</strong></div><small>'+escapeHtml(v.left)+' · '+escapeHtml(v.right)+'</small>';
     const result=labScan.result?'<p><strong>'+escapeHtml(labScan.result.email)+'</strong> · '+labScan.result.profiles.length+'/5 profiles</p><ul>'+labScan.result.profiles.map(row=>'<li>'+escapeHtml(row.name)+(row.primary?' · Primary':'')+'</li>').join('')+'</ul>':labScan.error?'<p class="status" data-tone="warn">'+escapeHtml(labScan.error)+'</p>':'';
-    return html(res,200,'<section class="panel hero"><div class="eyebrow">RUNNER OVERVIEW</div><h1>'+glyph('bot')+' Automation Center</h1>'+badgeLab(info.desktop)+'<p class="muted">CODESPACES · Standalone Crunchyroll · Private browser</p><p>Telegram production queue disconnected.</p></section>'+
+    const content='<section class="panel hero"><div class="eyebrow">RUNNER OVERVIEW</div><h1>'+glyph('bot')+' Automation Center</h1>'+badgeLab(info.desktop)+'<p class="muted">CODESPACES · Standalone Crunchyroll · Private browser</p><p>Telegram production queue disconnected.</p></section>'+
       '<section class="panel engine-panel">'+engineHeading()+'<form method="post" action="/lab/open"><button class="success"'+disabled+'>'+glyph('monitor')+' OPEN CRUNCHYROLL BROWSER</button></form><a class="button primary" href="/viewer">'+glyph('monitor')+' OPEN CHROME DESKTOP</a><a class="button" href="/live-desktop" target="_blank" rel="noopener">'+glyph('monitor')+' LIVE DESKTOP · View only</a><small>Login, profile creation, rename and account management are available directly on the official site.</small></section>'+
       '<section class="panel account-control-panel"><h2>Account Control</h2><div class="family-current"><small>Selected local browser</small><strong>'+escapeHtml(selectedReal?selected:'Default browser')+'</strong><small>Selection is not proof of login. Verify by Profile Sync.</small></div>'+accounts+'<form method="post" action="/lab/select"><label for="local-email">Add / select account</label><input id="local-email" name="email" type="email" maxlength="254" placeholder="Email address" required><button class="primary"'+disabled+'>'+glyph('swap')+' SELECT ACCOUNT</button></form><form method="post" action="/lab/select"><button name="base" value="1"'+disabled+'>Default browser</button></form><small>Separate browser sessions · No password stored in this dashboard</small></section>'+
       '<section class="panel"><h2>Profile Sync · Local</h2><p>Open the correct account and select an unlocked profile first. Return to the dashboard before scanning. No Telegram stock update.</p><form method="post" action="/lab/scan"><label for="scan-email">Expected account email</label><input id="scan-email" name="email" type="email" required maxlength="254" value="'+escapeHtml(selectedReal?selected:'')+'"><label for="scan-profile">Unlocked profile name (optional)</label><input id="scan-profile" name="profile" maxlength="60" placeholder="Exact name"><button class="success"'+disabled+'>SCAN PROFILES</button></form><p id="lab-scan-state" role="status">'+escapeHtml(labScan.state)+'</p>'+result+(labScanChild?'<script>setInterval(async()=>{try{const r=await fetch("/lab/scan-status");if(r.ok&&(await r.json()).state!=="RUNNING")location.reload()}catch{}},2000)</script>':'')+'</section>'+
       '<section class="panel memory-card"><h2>Memory &amp; storage</h2>'+stat('RAM',info.ramView)+stat('Storage',info.storageView)+'<a class="button" href="/storage-details">'+glyph('drive')+' Storage details</a><form method="post" action="/storage/cleanup"><button'+disabled+'>Clean inactive cache</button></form><form method="post" action="/lab/restart"><button class="warning"'+disabled+'>'+glyph('refresh')+' RESTART CHROME</button></form></section>'+
-      '<small>Keep Port 8080 Private. Real browser data stays in this Codespace; Railway sessions and orders are separate.</small>');
+      '<small>Keep Port 8080 Private. Real browser data stays in this Codespace; Railway sessions and orders are separate.</small>';
+    const field='<input type="hidden" name="lab_csrf" value="'+labProof(req,session,'form')+'">';
+    return html(res,200,content.replace(/<form method="post" action="[^"<>]+">/g,form=>form+field));
   }
   async function localOpenChrome(){
     const base='http://127.0.0.1:'+chromeDebugPort;
@@ -965,7 +984,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return res.end(state);
       }
       if (shuttingDown && req.method === 'POST') return html(res, 503, '<p>Chrome রিস্টার্ট হচ্ছে। একটু পরে ড্যাশবোর্ড খোলো।</p>');
-      if (req.method === 'POST' && req.headers.origin && !sameOrigin(req)) {
+      if (req.method === 'POST' && req.headers.origin && !sameOrigin(req) && !(privateLab&&labActions.has(route))) {
         return html(res, 403, '<h1>Chrome runner</h1><p>এই পেজ থেকে ফর্ম জমা দেওয়া যায়নি। ড্যাশবোর্ড আবার খুলে চেষ্টা করো।</p><a href="/">ড্যাশবোর্ড খোলো</a>');
       }
       if (route === '/ops/runner' && req.method === 'POST') {
@@ -1019,19 +1038,28 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         res.writeHead(401);
         return res.end('Open the dashboard and sign in.');
       }
+      let localForm=null;
+      if(privateLab&&req.method==='POST'&&labActions.has(route)){
+        if(!session.admin)return res.writeHead(403).end();
+        localForm=await body(req);
+        if(!validLabProof(req,session,localForm.get('lab_csrf'),'form')){
+          console.warn('LAB_FORM_SESSION_PROOF_REJECTED');
+          return html(res,403,'<h1>Chrome runner</h1><p>Dashboard session expired. Reopen the dashboard and retry.</p><a class="button" href="/">Open dashboard</a>');
+        }
+      }
       if(privateLab&&route.startsWith('/lab/')){
         if(!session.admin)return res.writeHead(403).end();
         if(route==='/lab/scan-status'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({state:labScan.state}));}
-        if(req.method!=='POST'||!sameOrigin(req))return res.writeHead(403).end();
+        if(req.method!=='POST'||!localForm)return res.writeHead(403).end();
         if(labBusy())return html(res,409,'<h1>Browser busy</h1><p>Finish the active scan or restart first.</p><a class="button" href="/">Dashboard</a>');
         if(route==='/lab/open'){
-          await localOpenChrome();return redirect(res,desktopPath);
+          await localOpenChrome();return redirect(res,labViewerPath(req,session));
         }
         if(route==='/lab/restart'){
           disconnectAdmin();for(const socket of liveViewerSockets)socket.destroy();
           switching=true;setTimeout(()=>restartDesktop(),500);return labWaitPage(res,'Restarting Chrome');
         }
-        const params=await body(req);
+        const params=localForm;
         if(route==='/lab/select'){
           const base=localBaseAccess(),email=(params.get('email')||'').trim().toLowerCase(),rows=localAccounts();
           let key=base.key;
@@ -1062,7 +1090,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         }
         return res.writeHead(404).end();
       }
-      if(privateLab&&route==='/'&&req.method==='GET')return localDashboard(res);
+      if(privateLab&&route==='/'&&req.method==='GET')return localDashboard(req,res,session);
       if(privateLab&&req.method==='POST'&&route!=='/storage/cleanup')return res.writeHead(403).end();
       if(privateLab&&route==='/storage/cleanup'&&labBusy())return res.writeHead(409).end();
       if (route === '/status' && req.method === 'GET') {
@@ -1308,7 +1336,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return html(res, 202, '<h1>Chrome নতুন করে খোলা হচ্ছে</h1><p>পুরোনো ট্যাব বন্ধ হবে এবং Startup-এ disposable cache পরিষ্কার হবে। সেভ করা লগইন মুছবে না।</p><p><a href="/">ড্যাশবোর্ডে ফেরো</a></p>');
       }
       if (route === '/storage/cleanup' && req.method === 'POST' && reclaimStorage) {
-        if (!session.admin || !sameOrigin(req)) return res.writeHead(403).end();
+        if (!session.admin || !(privateLab?localForm:sameOrigin(req))) return res.writeHead(403).end();
         const before = storage();
         reclaimStorage();
         const after = storage();
@@ -1400,11 +1428,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if(route==='/live-desktop'&&req.method==='GET'){
         if(!session.admin)return res.writeHead(403).end();
-        return redirect(res,liveDesktopPath);
+        return redirect(res,privateLab?labViewerPath(req,session,true):liveDesktopPath);
       }
       if (route === '/viewer' && req.method === 'GET') {
         if(!session.admin)return res.writeHead(403).end();
-        return redirect(res,desktopPath);
+        return redirect(res,privateLab?labViewerPath(req,session):desktopPath);
       }
       if (route === '/' && req.method === 'GET') {
         const info = statusInfo(session.key);
@@ -1480,16 +1508,19 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   });
 
   server.on('upgrade', (req, socket, head) => {
-    const path = req.url?.split('?')[0];
+    let path = req.url?.split('?')[0];
     const session = readSession(req);
+    const labSocket=path?.match(/^\/(websockify(?:-live)?)\/([a-f0-9]{64})$/);
+    const socketAuthorized=labSocket?validLabProof(req,session,labSocket[2],'desktop'):sameOrigin(req);
+    if(labSocket&&socketAuthorized){path='/'+labSocket[1];req.url=path;}
     if(path==='/websockify-live'){
-      if(!session?.admin||!sameOrigin(req)||switching||shuttingDown){socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
+      if(!session?.admin||!socketAuthorized||switching||shuttingDown){socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
       liveViewerSockets.add(socket);socket.once('close',()=>liveViewerSockets.delete(socket));
       delete req.headers.cookie;req.url='/websockify';liveProxy.ws(req,socket,head);return;
     }
     if (path !== '/websockify' || !session || (privateLab&&labScanChild) ||
       (!session.admin && (exclusiveMode||modeChanging||familyBinding()?.stock === stockId)) ||
-      !sameOrigin(req)) {
+      !socketAuthorized) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
