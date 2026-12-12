@@ -1292,7 +1292,7 @@ async function run() {
   });
   async function post(action, body) {
     const hosted = hostedQueue && ['queue', 'claim'].includes(action);
-    const bridgeRequest = hosted || (pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login', 'membership-claim', 'membership-result', 'membership-observation'].includes(action));
+    const bridgeRequest = hosted || (pinBridge && ['profile-options', 'profile-pin', 'delete-reauth', 'session-login', 'membership-claim', 'membership-result', 'membership-observation', 'login-state'].includes(action));
     let response;
     try {
       response = await fetch(new URL('/api/cr-worker/' + action, base), {
@@ -1310,6 +1310,13 @@ async function run() {
   const once = process.argv.includes('--once');
   const autoSelect = Boolean(expectedEmail && process.env.CRUNCHYROLL_CHROME_DEBUG_PORT && !once);
   const recovery = recoveryGuard(hostedQueue && process.env.HOME ? path.join(process.env.HOME, 'crunchyroll-recovery-hold') : null);
+  let reportedLoginState='',reportedLoginAt=0;
+  async function publishLoginState(state){
+    if(!hostedQueue||!expectedEmail)return;
+    if(state===reportedLoginState&&Date.now()-reportedLoginAt<10000)return;
+    try{await post('login-state',{email:expectedEmail,state});reportedLoginState=state;reportedLoginAt=Date.now();}
+    catch(e){if(e.message!=='WORKER_HTTP_404')console.warn('CR_LOGIN_STATE_NOTICE_FAILED',e.message);}
+  }
   async function waitForSignIn(deadline) {
     for (;;) {
       stopUnless(!draining && Date.now() < deadline, 'VERIFICATION_REQUIRED');
@@ -1325,7 +1332,8 @@ async function run() {
           return false;
         }
       }
-      if (!await session.requiresVerification() && !session.needsSignIn()) return false;
+      if(await session.requiresVerification())await publishLoginState('approval');
+      else if(!session.needsSignIn()){if(reportedLoginState==='approval')await publishLoginState('profile-selection');return false;}
       await delay(1000);
     }
   }
@@ -1346,6 +1354,7 @@ async function run() {
         const email = await session.accountEmail();
         stopUnless(!expectedEmail || email === expectedEmail, 'CRUNCHYROLL_EMAIL_DOES_NOT_MATCH_WORKER_KEY');
         if(attemptedSignIn)console.log('CR_LOGIN_STEP_ACCOUNT_VERIFIED');
+        if(reportedLoginState==='approval'||reportedLoginState==='profile-selection')await publishLoginState('verified');
         if (process.connected) process.send({ type: 'account', email: maskEmail(email) });
         signInRefreshRequested = '';
         recovery.verified();
@@ -1373,6 +1382,8 @@ async function run() {
             console.warn('SIGN_IN_ATTEMPT_FAILED', failureCode(signInError, 'CHECK_LOGIN_FORM'));
           }
         }
+        if(approval)await publishLoginState('approval');
+        else if(!signIn&&reportedLoginState==='approval')await publishLoginState('profile-selection');
         if (signIn && recovery.pending && !attemptedSignIn && !approval) console.log('SIGN_IN_RECOVERY_RETRY_REQUIRED');
         if (!signIn && autoSelect && pinBridge && !primaryExpiryAttempted && waitForUser && !Number.isFinite(loginDeadline)) {
           const notice = await session.resubscribeNotice();
