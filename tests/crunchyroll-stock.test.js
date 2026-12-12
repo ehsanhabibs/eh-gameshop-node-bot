@@ -644,3 +644,14 @@ test('stock button and /rep share the current email and wait for verified worker
     else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE = previousPinBridge;
   }
 });
+
+test('primary import supports rename without adding or replacing any existing stock profile',()=>{
+ const account={...stock(),originalExpiry:'2099-12-31',profiles:stock().profiles.slice(0,3)};
+ const before=JSON.stringify(account);
+ const plan=buildPlan(account,'Original Name -> EH Gameshop | NONE',[],'adopt');
+ assert.equal(plan.mode,'adopt');assert.equal(plan.targets[0].oldName,'Original Name');assert.equal(plan.targets[0].slot,4);assert.deepEqual(plan.names,['EH Gameshop']);assert.equal(JSON.stringify(account),before);
+ assert.throws(()=>buildPlan(account,'Alicia -> EH Gameshop | NONE',[],'adopt'),/already listed/);
+ assert.throws(()=>buildPlan(account,'Original -> Bela | NONE',[],'adopt'),/already listed/);
+ assert.throws(()=>buildPlan(account,'Original -> Original | NONE',[],'adopt'),/PIN/);
+ assert.throws(()=>buildPlan(account,'Original -> New -> Another | NONE',[],'adopt'),/PIN/);
+});
