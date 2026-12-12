@@ -655,3 +655,30 @@ test('primary import supports rename without adding or replacing any existing st
  assert.throws(()=>buildPlan(account,'Original -> Original | NONE',[],'adopt'),/PIN/);
  assert.throws(()=>buildPlan(account,'Original -> New -> Another | NONE',[],'adopt'),/PIN/);
 });
+
+test('verified primary rename import produces a sale-ready unassigned stock profile',async()=>{
+ const old=process.env.CRUNCHYROLL_WORKER_TOKEN,token='primary-import-fixture-token-12345';
+ process.env.CRUNCHYROLL_WORKER_TOKEN=token;
+ const account={...stock(),originalExpiry:'2099-12-31',profiles:stock().profiles.slice(0,3)};
+ const commands=new Map(),actions=new Map(),routes=new Map(),messages=[],data={};
+ const original=JSON.stringify(account.profiles);
+ try{mount({bot:{command:(n,h)=>commands.set(n,h),action:(n,h)=>actions.set(n,h),telegram:{sendMessage:async()=>{},editMessageText:async()=>{}}},app:{post:(n,...f)=>routes.set(n,f)},data,save:async()=>{},stocks:[account],requireAdmin:async()=>true,syncStock:async()=>{},flow:new Map()});}
+ finally{if(old===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=old;}
+ const ctx={from:{id:1},chat:{id:1,type:'private'},message:{text:'/primport STK-0400 Original -> EH Gameshop | NONE'},callbackQuery:{message:{message_id:42}},answerCbQuery:async()=>{},reply:async(...args)=>messages.push(args)};
+ const call=async(name,body)=>{const [auth,fn]=routes.get('/api/cr-worker/'+name),req={body,get:h=>h==='Authorization'?'Bearer '+token:''};let result,next=false;const res={json:x=>{result=x;return res;},sendStatus:x=>{result=x;return res;},set(){}};await auth(req,res,()=>{next=true});if(next)await fn(req,res);return result;};
+ await commands.get('primport')(ctx);
+ const callback=messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data;
+ const [pattern,handler]=[...actions].find(([p])=>p.test(callback));
+ await handler({...ctx,match:callback.match(pattern)});
+ const {job}=await call('claim',{email:account.email,version:10});
+ assert.equal(job.names[0],'EH Gameshop');
+ assert.equal(JSON.stringify(account.profiles),original);
+ const {id,claimId}=job;
+ await call('progress',{id,claimId,code:'renaming',profileId:job.targets[0].profileId,name:job.names[0]});
+ await call('progress',{id,claimId,code:'adopted',profileId:job.targets[0].profileId,name:job.names[0]});
+ assert.equal((await call('result',{id,claimId,outcome:'success',changes:[{profileId:job.targets[0].profileId,name:job.names[0],primary:true}]})).status,'done');
+ assert.equal(account.profiles.length,4);
+ assert.equal(JSON.stringify(account.profiles.slice(0,3)),original);
+ const imported=account.profiles[3];assert.equal(imported.primary,true);assert.equal(imported.status,'Available');assert.equal(imported.profile,'EH Gameshop');
+ assert.equal(require('../lib/domain').isAvailableProfile(imported),true);
+});
