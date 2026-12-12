@@ -57,6 +57,30 @@ function clearBrowserCaches(volume, { activeChrome } = {}) {
 
 // Move only disposable, known cache directories out of the persistent profile.
 // Cookies, Local Storage, IndexedDB, Sessions and other account state remain on /data.
+// Restore only the known cache links created by the former low-memory mode.
+// Never follow symlinks, delete account state, or touch ordinary cache directories.
+function restoreNormalBrowserCaches(chrome) {
+  const prefix=join(tmpdir(),'cr-browser-cache-');
+  function restore(root,names){
+    if(!directoryExists(root))return;
+    for(const name of names){
+      const p=join(root,name);
+      try{
+        if(!lstatSync(p).isSymbolicLink())continue;
+        const target=readlinkSync(p);
+        if(!target.startsWith(prefix)||target.split('/').at(-1)!==name)continue;
+        rmSync(p);mkdirSync(p,{mode:0o700});
+      }catch(e){if(e.code!=='ENOENT')throw e;}
+    }
+  }
+  restore(chrome,[...browserCaches,...caches]);
+  if(!directoryExists(chrome))return;
+  for(const item of readdirSync(chrome,{withFileTypes:true})){
+    if(!item.isDirectory()||!/^(?:Default|Profile \d+|Guest Profile|System Profile)$/.test(item.name))continue;
+    const root=join(chrome,item.name);
+    restore(root,caches);restore(join(root,'Service Worker'),['ScriptCache']);
+  }
+}
 function redirectBrowserCaches(chrome, temporary) {
   const managedPrefix = join(tmpdir(), 'cr-browser-cache-');
   function redirect(source, destination, names) {
@@ -190,4 +214,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches, profileStorageUsage, resetRequestedProfiles, applyResetNonce };
+module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches, restoreNormalBrowserCaches, profileStorageUsage, resetRequestedProfiles, applyResetNonce };
