@@ -1756,7 +1756,7 @@ async function run() {
       claimOrJobInProgress=false;
       if(!ready){console.log('BROWSER_WORKER_READY');ready=true;}
       if(process.connected)process.send('cr-display-idle');
-      if(priorityTurn)break;
+      if(priorityTurn){console.log('QUEUE_PRIORITY_TURN_FINISHED');break;}
       if(!draining)await delay(1000);
       continue;
     }
@@ -1780,7 +1780,7 @@ async function run() {
         ready = false;
         claimOrJobInProgress = false;
         if(process.connected)process.send('cr-display-idle');
-        if(priorityTurn)break;
+        if(priorityTurn){console.log('QUEUE_PRIORITY_TURN_FINISHED');break;}
         if (!once && !draining) await delay(5000);
         continue;
       }
