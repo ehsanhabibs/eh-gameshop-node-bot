@@ -74,6 +74,7 @@ async function openServiceTab(port,key,request=fetch){
   return tab.id;
 }
 const { profileStorageUsage } = require('./chrome-storage');
+const { retireCrunchyrollTabs } = require('./chrome-tabs');
 const { passwordForManager } = require('./google-login');
 const { memoryPressure,createIdleMemoryGuard } = require('./memory-guard');
 // Read Linux container cgroup counters (not host-wide free memory).
@@ -211,6 +212,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let checkingQueue = false;
   let stopGeneration = 0;
   let lastCleanup = 0;
+  let retireCrPending=false;
   let handledLogin = '';
   const idleMemoryGuard=createIdleMemoryGuard();
   const memoryResetStamp=join(stateDir,'last-idle-memory-reset');
@@ -514,6 +516,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function switchAccount(nextStock, key, manualSelect=false) {
+    if(typeof key!=='string'||workerIdentity(key)?.stockId!==nextStock){console.warn('SESSION_SWITCH_SCOPE_REJECTED');return false;}
     if ((exclusiveMode&&!(manualSelect&&exclusiveMode==='crunchyroll'&&!exclusiveRun&&!worker&&!familyWorker))||modeChanging||!restartDesktop || familyBusy || (worker&&queueHadJob) || switching || shuttingDown || !storageReady()) return false;
     switching = true;
     const finishSwitch = () => {
@@ -542,6 +545,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   function launch(key) {
+    if(typeof key!=='string'||workerIdentity(key)?.stockId!==stockId){console.warn('SESSION_LAUNCH_SCOPE_REJECTED');return;}
     if ((exclusiveMode&&!(exclusiveMode==='crunchyroll'&&exclusiveRun))||modeChanging||familyWorker||familyBusy||familyRouting||worker || stoppingWorker || paused || switching || shuttingDown || familyWindowOpen()) return;
     clearTimeout(restart);
     restart = undefined;
@@ -573,7 +577,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(/^SIGN_IN_ATTEMPT_FAILED [A-Z0-9_]{1,56}$/.test(line))crLoginError=line.split(' ')[1];
         if(line==='BROWSER_WORKER_READY'){crLoginStep='ACCOUNT_VERIFIED';crLoginError='';}
       }
-      if(line==='QUEUE_PRIORITY_TURN_FINISHED'){queueHadJob=false;console.log('RUNNER_CRUNCHYROLL_TURN_FINISHED');return;}
+      if(line==='QUEUE_PRIORITY_TURN_FINISHED'){queueHadJob=false;retireCrPending=true;console.log('RUNNER_CRUNCHYROLL_TURN_FINISHED');return;}
       if (line === 'QUEUE_CHECK_OK' || line === 'QUEUE_JOB_CLAIMED') {
         const finished = queueHadJob && line === 'QUEUE_CHECK_OK';
         lastQueueCheck = Date.now();
@@ -1477,6 +1481,17 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
        switching||shuttingDown||stoppingWorker||desktop()!=='DESKTOP_RUNNING'||!storageReady())return;
     checkingQueue=true;
     try{
+      const canRetire=()=>!worker&&!familyWorker&&!familyBusy&&!crDisplayJob&&!familyDisplayJob&&!resetHold&&!exclusiveMode&&!modeChanging&&!switching&&!shuttingDown&&!familySelecting&&!familyRouting&&!pendingLogin&&!familyWindowOpen()&&!priorityActive()&&!adminViewerSockets.size&&!liveViewerSockets.size&&!scopedViewerSockets.size;
+      if(retireCrPending&&canRetire()){
+        try{
+          const result=await retireCrunchyrollTabs(chromeDebugPort,{canRetire});
+          if(!result.deferred){retireCrPending=false;console.log('CR_IDLE_TABS_RETIRED',result.closed);}
+          if(!result.deferred&&canRetire()&&reclaimStorage&&Date.now()-lastCleanup>=60000){
+            lastCleanup=Date.now();const before=storage();reclaimStorage();const after=storage();
+            if(before&&after)console.log('CHROME_IDLE_CACHE_CLEANUP',before.freeMiB,after.freeMiB,after.totalMiB);
+          }
+        }catch(e){retireCrPending=false;console.warn('CR_IDLE_TAB_CLEANUP_FAILED',e.code||e.name);}
+      }
       if(await routeFamilyManager())return;
       if(exclusiveMode||modeChanging||familySelecting||familyRouting||switching||shuttingDown)return;
       if(familyWindowOpen()){
