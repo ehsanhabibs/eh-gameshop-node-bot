@@ -520,3 +520,34 @@ test('explicit login receipts are separate per request, receive only matching ca
  assert.match(JSON.stringify(calls.at(-1).payload),/Partial result/);
  assert.equal(calls.filter(x=>x.method==='sendRichMessage').length,4);
 });
+
+test('production capacity mismatch requests full inspection and releases only absent sent slot while preserving history',async()=>{
+ const token='test-family-worker-token-for-regression',old=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const manager='primary@example.test',routes=new Map(),now=Date.now();
+ const historic=Array.from({length:5},(_,i)=>({id:'old-'+i,orderId:'OLD-'+i,itemId:'item-'+i,email:'old'+i+'@example.test',manager,state:'sent',source:'auto',resultAt:now-86400000}));
+ const order={id:'YT8524',type:'family',deliveryMode:'Auto',source:'reseller_telegram',resellerId:'12345',customerId:'12345',price:100,status:'Pending Review',createdAt:new Date(now).toISOString(),items:[{id:'fresh-item',email:'fresh@example.test',status:'Pending Review'}]};
+ const data={youtubeRequests:[order],youtubeFamilyInvites:historic.slice(),youtubeFamilyManagers:[{email:manager,initialUsed:0,autoCapacity:true}],resellers:{'12345':{active:true,creditAuthorized:true,youtubeFamilyAuto:{enabled:true,since:now-60000,adminChatId:1}}},ledger:[{orderId:order.id,resellerId:'12345',type:'SALE_DUE',debit:100}]};
+ try{mount({data,requireAdmin:async()=>true,save:async()=>{},updateParent:o=>{o.status='Completed'},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:()=>{},telegram:{sendMessage:async()=>{}}}});}
+ finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}
+ const post=async(route,body={})=>{let out;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){out=v},sendStatus(v){out=v}});return out;};
+ const capacity={free:1,emails:historic.slice(0,4).map(j=>j.email)};
+ const scan=(await post('claim',{capacity,supportsInspect:true})).job;
+ assert.equal(scan.action,'inspect');
+ assert.equal(data.youtubeFamilyInvites.length,5);assert.ok(historic.every(j=>!j.googleCapacityReleasedAt));
+ // A partial scan cannot release capacity.
+ await post('result',{...scan,outcome:'inspected',snapshot:{free:1,members:capacity.emails.slice(0,3).map(email=>({email,state:'joined'}))}});
+ assert.ok(historic.every(j=>!j.googleCapacityReleasedAt));assert.equal(data.youtubeFamilyInvites.length,5);
+ // Simulate process restart to clear the in-memory scan cooldown; no history changes.
+ process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ try{mount({data,requireAdmin:async()=>true,save:async()=>{},updateParent:o=>{o.status='Completed'},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:()=>{},telegram:{sendMessage:async()=>{}}}});}
+ finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}
+ const again=(await post('claim',{capacity,supportsInspect:true})).job;assert.equal(again.action,'inspect');
+ await post('result',{...again,outcome:'inspected',snapshot:{free:1,members:capacity.emails.map(email=>({email,state:'joined'}))}});
+ assert.equal(historic[4].state,'sent');assert.ok(historic[4].googleCapacityReleasedAt);
+ assert.ok(historic.slice(0,4).every(j=>!j.googleCapacityReleasedAt));
+ assert.equal(data.youtubeFamilyInvites.length,6);assert.equal(data.youtubeFamilyInvites[5].state,'queued');
+ const delivery=(await post('claim',{capacity,supportsInspect:true})).job;
+ assert.equal(delivery.email,'fresh@example.test');assert.equal(data.ledger.length,1);
+ await post('result',{...delivery,outcome:'sent'});assert.equal(order.items[0].status,'Completed');
+ assert.equal(historic[4].state,'sent');assert.equal(data.ledger.length,1);
+});
