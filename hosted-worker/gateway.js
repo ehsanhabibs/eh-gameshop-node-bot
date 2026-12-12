@@ -961,7 +961,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         const state = desktop();
         const space = storage();
         res.setHeader('X-Runner-Storage', !space ? 'unknown' : space.low ? 'low' : 'normal');
-        res.writeHead(state === 'DESKTOP_RUNNING' ? 200 : 503);
+        res.writeHead(state === 'DESKTOP_RUNNING' && !switching && !shuttingDown && health() ? 200 : 503);
         return res.end(state);
       }
       if (shuttingDown && req.method === 'POST') return html(res, 503, '<p>Chrome রিস্টার্ট হচ্ছে। একটু পরে ড্যাশবোর্ড খোলো।</p>');
@@ -1047,6 +1047,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           }
           if(!readSavedKey())writePrivateFile(keyFile,base.key);
           if(workerIdentity(readSavedKey())?.email===workerIdentity(key)?.email)return redirect(res);
+          if(exclusiveMode){fs.rmSync(exclusiveFile,{force:true});exclusiveMode='';exclusiveRun=false;}
           if(!switchAccount(stockId,key,true))return html(res,409,'<h1>Cannot switch browser yet</h1><a href="/">Dashboard</a>');
           disconnectAdmin();for(const socket of liveViewerSockets)socket.destroy();
           return labWaitPage(res,'Opening selected account');
@@ -1055,7 +1056,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           const email=(params.get('email')||'').trim().toLowerCase(),profile=(params.get('profile')||'').trim();
           if(!validLabEmail(email)||profile.length>60)return res.writeHead(400).end();
           const current=workerIdentity(readSavedKey())?.email;
-          if(current&&current!==localBaseAccess().email&&localAccounts().some(row=>row.email===current)&&current!==email)return html(res,409,'<h1>Account selection mismatch</h1><a href="/">Dashboard</a>');
+          if(current&&localAccounts().some(row=>row.email===current)&&current!==email)return html(res,409,'<h1>Account selection mismatch</h1><a href="/">Dashboard</a>');
           if(adminViewerSockets.size||scopedViewerSockets.size)return html(res,409,'<h1>Close the interactive Chrome tab before scanning</h1><a href="/">Dashboard</a>');
           startLocalScan(email,profile);return redirect(res);
         }
@@ -1837,10 +1838,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           writePrivateFile(selectedCrFile,'1\n');
           fs.rmSync(pausedFile, { force: true });
           paused = false;
-          writePrivateFile(selectionFile, stockId + '\n');
+          writePrivateFile(selectionFile, privateLab ? stockId+'\n'+transferredKey+'\n' : stockId+'\n');
         }
       }
-      if (!paused) status = 'WAITING_FOR_TELEGRAM_JOB';
+      if (!paused) status = privateLab?'STOPPED':'WAITING_FOR_TELEGRAM_JOB';
       void wakeForCommand();
     } catch (error) {
       status = 'WORKER_KEY_CHECK_FAILED';
