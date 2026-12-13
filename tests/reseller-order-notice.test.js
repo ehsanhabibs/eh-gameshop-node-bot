@@ -140,3 +140,10 @@ test('delivery review and partial orders retain existing diff formatting',()=>{
   assert.doesNotMatch(blocks[0].text,/DELIVERY COMPLETED/);
  }
 });
+
+test('all admin order notices have a parcel icon in both transport formats',()=>{
+ const {renderNotice}=require('../lib/reseller-order-notice');
+ for(const product of ['Netflix','Spotify','Amazon Prime','YouTube Premium','VPN']){
+  const o={...order,product};assert.match(renderNotice(o,{},[],undefined,false).text,/^📦 /);assert.equal(renderNotice(o).rich_message.blocks[0].text[0],'📦 ');
+ }
+});
