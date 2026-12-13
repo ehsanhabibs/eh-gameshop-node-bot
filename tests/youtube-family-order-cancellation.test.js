@@ -43,3 +43,11 @@ test('no-job pending order can cancel, but active sends and completed recipients
  const u=setup('sending');assert.match((await u.command()).message,/Active send/);
  const v=setup('queued');v.order.items[0].status='Completed';assert.match((await v.command()).message,/undelivered/);
 });
+test('order lookup explains why a cancellation cannot proceed without altering records',async()=>{
+ const missing=setup();missing.data.youtubeRequests.length=0;assert.match((await missing.command()).message,/ORDER NOT FOUND/);
+ const duplicate=setup();duplicate.data.orders=[{...duplicate.order}];assert.match((await duplicate.command()).message,/DUPLICATE ORDER ID/);
+ const individual=setup();individual.order.type='individual';assert.match((await individual.command()).message,/INDIVIDUAL ORDER/);
+ const testOrder=setup();testOrder.order.isTest=true;assert.match((await testOrder.command()).message,/TEST ORDER/);
+ const sandboxOrder=setup();Object.assign(sandboxOrder.order,{sandbox:true,isTest:true,resellerId:require('../lib/sandbox-reseller').UID});assert.match((await sandboxOrder.command()).message,/SANDBOX ORDER/);
+ for(const t of [duplicate,individual,testOrder,sandboxOrder]){assert.equal(t.order.status,'Pending Review');assert.equal(t.data.ledger.length,1);}
+});
