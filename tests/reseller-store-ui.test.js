@@ -26,7 +26,8 @@ test('shared store uses normal Netflix and balanced fine spaces without mutating
  assert.equal(storeLabel('YouTube'),'⎚ YouTube');
  assert.match(productGrid([['YouTube','cc:product:youtube']]),/⎚ YouTube/);
  assert.match(storeHtml(),/⎚ YouTube/);
- assert.ok(paddedLabel('VPN').length <  '⚿ VPN'.length+12);
+ assert.equal((paddedLabel('VPN').match(/\u2007/g)||[]).length,6);
+ assert.equal((paddedLabel('VPN').match(/\u2009/g)||[]).length,4);
  assert.match(productGrid([['Prime Video','cc:product:prime']]),/▸ Prime Video/);
  assert.match(storeHtml(),/▸ Prime Video/);
  for(const name of ['Spotify','YouTube','Prime Video','Crunchyroll','Netflix','Disney+','VPN','Gemini AI','Canva Pro','Duolingo']){
