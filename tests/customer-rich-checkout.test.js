@@ -63,7 +63,7 @@ test('generic YouTube checkout requires valid email before payment even with leg
 });
 
 test('store shows Resume Payment only for owned actionable unpaid checkout and hides it after submission',async()=>{
- const pending={id:'ORDER-1',customerId:'123456',source:'customer_telegram',paymentStatus:'Pending',status:'Pending',product:'Spotify',price:100};
+ const pending={id:'ORDER-1',customerId:'123456',source:'customer_telegram',paymentStatus:'Pending',status:'Pending',product:'Spotify',price:100,createdAt:new Date().toISOString(),nativePaymentMethod:'bKash',items:[{id:'ITEM-1',status:'Awaiting Stock',paymentStatus:'Pending'}]};
  const orders=[],data={resellers:{},orders};let middleware,html;
  const api=checkout.register({use:f=>middleware=f},{data,isAdmin:()=>false,getCatalog:()=>[],createOrder:async()=>{},submitPayment:async()=>{}});
  const ctx={chat:{id:123456,type:'private'},from:{id:123456},telegram:{callApi:async(_,args)=>{html=args.rich_message.html;}},answerCbQuery:async()=>{},reply:async()=>{}};
@@ -81,4 +81,25 @@ test('store shows Resume Payment only for owned actionable unpaid checkout and h
  assert.doesNotMatch(await open(),/cc:resume/);
  await middleware({...ctx,callbackQuery:{data:'cc:resume'}},async()=>{});
  assert.match(html,/No unpaid checkout found/);
+});
+
+test('store hides expired checkout and late claim accepts only original transaction for owned auto-cancelled order',async()=>{
+ const expiry=require('../lib/unpaid-checkout-expiry');
+ let now=Date.parse('2026-12-13T10:00:00Z'),middleware,html,reply,submissions=[];
+ const order={id:'ORDER-2',customerId:'123456',source:'customer_telegram',paymentStatus:'Pending',status:'Awaiting Stock',createdAt:new Date(now).toISOString(),nativePaymentMethod:'bKash',product:'Spotify',price:100,items:[{id:'ITEM-2',status:'Awaiting Stock',paymentStatus:'Pending'}]};
+ const data={resellers:{},orders:[order]};
+ const api=checkout.register({use:f=>middleware=f},{data,isAdmin:()=>false,getCatalog:()=>[],createOrder:async()=>{},submitPayment:async(u,id,b)=>{submissions.push({u,id,b});return {status:202,body:{order:{id,paymentStatus:'Pending Verification'}}};},now:()=>now});
+ const ctx=(id=123456)=>({chat:{id,type:'private'},from:{id},telegram:{callApi:async(_,args)=>{html=args.rich_message.html;}},answerCbQuery:async()=>{},reply:async(t)=>{reply=t;}});
+ const tap=(action,id=123456)=>middleware({...ctx(id),callbackQuery:{data:action}},async()=>{});
+ await api.sendHome(ctx());assert.match(html,/cc:resume/);
+ now+=expiry.PAYMENT_WINDOW_MS;
+ await api.sendHome(ctx());assert.doesNotMatch(html,/cc:resume/);
+ await tap('cc:resume:ORDER-2');assert.match(reply,/no longer awaiting payment/);
+ assert.equal(await expiry.sweep(data,{save:async()=>{},now:()=>now}),1);
+ await tap('cc:late:ORDER-2',999999);assert.match(reply,/not eligible/);
+ await tap('cc:late:ORDER-2');assert.match(html,/ALREADY PAID/);assert.match(html,/Do not send another payment/);
+ await middleware({...ctx(),message:{text:'bad'}},async()=>{});assert.equal(submissions.length,0);
+ await middleware({...ctx(),message:{text:'ABC12345'}},async()=>{});assert.equal(submissions.length,1);
+ assert.deepEqual(submissions[0].b,{method:'bKash',transactionId:'ABC12345',latePaymentClaim:true});
+ assert.equal(submissions[0].id,'ORDER-2');
 });
