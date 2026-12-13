@@ -254,6 +254,17 @@ async function waitForScopedInviteSend(page,recipient,suggestion,{timeout=12000,
   return null;
 }
 
+// Keep explicit provider/security restrictions distinct from transient or
+// unknown results. Logs contain reason codes, never Google page text or addresses.
+function classifyInviteSendProblem(text,url=''){
+  const value=String(text||'');
+  let identityPage=false;try{identityPage=new URL(url).origin===auth;}catch{}
+  if(identityPage||/verify (?:it.s you|your identity)|confirm your identity|sign in again|security (?:check|challenge)/i.test(value))return 'GOOGLE_SEND_IDENTITY_CHECK';
+  if(/not eligible|different (?:country|region|household)|same (?:country|household|address)|country or region|family group (?:is full|has reached|limit)|too many (?:invites|invitations|requests)|(?:12|twelve) months|can.t join (?:this|a) family/i.test(value))return 'GOOGLE_SEND_ELIGIBILITY_OR_CAPACITY';
+  if(/already (?:a |in |part of )?(?:family|member)|already invited/i.test(value))return 'RECIPIENT_ALREADY_LISTED';
+  if(/couldn.t send|unable to send|can.t send|failed to send|try again/i.test(value))return 'GOOGLE_SEND_ERROR';
+  return 'GOOGLE_SEND_CONFIRMATION_UNKNOWN';
+}
 async function invite(page, manager, recipient, onReady=async()=>{}) {
   let sentAttempt = false;
   let before=null;
@@ -289,11 +300,17 @@ async function invite(page, manager, recipient, onReady=async()=>{}) {
       has: page.getByText(recipient, { exact: true })
     }).filter({ visible: true }).locator('xpath=self::*[not(descendant::*[@role="option"])]');
     const selectionProof={clicked:false};
-    const send=await waitForScopedInviteSend(page,recipient,suggestion,{selectionProof});
+    let send=await waitForScopedInviteSend(page,recipient,suggestion,{selectionProof});
     if(!send)return failure('GOOGLE_SEND_NOT_READY');
     // The verified button is ready, now report the real send stage.
     await onReady();
-    if(!trustedFamilyPage(page)||await send.count()!==1||!await send.isEnabled()||!safeInviteForm(await send.evaluate(inspectInviteFormDom,recipient,{timeout:1000}),selectionProof.clicked===true&&await suggestion.count()===1))return failure('GOOGLE_SEND_NOT_READY');
+    const actionable=async()=>trustedFamilyPage(page)&&await send.count()===1&&await send.isEnabled()&&safeInviteForm(await send.evaluate(inspectInviteFormDom,recipient,{timeout:1000}),selectionProof.clicked===true&&await suggestion.count()===1);
+    if(!await actionable()){
+      // The network progress callback can outlive a Google form render.
+      // Reacquire a single actionable Send without clicking/toggling the recipient again.
+      send=await waitForScopedInviteSend(page,recipient,suggestion,{timeout:5000,allowSelect:false,selectionProof});
+      if(!send||!await actionable())return failure('GOOGLE_SEND_NOT_READY');
+    }
     sentAttempt = true;
     console.log('YOUTUBE_FAMILY_SEND_CLICK_START');
     await send.click({timeout:5000});
@@ -301,7 +318,7 @@ async function invite(page, manager, recipient, onReady=async()=>{}) {
     const success = page.getByText(/^(?:(?:the |your )?invitations? (?:has been |have been )?sent(?: to .+)?|you(?:'ve| have) sent an invitation)[.!]?$/i).filter({ visible: true });
     await success.first().waitFor({ timeout: 12000 });
     console.log('YOUTUBE_FAMILY_SEND_CONFIRMATION_VISIBLE');
-    if (!trustedFamilyPage(page)) return failure('RESULT_UNKNOWN', 'review');
+    if (!trustedFamilyPage(page)) return failure(classifyInviteSendProblem('',page.url()), 'review');
     await dismissInviteConfirmation(page, success, manager);
     return { outcome: 'sent' };
   } catch(error) {
@@ -309,9 +326,11 @@ async function invite(page, manager, recipient, onReady=async()=>{}) {
       console.log('YOUTUBE_FAMILY_INVITE_CONFIRMATION_MISSING');
       console.log('YOUTUBE_FAMILY_SEND_'+(error?.name==='TimeoutError'?'TIMEOUT':'BROWSER_ERROR'));
       const text=await page.locator('main,[role="main"],[role="dialog"],[role="alert"]').filter({visible:true}).allInnerTexts().then(a=>a.join('\n')).catch(()=>'');
-      const hint=/couldn.t send|unable to send|can.t send|failed to send|try again/i.test(text)?'SEND_ERROR':/already (?:a |in |part of )?(?:family|member)|already invited/i.test(text)?'ALREADY_LISTED':/not eligible|different country|country or region|family group.*(?:full|limit)/i.test(text)?'ELIGIBILITY_OR_CAPACITY':/verify (?:it.s you|your identity)|confirm your identity/i.test(text)?'IDENTITY_CHECK':'NO_EXPLICIT_REASON';
-      console.log('YOUTUBE_FAMILY_SEND_OBSERVED_'+hint);
-      if(await verifySentInvitation(page,manager,recipient,before)){console.log('YOUTUBE_FAMILY_INVITE_OVERVIEW_CONFIRMED');return {outcome:'sent'};}
+      const reason=classifyInviteSendProblem(text,page.url());
+      console.log('YOUTUBE_FAMILY_SEND_OBSERVED_'+reason);
+      // Do not navigate away from an identity or eligibility prompt to retry.
+      if(!['GOOGLE_SEND_IDENTITY_CHECK','GOOGLE_SEND_ELIGIBILITY_OR_CAPACITY'].includes(reason)&&await verifySentInvitation(page,manager,recipient,before)){console.log('YOUTUBE_FAMILY_INVITE_OVERVIEW_CONFIRMED');return {outcome:'sent'};}
+      return failure(reason,'review');
     }
     return sentAttempt ? failure('RESULT_UNKNOWN', 'review') : failure('GOOGLE_PAGE_UNAVAILABLE');
   }
@@ -1104,4 +1123,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { restoreIndexedFamilyTab, runAdaptiveInvite, inspectFamilyOverviewDom, inspectMemberCardsDom, classifyMemberDetail, inspectGroup, inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
+module.exports = { classifyInviteSendProblem, restoreIndexedFamilyTab, runAdaptiveInvite, inspectFamilyOverviewDom, inspectMemberCardsDom, classifyMemberDetail, inspectGroup, inspectInviteFormDom, safeInviteForm, waitForScopedInviteSend, waitForInviteSend, readFamilyCapacity, isFamilyTab, isFamilyOverview, familyOverviewUrl, findVerifiedFamilyTab, openCancellationTarget, prepareCancellationPage, invite, cancelInvite, verifyManager, cancellationSuccessName, cancellationConfirmName, safeCancellationPrompt, safeYesCancellationPrompt, availableFamilySlots, cancellationListProof, familyOverviewSnapshot, verifyCancellationOnOverview };
