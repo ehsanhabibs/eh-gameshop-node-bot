@@ -103,3 +103,25 @@ test('refined paired rows preserve Prime reference, stable preset and requested 
   assert.equal((html.match(/⌕/g)||[]).length,1);
  }
 });
+
+test('serif previews retain product symbols and exact case, all ten native color or neutral buttons, and preview isolation',()=>{
+ const {serifStoreLabel,serifStorePreviewHtml}=require('../lib/reseller-store-ui');
+ assert.equal(serifStoreLabel('Netflix'),'▥ 𝐍𝐄𝐓𝐅𝐋𝐈𝐗');
+ assert.equal(serifStoreLabel('Netflix','title'),'▥ 𝐍𝐞𝐭𝐟𝐥𝐢𝐱');
+ assert.equal(serifStoreLabel('Prime Video'),'𝐏𝐑𝐈𝐌𝐄⤸𝐕𝐈𝐃𝐄𝐎');
+ assert.equal(serifStoreLabel('Prime Video','title'),'𝐏𝐫𝐢𝐦𝐞⤸𝐕𝐢𝐝𝐞𝐨');
+ for(const capital of ['upper','title'])for(const size of ['large','compact']){
+  const html=serifStorePreviewHtml(capital,size);
+  assert.deepEqual([...html.matchAll(/data="storetest:tap:(\d+)"/g)].map(m=>Number(m[1])),Array.from({length:14},(_,i)=>i));
+  assert.doesNotMatch(html,/data="(?:rs:|cc:|rq:)/);
+  for(const [i,style] of [[0,'success'],[1,'danger'],[2,'primary'],[4,'danger'],[5,'primary'],[6,'success'],[9,'success']])assert.ok(html.includes('style="'+style+'" data="storetest:tap:'+i+'"'));
+  for(const i of [3,7,8])assert.ok(html.includes('<tg-button type="callback_data" data="storetest:tap:'+i+'"'));
+  assert.ok(html.includes(serifStoreLabel('Netflix',capital)));
+  if(size==='large'){
+   const rows=[...html.matchAll(/<tg-button-row>(.*?)<\/tg-button-row>/g)].slice(0,5);
+   assert.equal(rows.length,5);
+   assert.deepEqual(rows.map(r=>[...r[1].matchAll(/storetest:tap:(\d+)/g)].map(m=>Number(m[1]))),[[0,1],[2,3],[4,5],[6,7],[8,9]]);
+  }else assert.equal((html.match(/<td align="center" valign="middle">/g)||[]).length,10);
+ }
+ assert.doesNotMatch(storeHtml(),/𝐍𝐄𝐓𝐅𝐋𝐈𝐗|𝐍𝐞𝐭𝐟𝐥𝐢𝐱/);
+});
