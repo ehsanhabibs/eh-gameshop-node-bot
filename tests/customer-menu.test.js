@@ -39,3 +39,5 @@ test('inline customer menu works even when both reply-keyboard sends fail',async
  assert.equal(inline.length,5);
  assert.deepEqual(inline.map(b=>new URL(b.web_app.url).searchParams.get('open')),['shop','freefire','orders','search','support']);
 });
+
+test('legacy search button and new Unicode search label resolve the same authenticated route',()=>{assert.deepEqual(m.routeFor('🔎 ORDER SEARCH'),m.routeFor('⌕ ORDER SEARCH'));assert.equal(m.routeFor('⌕ ORDER SEARCH').open,'search');});

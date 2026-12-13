@@ -58,7 +58,7 @@ test('Expired and archived stock management is available and prevents adding pro
 
 test('Reseller product colors/icons and checkout button text follow the latest requested corrections', () => {
  const grid=require('../lib/reseller-store-ui').productGrid();
- for(const [id,label] of [['0','▸ Prime Video'],['1','֎ Crunchyroll'],['2','⎚ YouTube'],['3','⚿ VPN']]){
+ for(const [id,label] of [['0','Prime⤸Video'],['1','֎ Crunchyroll'],['2','⎚ YouTube'],['3','⚿ VPN']]){
   assert.ok(grid.includes('data="rs:cat:'+id+'"'));assert.ok(grid.includes(label));
  }
  assert.doesNotMatch(grid,/style=/);

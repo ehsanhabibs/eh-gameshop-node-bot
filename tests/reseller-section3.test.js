@@ -90,7 +90,7 @@ test('Telegram reseller auto delivery sends the Rich Message to the prepared res
 test('Telegram reseller shop contains four equal-style product choices and YouTube Family quantity/email flow',()=>{
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','reseller-system.js'),'utf8');
  const grid=require('../lib/reseller-store-ui').productGrid();
- for(const [id,label] of [['0','▸ Prime Video'],['1','֎ Crunchyroll'],['2','⎚ YouTube'],['3','⚿ VPN']]){
+ for(const [id,label] of [['0','Prime⤸Video'],['1','֎ Crunchyroll'],['2','⎚ YouTube'],['3','⚿ VPN']]){
   assert.ok(grid.includes('data="rs:cat:'+id+'"'));assert.ok(grid.includes(label));
  }
  assert.doesNotMatch(grid,/style=/);
