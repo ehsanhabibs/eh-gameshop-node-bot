@@ -214,3 +214,14 @@ test('selected compact grid is unchanged; only large Spotify and Crunchyroll shi
   assert.doesNotMatch(html,/data="(?:rs:|rq:|cc:)/);
  }
 });
+
+test('final touch-up gives large labels stronger opposite shifts and optional compact icon without altering other products',()=>{
+ const {PRODUCTS,finalSerifLabel,selectedSerifLabel,selectedSerifStorePreviewHtml,serifStoreLabel}=require('../lib/reseller-store-ui');
+ const units=n=>'\u2009'.repeat(Math.floor(n/2))+'\u200a'.repeat(n%2);
+ assert.equal(selectedSerifLabel('Spotify','large'),'\u2060'+serifStoreLabel('Spotify','title')+units(7)+'\u2060');
+ assert.equal(selectedSerifLabel('Crunchyroll','large'),'\u2060'+units(5)+finalSerifLabel('Crunchyroll','large')+'\u2060');
+ const normal=selectedSerifStorePreviewHtml('compact'),small=selectedSerifStorePreviewHtml('compact',{smallIcon:true});
+ assert.equal(small,normal.replace('>'+finalSerifLabel('Crunchyroll','compact')+'</tg-button>','>'+finalSerifLabel('Crunchyroll','compact').replace('֎','◌')+'</tg-button>'));
+ assert.notEqual(small,normal);
+ for(const [name] of PRODUCTS)if(name!=='Crunchyroll')assert.equal(selectedSerifLabel(name,'compact',{smallIcon:true}),finalSerifLabel(name,'compact'));
+});

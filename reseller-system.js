@@ -623,6 +623,11 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   bot.command('storepreview',async ctx=>{
     if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;
     const [,mode='links',header='0',extra]=String(ctx.message?.text||'').trim().split(/\s+/);
+    if(!extra&&mode==='final-icon'&&['0','compact'].includes(header)){
+      const html=resellerStore.selectedSerifStorePreviewHtml('compact',{prompt:'none',botUsername:ctx.botInfo?.username||'',smallIcon:true});
+      try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
+      catch{return ctx.reply('Icon comparison unavailable. Use /storepreview final.');}
+    }
     if(!extra&&['final','serif-title','serif-clean','serif-original'].includes(mode)&&['0','large','compact'].includes(header)){
       const size=header==='compact'||mode==='final'&&header==='0'?'compact':'large';
       const prompt=mode==='final'&&size==='compact'||mode==='serif-clean'?'none':mode==='serif-original'?'original':'choose';
@@ -650,7 +655,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
       try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
       catch{return ctx.reply('Store preview could not render on Telegram. Try /storepreview rows. Existing store unchanged.');}
     }
-    if(extra||!['links','colors'].includes(mode)||!/^[0-8]$/.test(header))return ctx.reply('Use /storepreview final | serif | serif-title [large|compact] (serif-clean: no prompt; serif-original: original prompt; -v4/-v3/-v2/-old: saved versions), rows | open | box | heading | stable, or [links|colors] [0-8]');
+    if(extra||!['links','colors'].includes(mode)||!/^[0-8]$/.test(header))return ctx.reply('Use /storepreview final | final-icon | serif | serif-title [large|compact] (serif-clean: no prompt; serif-original: original prompt; -v4/-v3/-v2/-old: saved versions), rows | open | box | heading | stable, or [links|colors] [0-8]');
     try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:resellerStore.previewStoreHtml(mode,Number(header))}});}
     catch{return ctx.reply('Store preview could not render on Telegram. Existing store unchanged.');}
   });
