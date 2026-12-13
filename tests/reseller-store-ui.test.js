@@ -171,3 +171,24 @@ test('polished mixed-case variants preserve the Prime reference and native color
   }
  }
 });
+
+test('final serif micro polish preserves prior variants and exact Prime and palette; footer is inline small caps',()=>{
+ const {PRODUCTS,polishedSerifLabel,polishedSerifStorePreviewHtml,finalSerifLabel,finalSerifStorePreviewHtml}=require('../lib/reseller-store-ui');
+ for(const size of ['large','compact']){
+  const previous=polishedSerifStorePreviewHtml(size),html=finalSerifStorePreviewHtml(size,{botUsername:'ExampleTestBot'});
+  const actions=h=>[...h.matchAll(/<tg-button type="callback_data"(?: style="([^"]+)")? data="storetest:tap:(\d+)"/g)].map(m=>[Number(m[2]),m[1]||'']);
+  assert.deepEqual(actions(html),actions(previous).slice(0,13));
+  assert.doesNotMatch(html,/data="(?:rs:|rq:|cc:)/);
+  for(const [name] of PRODUCTS)assert.equal(finalSerifLabel(name,size),name==='Crunchyroll'?polishedSerifLabel(name,size).replace('\u200a',''):polishedSerifLabel(name,size));
+  assert.match(html,/⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <a href="https:\/\/t.me\/ExampleTestBot">ᴇʜ360ʙᴏᴛ<\/a>/);
+  assert.equal((html.match(/⌕/g)||[]).length,1);
+  assert.match(html,/▾ ᴄʜᴏᴏꜱᴇ ᴀ ꜱᴇʀᴠɪᴄᴇ/);
+  assert.doesNotMatch(html,/storetest:tap:13/);
+  const clean=finalSerifStorePreviewHtml(size,{prompt:'none'});
+  assert.doesNotMatch(clean,/ᴄʜᴏᴏꜱᴇ|ꜱᴇʟᴇᴄᴛ/);
+  assert.match(clean,/href="#storetop"/);
+  assert.match(finalSerifStorePreviewHtml(size,{prompt:'original'}),/√ ꜱᴇʟᴇᴄᴛ ᴀ ᴘʀᴏᴅᴜᴄᴛ ▾/);
+  assert.match(finalSerifStorePreviewHtml(size,{botUsername:'bad" input'}),/href="#storetop"/);
+  assert.match(previous,/storetest:tap:13">EH360BOT/);
+ }
+});
