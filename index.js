@@ -343,18 +343,20 @@ function dueReviewHtml(request){
 function dueResellerStatusHtml(request){const due=domain.dueForReseller(data,request.resellerId);if(request.autoDetectPayment)return paymentUI.dueReceipt(request,due,{verifying:duePayment.awaitingAuto(request)});return `<h2>${request.status==='Confirmed'?'✅ PAYMENT VERIFIED':request.status==='Pending'?'PAYMENT UNDER REVIEW':'🤝 RESELLER DUE PAYMENT UPDATE'}</h2>${request.status==='Confirmed'?'<blockquote>Your payment has been received. Your remaining due has been updated.</blockquote>':''}<table bordered compact><tr><th>REQUEST</th><td><code>${esc(request.id)}</code></td></tr><tr><th>AMOUNT</th><td>৳${Number(request.amount||0).toFixed(2)}</td></tr><tr><th>STATUS</th><td><tg-button type="disabled" style="${request.status==='Confirmed'?'success':request.status==='Rejected'?'danger':'primary'}">${esc(request.status.toUpperCase())}</tg-button></td></tr><tr><th>REMAINING DUE</th><td><b>৳${due.toFixed(2)}</b></td></tr></table>${request.status==='Rejected'?`<p>${esc(request.adminNote||'Payment could not be verified')}</p>`:request.status==='Pending'?'<p>Automatic verification could not be completed yet. Your payment is pending manual verification. No need to submit your transaction again.</p>':''}`;}
 const dueNoticeInFlight=new Map();
 async function sendDueClearanceMessages(request){
- if(duePayment.awaitingAuto(request))return;
+ if(duePayment.awaitingAuto(request)&&!request.autoDetectPayment)return;
  if(dueNoticeInFlight.has(request.id))return dueNoticeInFlight.get(request.id);
  const task=deliverDueClearanceMessages(request);dueNoticeInFlight.set(request.id,task);try{return await task;}finally{dueNoticeInFlight.delete(request.id);}
 }
 async function deliverDueClearanceMessages(request){
  request.telegramMessages||=[];
- for(const adminId of ADMIN_IDS)try{if(request.telegramMessages.some(ref=>ref.kind==='admin_due_review'&&String(ref.chatId)===String(adminId)))continue;const sent=await adminTopics.telegram('due',bot.telegram).callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:dueReviewHtml(request)}});domain.trackTelegramMessage(request,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_due_review'});}catch(e){console.error('Admin due review message failed:',request.id,e.message);}
+ const waiting=duePayment.awaitingAuto(request);
+ if(!waiting)for(const adminId of ADMIN_IDS)try{if(request.telegramMessages.some(ref=>ref.kind==='admin_due_review'&&String(ref.chatId)===String(adminId)))continue;const sent=await adminTopics.telegram('due',bot.telegram).callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:dueReviewHtml(request)}});domain.trackTelegramMessage(request,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_due_review'});}catch(e){console.error('Admin due review message failed:',request.id,e.message);}
  try{if(!request.telegramMessages.some(ref=>['reseller_due_confirmed','reseller_due_status'].includes(ref.kind))){const confirmed=request.status==='Confirmed';const sent=await bot.telegram.callApi('sendRichMessage',{chat_id:Number(request.resellerId),rich_message:{html:dueResellerStatusHtml(request)}});domain.trackTelegramMessage(request,{chatId:sent.chat.id,messageId:sent.message_id,kind:confirmed?'reseller_due_confirmed':'reseller_due_status'});}}catch(e){console.error('Reseller due status message failed:',request.id,e.message);}
+ if(waiting){await saveData();return;}
  if([...ADMIN_IDS].every(id=>request.telegramMessages.some(ref=>ref.kind==='admin_due_review'&&String(ref.chatId)===String(id)))&&request.telegramMessages.some(ref=>['reseller_due_confirmed','reseller_due_status'].includes(ref.kind)))request.reviewNoticeSentAt=new Date().toISOString();else request.reviewNoticeRetryAt=new Date(Date.now()+60000).toISOString();await saveData();
 }
 async function checkDueReviewWindows(){
- for(const request of data.dueClearanceRequests||[]){if(request.status==='Pending'&&request.autoVerifyUntil&&!duePayment.awaitingAuto(request)&&!request.reviewNoticeSentAt&&!(Date.parse(request.reviewNoticeRetryAt)>Date.now())&&!dueNoticeInFlight.has(request.id)){try{await sendDueClearanceMessages(request);if(request.status!=='Pending')await syncDueClearanceMessages(request);}catch(e){console.warn('Due review fallback notice failed',request.id,e.message);}}}
+ for(const request of data.dueClearanceRequests||[]){if(request.status==='Pending'&&request.autoVerifyUntil&&!duePayment.awaitingAuto(request)&&!request.reviewNoticeSentAt&&!(Date.parse(request.reviewNoticeRetryAt)>Date.now())&&!dueNoticeInFlight.has(request.id)){try{await sendDueClearanceMessages(request);if(request.status!=='Pending'||request.autoDetectPayment)await syncDueClearanceMessages(request);}catch(e){console.warn('Due review fallback notice failed',request.id,e.message);}}}
 }
 async function syncDueClearanceMessages(request){
  return syncDueMessages({request,telegram:bot.telegram,save:saveData,renderReseller:dueResellerStatusHtml,
@@ -1312,7 +1314,7 @@ async function submitSharedDuePayment(input){
   if(result.item.status==='Confirmed'&&(result.item.telegramMessages||[]).length)await syncDueClearanceMessages(result.item);else await sendDueClearanceMessages(result.item);
   if(result.event)await syncSmsManualReview(result.event);
  }catch(e){console.warn('Due payment notification failed',result.item.id,e.message);}
- return {...result,due:domain.dueForReseller(data,result.item.resellerId)};
+ return {...result,due:domain.dueForReseller(data,result.item.resellerId),receiptSent:(result.item.telegramMessages||[]).some(ref=>['reseller_due_confirmed','reseller_due_status'].includes(ref.kind))};
 }
 app.post('/webhook/sms-activity',express.text({type:'text/plain',limit:'8kb'}),async(req,res)=>{
  if(!process.env.SMS_WEBHOOK_SECRET)return res.status(503).json({ok:false,error:'SMS webhook secret is not configured'});
