@@ -623,7 +623,12 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   bot.command('storepreview',async ctx=>{
     if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;
     const [,mode='links',header='0',extra]=String(ctx.message?.text||'').trim().split(/\s+/);
-    if(!extra&&['serif','serif-title','serif-old','serif-title-old'].includes(mode)&&['0','large','compact'].includes(header)){
+    if(!extra&&mode==='serif-title'&&['0','large','compact'].includes(header)){
+      const html=resellerStore.polishedSerifStorePreviewHtml(header==='compact'?'compact':'large');
+      try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
+      catch{return ctx.reply('Polished preview unavailable. Compare /storepreview serif-title-v2 compact. Existing store unchanged.');}
+    }
+    if(!extra&&['serif','serif-title-v2','serif-old','serif-title-old'].includes(mode)&&['0','large','compact'].includes(header)){
       const html=resellerStore.serifStorePreviewHtml(mode.startsWith('serif-title')?'title':'upper',header==='compact'?'compact':'large',{legacy:mode.endsWith('-old')});
       try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
       catch{return ctx.reply('Serif preview could not render. Try the compact variant. Existing store unchanged.');}
@@ -633,7 +638,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
       try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
       catch{return ctx.reply('Store preview could not render on Telegram. Try /storepreview rows. Existing store unchanged.');}
     }
-    if(extra||!['links','colors'].includes(mode)||!/^[0-8]$/.test(header))return ctx.reply('Use /storepreview serif | serif-title [large|compact] (add -old to compare), rows | open | box | heading | stable, or [links|colors] [0-8]');
+    if(extra||!['links','colors'].includes(mode)||!/^[0-8]$/.test(header))return ctx.reply('Use /storepreview serif | serif-title [large|compact] (-v2 for previous title version; -old for original), rows | open | box | heading | stable, or [links|colors] [0-8]');
     try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:resellerStore.previewStoreHtml(mode,Number(header))}});}
     catch{return ctx.reply('Store preview could not render on Telegram. Existing store unchanged.');}
   });
