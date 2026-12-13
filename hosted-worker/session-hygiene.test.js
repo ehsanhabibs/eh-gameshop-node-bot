@@ -179,3 +179,23 @@ test('family binding recovery uses only explicit scoped request and rejects mism
  assert.equal((await recover({...args,fetcher:async()=>({ok:false,status:403})})).reason,'HTTP_403');
  assert.equal((await recover({...args,fetcher:async()=>({ok:true,json:async()=>({stockId,key:fixtureKey('STK-0004')})})})).reason,'SCOPE_MISMATCH');
 });
+
+test('idle family tab cleanup preserves active tab, standby, login, security, unknown and edited pages',async()=>{
+ const {idleTabKind,pruneIdleTabs}=require('./idle-tabs');
+ const closed=[];
+ const make=(id,url,{dialog=false,edited=false,manager=true}={})=>{let done=false;const loc=count=>({or(){return this},filter(){return this},count:async()=>count});return {url:()=>url,isClosed:()=>done,close:async()=>{done=true;closed.push(id)},getByRole:()=>loc(dialog?1:0),locator:()=>loc(edited?1:0),getByText:()=>loc(manager?1:0)};};
+ const keep=make('active','https://myaccount.google.com/u/2/family/details?hl=en');
+ const tabs=[keep,make('old','https://myaccount.google.com/u/0/family/details'),make('blank','about:blank'),make('cr','https://www.crunchyroll.com/discover'),make('cr2','https://www.crunchyroll.com/discover'),make('login','https://accounts.google.com/AccountChooser'),make('security','https://accounts.google.com/v3/signin/challenge/pwd'),make('dialog','https://myaccount.google.com/family/details',{dialog:true}),make('edited','https://myaccount.google.com/family/details',{edited:true}),make('unverified','https://myaccount.google.com/family/details',{manager:false}),make('other','https://example.test/'),make('detail','https://myaccount.google.com/family/member/g/abc')];
+ const ctx={pages:()=>tabs.filter(p=>!p.isClosed())};
+ assert.equal(await pruneIdleTabs(ctx,keep,{canClose:()=>false,verifyKeep:()=>true}),0);
+ assert.equal(await pruneIdleTabs(ctx,keep,{canClose:()=>true,verifyKeep:()=>false}),0);
+ assert.equal(await pruneIdleTabs(ctx,keep,{canClose:()=>true,verifyKeep:()=>true}),3);
+ assert.deepEqual(closed,['old','blank','cr2']);assert.equal(keep.isClosed(),false);
+ assert.equal(idleTabKind('https://myaccount.google.com.evil.test/family/details'),null);
+});
+test('idle cleanup stops if viewer or worker permission is withdrawn before next close',async()=>{
+ const {pruneIdleTabs}=require('./idle-tabs');let calls=0,closed=0;
+ const keep={isClosed:()=>false,url:()=> 'https://myaccount.google.com/family/details'};
+ const blank={isClosed:()=>false,url:()=> 'about:blank',close:async()=>closed++};
+ assert.equal(await pruneIdleTabs({pages:()=>[keep,blank]},keep,{canClose:()=>++calls===1,verifyKeep:()=>true}),0);assert.equal(closed,0);
+});

@@ -442,7 +442,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       // Forward only bounded, non-sensitive inspection diagnostics.
       if(/^YOUTUBE_FAMILY_SCOPED_SEND_(?:READY|BLOCKED) \{[A-Za-z0-9_":,{} -]{1,500}\}$/.test(line))return console.log(line);
       if(/^YOUTUBE_FAMILY_INSPECT_(?:RESULT (?:inspected|failed|review) [A-Z_]*|ERROR (?:TIMEOUT|BROWSER_ERROR))$/.test(line)||
-         /^YOUTUBE_FAMILY_DUPLICATE_TABS_CLOSED [0-9]{1,3}$/.test(line)||
+         /^YOUTUBE_FAMILY_(?:DUPLICATE|IDLE)_TABS_CLOSED [0-9]{1,3}$/.test(line)||
          /^YOUTUBE_FAMILY_GROUP_INSPECTED \{"cards":\d+,"members":\d+,"free":(?:null|\d+),"unknown":\d+,"unread":(?:null|\d+)\}$/.test(line))return console.log(line);
       if (!/^YOUTUBE_FAMILY_[A-Z0-9_]+$/.test(line)) return;
       if (/^YOUTUBE_FAMILY_(?:WAITING_FOR_GOOGLE_SIGN_IN|WAITING_FOR_MANAGER_VERIFICATION|WORKER_READY|WORKER_START_FAILED)$/.test(line)) {
@@ -469,6 +469,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     createInterface({ input: familyWorker.stdout }).on('line', output);
     createInterface({ input: familyWorker.stderr }).on('line', output);
     familyWorker.on('message', message => {
+      if(message?.type==='family-cleanup-request'&&typeof message.id==='string'&&/^[a-f0-9-]{36}$/.test(message.id)){
+        const allowed=familyWorker===setupChild&&familyStatus==='WORKER_READY'&&!familyBusy&&!worker&&!stoppingWorker&&!switching&&!shuttingDown&&!modeChanging&&!familySelecting&&!familyRouting&&!pendingFamilySetup&&!familyWindowOpen()&&!priorityActive()&&!handoffAt&&!adminViewerSockets.size&&!scopedViewerSockets.size&&(!exclusiveMode||exclusiveMode==='youtube'&&exclusiveRun);
+        if(setupChild.connected)setupChild.send({type:'family-cleanup-permission',id:message.id,allowed},()=>{});
+        return;
+      }
       if (message === 'family-tab-open') familyTabOpen = true;
       if(message?.type==='family-manual-safety')manualSafety={safe:message.safe===true,at:Date.now()};
       if (message === 'family-job-started') familyBusy = true;
