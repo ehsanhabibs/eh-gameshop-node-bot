@@ -100,7 +100,7 @@ test('Existing reseller chat menu buttons are reset to Commands on startup and r
  assert.match(index,/syncCommandMenus\(bot\.telegram, ADMIN_IDS, data\.resellers, logCommandMenuError\)/);
  assert.match(index,/setChatCommandMenu\(ctx\.telegram, ctx\.chat\.id, role\)/);
  assert.match(index,/resellerActive&&!isAdmin\(ctx\)/);
- assert.match(index,/resellerActive \? \[\[\{text:'🛒 ORDER NOW',style:'success'\},\{text:'📦 MY ORDERS',style:'primary'\}\],\[\{text:'📊 PURCHASE REPORT',style:'success'\},\{text:'💳 ACCOUNT STATEMENT',style:'primary'\}\],\[\{text:'🆘 SUPPORT',style:'danger'\}\]\]/);
+ assert.match(index,/resellerActive \? resellerStore\.homeKeyboardRows\(\)/);
  assert.match(index,/Reseller Mini App access is temporarily disabled/);
 });
 

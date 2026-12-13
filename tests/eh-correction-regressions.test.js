@@ -92,8 +92,9 @@ test('Persistent Telegram keyboards use native semantic button styles and upperc
  assert.match(index,/bot\.hears\('🛠 SUPPORT INBOX'/);
  assert.match(reseller,/bot\.hears\('📊 PURCHASE & DUE'/);
  assert.match(index,/bot\.hears\('💳 DUE REQUESTS',ctx=>showAdminDueRequests\(ctx\)\)/);
- assert.match(reseller,/text:'🛒 ORDER NOW',style:'success'/);
- assert.match(reseller,/text:'🆘 SUPPORT',style:'danger'/);
+ const keyboard=require('../lib/reseller-store-ui').homeKeyboardRows();
+ assert.deepEqual(keyboard[0][0],{text:'🛒 ORDER NOW',style:'success'});
+ assert.deepEqual(keyboard[2][0],{text:'🆘 SUPPORT'});
 });
 
 test('Mini App Order Search opens a dedicated in-place detail screen and returns to results',()=>{

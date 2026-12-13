@@ -89,11 +89,11 @@ test('Telegram reseller auto delivery sends the Rich Message to the prepared res
 
 test('Telegram reseller shop contains four equal-style product choices and YouTube Family quantity/email flow',()=>{
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','reseller-system.js'),'utf8');
- assert.match(source,/style="primary" data="rs:cat:0">▸ Prime Video/);
- assert.match(source,/data="rs:cat:1">֎ Crunchyroll/);
- assert.doesNotMatch(source,/style="primary" data="rs:cat:1">֎ Crunchyroll/);
- assert.match(source,/style="danger" data="rs:cat:2">\[▷\] YouTube/);
- assert.match(source,/style="success" data="rs:cat:3">⚿ VPN/);
+ const grid=require('../lib/reseller-store-ui').productGrid();
+ for(const [id,label] of [['0','⎚ Prime Video'],['1','֎ Crunchyroll'],['2','[▷] YouTube'],['3','⚿ VPN']]){
+  assert.ok(grid.includes('data="rs:cat:'+id+'"'));assert.ok(grid.includes(label));
+ }
+ assert.doesNotMatch(grid,/style=/);
  assert.match(source,/rs:youtube:family/);
  assert.match(source,/rs:youtube:individual/);
  assert.match(source,/ytqty:\(\?:plus\|minus\)/);

@@ -57,11 +57,11 @@ test('Expired and archived stock management is available and prevents adding pro
 });
 
 test('Reseller product colors/icons and checkout button text follow the latest requested corrections', () => {
-  assert.match(reseller, /style="primary" data="rs:cat:0">▸ Prime Video/);
-  assert.match(reseller, /data="rs:cat:1">֎ Crunchyroll/);
-  assert.doesNotMatch(reseller, /style="primary" data="rs:cat:1">֎ Crunchyroll/);
-  assert.match(reseller, /style="danger" data="rs:cat:2">\[▷\] YouTube/);
-  assert.match(reseller, /style="success" data="rs:cat:3">⚿ VPN/);
+ const grid=require('../lib/reseller-store-ui').productGrid();
+ for(const [id,label] of [['0','⎚ Prime Video'],['1','֎ Crunchyroll'],['2','[▷] YouTube'],['3','⚿ VPN']]){
+  assert.ok(grid.includes('data="rs:cat:'+id+'"'));assert.ok(grid.includes(label));
+ }
+ assert.doesNotMatch(grid,/style=/);
   assert.match(reseller, /🛒 ORDER NOW/);
   assert.match(reseller, /data="rs:confirm">CONFIRM ORDER/);
   assert.doesNotMatch(reseller, /data="rs:confirm">✅ CONFIRM ORDER/);
