@@ -208,16 +208,16 @@ test('group inspection is admin-only, read-only, manager-scoped and reports join
  async function post(route,manager,body={}){let result;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){result=v},sendStatus(v){result=v}});return result;}
  await cmd('/invitemanager primary@example.test 0');
  await cmd('/invitemanager test@example.test 0 test');
- assert.equal(await cmd('/invitecheck member@example.test',2),undefined);
- assert.match((await cmd('/invitecheck member@example.test')).message,/checking/);
+ assert.equal(await cmd('/invitecheckall member@example.test',2),undefined);
+ assert.match((await cmd('/invitecheckall member@example.test')).message,/checking/);
  assert.deepEqual((await post('routing','primary@example.test')).inspectManagers,['primary@example.test','test@example.test']);
  const {job}=await post('claim','primary@example.test',{supportsInspect:true});
  assert.equal(job.action,'inspect');
  assert.equal(await post('result','test@example.test',{...job,outcome:'inspected',snapshot:{members:[],free:5}}),409);
  const snap={free:3,members:[{email:'member@example.test',state:'joined'},{email:'pending@example.test',state:'invited'}]};
  assert.deepEqual(await post('result','primary@example.test',{...job,outcome:'inspected',snapshot:snap}),{state:'inspected'});
- assert.match((await cmd('/invitecheck member@example.test')).message,/primary@example.test · <b>JOINED/);
- assert.match((await cmd('/invitecheck pending@example.test')).message,/primary@example.test · <b>INVITED/);
+ assert.match((await cmd('/invitecheckall member@example.test')).message,/primary@example.test · <b>JOINED/);
+ assert.match((await cmd('/invitecheckall pending@example.test')).message,/primary@example.test · <b>INVITED/);
  assert.equal(data.youtubeFamilyInvites.length,0);assert.equal(data.youtubeFamilyManagers[0].initialUsed,0);assert.deepEqual(data.ledger,[]);
 });
 
@@ -235,7 +235,7 @@ test('Family group and bulk screens emit native rich tables with supported butto
  async function click(button){const match=button.callback_data.match(/^yfp:([a-f0-9-]{36})$/);assert.ok(match);const action=[...actions.entries()].find(([key])=>key instanceof RegExp&&key.test(button.callback_data))[1];await action({...base,match,callbackQuery:{message:{message_id:9}},answerCbQuery:async()=>{}});}
  async function post(route,body={}){let result;await routes.get('/api/youtube-family/'+route)({body:{manager:'primary@example.test',...body},get:()=> 'Bearer '+token},{set(){},json(v){result=v},sendStatus(v){result=v}});return result;}
  await cmd('/invitemanager primary@example.test 0');
- await cmd('/invitecheck member@example.test');
+ await cmd('/invitecheckall member@example.test');
  const {job}=await post('claim',{supportsInspect:true});
  await post('result',{...job,outcome:'inspected',snapshot:{free:3,members:[{email:'member@example.test',state:'joined'},{email:'pending@example.test',state:'invited'}]}});
  await cmd('/invite');await click(last.reply_markup.inline_keyboard[0][0]);
@@ -317,7 +317,7 @@ test('two complete test scans release only absent uncertain capacity and keep du
  assert.equal((await post('result',{...first,outcome:'inspected',snapshot})).state,'inspected');
  assert.ok(review.reviewAbsentAt);assert.equal(review.reviewCapacityReleasedAt,undefined);
  review.reviewAbsentAt-=16000;
- await cmd('/invitecheck next@example.test');
+ await cmd('/invitecheckall next@example.test');
  const second=(await post('claim',{supportsInspect:true,capacity:cap})).job;
  assert.equal(second.action,'inspect');
  assert.equal((await post('result',{...second,outcome:'inspected',snapshot})).state,'inspected');
