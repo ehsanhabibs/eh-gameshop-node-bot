@@ -18,7 +18,7 @@ test('Preview Studio contains one-at-a-time stock layouts and reseller screen pr
 });
 
 test('Admin test preview is isolated to the requesting authenticated Admin and edits the prior preview',()=>{
- assert.match(index,/const user=webUser\(req\);const out=renderPreview\(name,previewSampleData\(name\)\);const sent=await sendOrEditAdminPreview\(user\.id,out\)/);
+ assert.match(index,/const user=webUser\(req\);const out=renderPreview\(name,previewSampleData\(name\),\{adminPreview:true\}\);const sent=await sendOrEditAdminPreview\(user\.id,out\)/);
  assert.match(index,/adminPreviewMessageRefs=new Map\(\)/);
  assert.doesNotMatch(index,/for\(const id of ADMIN_IDS\)await sendPreviewMessage\(id,out\)/);
 });
