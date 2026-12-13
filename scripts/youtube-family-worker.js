@@ -2,6 +2,8 @@
 
 const path = require('node:path');
 const fs=require('node:fs');
+const {randomUUID}=require('node:crypto');
+const {pruneIdleTabs}=require('../hosted-worker/idle-tabs');
 const {attemptGoogleSignIn,openGoogleAccountEntry}=require('../hosted-worker/google-login');
 const { setTimeout: delay } = require('node:timers/promises');
 
@@ -972,6 +974,17 @@ async function main() {
   const manualFile=process.env.YOUTUBE_FAMILY_MANUAL_FILE;
   let tabAnnounced = false;
   let lastPrune=0;
+  async function cleanupPermission(){
+    if(!hosted||stopped||draining||busy||result||manualHoldActive(manualFile)||!process.connected)return false;
+    const id=randomUUID();
+    return new Promise(resolve=>{
+      const finish=ok=>{clearTimeout(timer);process.off('message',receive);resolve(ok&&!stopped&&!draining&&!busy&&!result&&!manualHoldActive(manualFile));};
+      const receive=m=>{if(m?.type==='family-cleanup-permission'&&m.id===id)finish(m.allowed===true);};
+      const timer=setTimeout(()=>finish(false),1000);
+      process.on('message',receive);
+      try{process.send({type:'family-cleanup-request',id},error=>{if(error)finish(false);});}catch{finish(false);}
+    });
+  }
   while (result||(!stopped && !draining)) {
     try {
       if (result) {
@@ -1043,8 +1056,8 @@ async function main() {
       }
       if(hosted&&Date.now()-lastPrune>30000){
         lastPrune=Date.now();
-        const closed=await pruneDuplicateFamilyTabs(context,page,manager).catch(()=>0);
-        if(closed)console.log('YOUTUBE_FAMILY_DUPLICATE_TABS_CLOSED '+closed);
+        const closed=await pruneIdleTabs(context,page,{canClose:cleanupPermission,verifyKeep:async()=>isFamilyOverview(page)&&await verifyManager(page,manager)&&!await page.getByRole('dialog').or(page.getByRole('alertdialog')).filter({visible:true}).count()}).catch(()=>0);
+        if(closed)console.log('YOUTUBE_FAMILY_IDLE_TABS_CLOSED '+closed);
       }
       if (draining || stopped) break;
       if(hosted&&manualHoldActive(manualFile))continue;
