@@ -619,6 +619,19 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
 
   bot.command('activation', async ctx=>{if(ctx.chat?.type!=='private')return;const id=String(ctx.from.id),requestId=String(ctx.message?.text||'').trim().split(/\s+/)[1];const request=(data.youtubeRequests||[]).find(x=>x.id===requestId&&x.type==='individual'&&(String(x.resellerId||'')===id||String(x.customerId||'')===id));if(!request)return ctx.reply('Use /activation followed by your Individual request ID.');const html=activationHandoffHtml(request);try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}catch(_){return ctx.reply('Request: '+request.id+'\nStatus: '+request.status+'\nContact EH Gameshop Admin with your request ID. Do not send passwords or codes to this bot.');}});
   bot.command('payment', async ctx => {if(ctx.chat?.type!=='private')return ctx.reply('Open a private chat with EH Gameshop and send /payment.');if(isAdmin(ctx)&&String(ctx.message?.text||'').trim().split(/\s+/)[1]?.toLowerCase()==='diff')return sendPaymentDiff(ctx);return sendPaymentCard(ctx);});
+  // Design-only commands: do not write order/session data or reuse live store callbacks.
+  bot.command('storepreview',async ctx=>{
+    if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;
+    const mode=String(ctx.message?.text||'').trim().split(/\s+/)[1]||'links';
+    if(!['links','colors'].includes(mode))return ctx.reply('Use /storepreview or /storepreview colors');
+    try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:resellerStore.previewStoreHtml(mode)}});}
+    catch{return ctx.reply('Store preview could not render on Telegram. Existing store unchanged.');}
+  });
+  bot.action(/^storetest:tap:(\d{1,2})$/,async ctx=>{
+    if(ctx.chat?.type!=='private'||!isAdmin(ctx))return ctx.answerCbQuery('Design preview only.');
+    const label=resellerStore.PREVIEW_ACTIONS[Number(ctx.match[1])];
+    return ctx.answerCbQuery(label?'Preview · '+label:'Preview only');
+  });
   bot.command('paymentcolors',async ctx=>{if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;return sendPaymentDiff(ctx);});
   bot.command('paymentdemo',async ctx=>{if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;return sendPaymentWidget(ctx);});
 
