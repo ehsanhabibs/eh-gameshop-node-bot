@@ -49,3 +49,32 @@ test('approved Android product alignment padding remains exactly unchanged',()=>
   assert.equal(paddedLabel(name),'\u2060'+pad+storeLabel(name)+pad+'\u2060');
  }
 });
+
+test('private store preview has no decorated heading, keeps callbacks isolated and preserves Prime symbol',()=>{
+ const {previewStoreHtml,PREVIEW_ACTIONS}=require('../lib/reseller-store-ui');
+ const links=previewStoreHtml(),colors=previewStoreHtml('colors');
+ assert.equal(PREVIEW_ACTIONS.length,13);
+ assert.equal((links.match(/<td align="center" valign="middle">/g)||[]).length,10);
+ assert.equal((links.match(/style="link"/g)||[]).length,13);
+ assert.doesNotMatch(links,/𝗣ʀᴏᴅᴜᴄᴛ 𝗦ᴛᴏʀᴇ|data="(?:rs:|rq:|cc:)/);
+ assert.match(links,/\u2007\u2009\u2009Prime⤸Video\u2007\u2009\u2009/);
+ assert.match(links,/⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <b>EH360BOT<\/b> ⌕/);
+ assert.deepEqual([...colors.matchAll(/style="([^"]+)" data="storetest:tap:(\d+)"/g)].map(m=>m[1]),['success','danger','primary','link','danger','primary','link','link','link','success','link','link','link']);
+ assert.doesNotMatch(storeHtml(),/storetest:/);
+});
+
+test('header gallery offers eight centered underline variants without changing approved live header',()=>{
+ const {HEADER_VARIANTS,headerGalleryHtml,previewStoreHtml}=require('../lib/reseller-store-ui');
+ const gallery=headerGalleryHtml();
+ assert.equal(HEADER_VARIANTS.length,8);
+ assert.equal((gallery.match(/data="storetest:header:[1-8]"/g)||[]).length,8);
+ assert.match(gallery,/<u><b>𝗣ʀᴏᴅᴜᴄᴛ 𝗦ᴛᴏʀᴇ<\/b><\/u>/);
+ assert.match(gallery,/──── ◇ ────/);
+ for(let i=1;i<=8;i++){
+  assert.ok(previewStoreHtml('links',i).includes(HEADER_VARIANTS[i-1][1]));
+  assert.ok(previewStoreHtml('colors',i).includes(HEADER_VARIANTS[i-1][1]));
+  assert.ok(!storeHtml().includes(HEADER_VARIANTS[i-1][1]));
+ }
+ assert.equal(previewStoreHtml('links',0),previewStoreHtml());
+ assert.equal(previewStoreHtml('links',9),previewStoreHtml());
+});
