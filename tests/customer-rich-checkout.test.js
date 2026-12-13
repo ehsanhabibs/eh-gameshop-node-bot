@@ -61,3 +61,24 @@ test('generic YouTube checkout requires valid email before payment even with leg
  await tap(log.at(-1).match(/data="(cc:method:[^"]+:bKash)"/)[1]);assert.equal(created,1);
  }finally{if(old===undefined)delete process.env.BKASH_NUMBER;else process.env.BKASH_NUMBER=old;}
 });
+
+test('store shows Resume Payment only for owned actionable unpaid checkout and hides it after submission',async()=>{
+ const pending={id:'ORDER-1',customerId:'123456',source:'customer_telegram',paymentStatus:'Pending',status:'Pending',product:'Spotify',price:100};
+ const orders=[],data={resellers:{},orders};let middleware,html;
+ const api=checkout.register({use:f=>middleware=f},{data,isAdmin:()=>false,getCatalog:()=>[],createOrder:async()=>{},submitPayment:async()=>{}});
+ const ctx={chat:{id:123456,type:'private'},from:{id:123456},telegram:{callApi:async(_,args)=>{html=args.rich_message.html;}},answerCbQuery:async()=>{},reply:async()=>{}};
+ const open=async()=>{await api.sendHome(ctx);assert.equal((html.match(/data="cc:product:/g)||[]).length,10);return html;};
+ assert.doesNotMatch(await open(),/cc:resume/);
+ for(const variant of [{customerId:'999'},{resellerId:'42'},{isTest:true},{sandbox:true},{source:'miniapp'},{paymentStatus:'Verified'},{paymentStatus:'Pending Verification'},{transactionId:'ABC12345'},...['Completed','Rejected','Cancelled','Canceled','Refunded','Expired'].map(status=>({status}))]){
+  orders.splice(0,orders.length,{...pending,...variant});
+  assert.doesNotMatch(await open(),/cc:resume/,JSON.stringify(variant));
+ }
+ orders.splice(0,orders.length,{...pending});
+ assert.match(await open(),/data="cc:resume">RESUME PAYMENT/);
+ await middleware({...ctx,callbackQuery:{data:'cc:resume'}},async()=>{});
+ assert.match(html,/data="cc:resume:ORDER-1"/);
+ orders[0].transactionId='ABC12345';orders[0].paymentStatus='Pending Verification';
+ assert.doesNotMatch(await open(),/cc:resume/);
+ await middleware({...ctx,callbackQuery:{data:'cc:resume'}},async()=>{});
+ assert.match(html,/No unpaid checkout found/);
+});
