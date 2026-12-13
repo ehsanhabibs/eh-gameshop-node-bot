@@ -228,7 +228,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let worker;
   let familyWorker;
   let familyBusy = false;
-  let familyDeliveryHolds=new Set();
+  let familyDeliveryHolds=new Set(),unreportedFamilyHolds=new Set();
   let familyDisplayJob='',crDisplayJob=false;
   let familyTabOpen = false;
   let familyStatus = 'NOT_CONFIGURED';
@@ -1407,22 +1407,26 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if(route.testManager)familyKinds.set(route.testManager,'TEST ONLY');
       const report=async(manager,reason)=>{
         const last=familyRouteNotes.get(manager);
-        if(last?.reason===reason&&Date.now()-last.at<30000)return;
+        if(last?.reason===reason&&Date.now()-last.at<30000)return last.accepted===true;
         familyRouteNotes.set(manager,{reason,at:Date.now()});
         console.log('YOUTUBE_FAMILY_ROUTE_'+reason+' '+(manager===primaryFamilyManager?'PRIMARY':'OTHER'));
-        try{await fetch(botUrl+'/api/youtube-family/routing-feedback',{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager,target:manager,reason})});}catch{}
+        let accepted=false;try{const result=await fetch(botUrl+'/api/youtube-family/routing-feedback',{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:primaryFamilyManager,target:manager,reason})});accepted=result.ok;}catch{}
+        familyRouteNotes.set(manager,{reason,at:Date.now(),accepted});return accepted;
       };
       // A security challenge is not active delivery work. Persist the bot's
       // hold first; then yield the idle automation worker without closing a
       // live admin session or touching an in-flight mutation.
       const heldManagers=new Set(Array.isArray(route.heldManagers)?route.heldManagers:[]);
-      familyDeliveryHolds=heldManagers;
       const verificationWaiting=/^WAITING_FOR_(GOOGLE_SIGN_IN|MANAGER_VERIFICATION)$/.test(familyStatus);
-      if(verificationWaiting&&!familyBusy&&!pendingFamilySetup&&!familyWindowOpen()&&!adminViewerSockets.size&&!scopedViewerSockets.size){
-        await report(familyManager,'VERIFICATION_REQUIRED');
-        heldManagers.add(familyManager);
+      const noManualOwner=!familyBusy&&!pendingFamilySetup&&!familyWindowOpen()&&!adminViewerSockets.size&&!scopedViewerSockets.size;
+      if(verificationWaiting&&noManualOwner&&familyManager!==route.testManager&&familyKind(familyManager)!=='TEST ONLY')unreportedFamilyHolds.add(familyManager);
+      for(const m of unreportedFamilyHolds){
+        if(heldManagers.has(m)){unreportedFamilyHolds.delete(m);continue;}
+        heldManagers.add(m);
+        if(await report(m,'VERIFICATION_REQUIRED'))unreportedFamilyHolds.delete(m);
       }
-      if(heldManagers.has(familyManager)&&!(route.loginManagers||[]).some(r=>r?.explicit===true)&&!(route.inspectManagers||[]).includes(familyManager)&&!familyBusy&&!pendingFamilySetup&&!familyWindowOpen()&&!adminViewerSockets.size&&!scopedViewerSockets.size){
+      familyDeliveryHolds=heldManagers;
+      if(heldManagers.has(familyManager)&&!(route.loginManagers||[]).some(r=>r?.explicit===true)&&!(route.inspectManagers||[]).includes(familyManager)&&noManualOwner){
         fs.rmSync(priorityFile,{force:true});handoffAt=0;priorityNotice='Google verification required · delivery on hold';
         if(familyWorker){familyMessage('drain');return true;}
         // Allow the independent CR queue below, not automatic account switching
@@ -1522,8 +1526,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if(next===familyManager){
         if(!actionable)return false;
-        if(priorityActive()&&verificationWaiting&&!familyBusy){
-          await report(next,'VERIFICATION_REQUIRED');
+        if(priorityActive()&&verificationWaiting&&!familyBusy&&next!==route.testManager&&familyKind(next)!=='TEST ONLY'){
+          unreportedFamilyHolds.add(next);
+          if(await report(next,'VERIFICATION_REQUIRED'))unreportedFamilyHolds.delete(next);
           familyDeliveryHolds.add(next);fs.rmSync(priorityFile,{force:true});handoffAt=0;
           priorityNotice='Google verification required · delivery on hold';
           if(!familyWindowOpen()&&!adminViewerSockets.size&&!scopedViewerSockets.size)familyMessage('drain');
