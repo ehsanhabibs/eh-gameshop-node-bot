@@ -192,3 +192,25 @@ test('final serif micro polish preserves prior variants and exact Prime and pale
   assert.match(previous,/storetest:tap:13">EH360BOT/);
  }
 });
+
+test('selected compact grid is unchanged; only large Spotify and Crunchyroll shift, footer stays small-cap blue link',()=>{
+ const {PRODUCTS,finalSerifLabel,finalSerifStorePreviewHtml,selectedSerifLabel,selectedSerifStorePreviewHtml}=require('../lib/reseller-store-ui');
+ for(const size of ['compact','large']){
+  const html=selectedSerifStorePreviewHtml(size,{botUsername:'ExampleTestBot'});
+  const old=finalSerifStorePreviewHtml(size,{prompt:size==='compact'?'none':'choose',botUsername:'ExampleTestBot'});
+  const buttons=h=>[...h.matchAll(/<tg-button type="callback_data"(?: style="([^"]+)")? data="storetest:tap:(\d+)">([^<]*)<\/tg-button>/g)].map(m=>[m[1]||'',Number(m[2]),m[3]]);
+  const a=buttons(html),b=buttons(old);
+  assert.equal(a.length,13);
+  assert.deepEqual(a.map(x=>x.slice(0,2)),b.map(x=>x.slice(0,2)));
+  for(const [i,[name]] of PRODUCTS.entries()){
+   if(size==='large'&&['Spotify','Crunchyroll'].includes(name))assert.notEqual(a[i][2],b[i][2]);
+   else assert.equal(a[i][2],b[i][2]);
+   assert.equal(a[i][2],selectedSerifLabel(name,size));
+  }
+  assert.equal(selectedSerifLabel('Prime Video',size),finalSerifLabel('Prime Video',size));
+  assert.match(html,/<\/tg-button-row><p><tg-button type="callback_data" style="link" data="storetest:tap:12">‹ ʙᴀᴄᴋ ᴛᴏ ᴍᴇɴᴜ<\/tg-button><\/p><table compact><tr><td align="center"><b>⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <a href="https:\/\/t.me\/ExampleTestBot">ᴇʜ360ʙᴏᴛ<\/a><\/b><\/td><\/tr><\/table>$/);
+  if(size==='compact')assert.doesNotMatch(html,/ᴄʜᴏᴏꜱᴇ|ꜱᴇʟᴇᴄᴛ/);
+  else assert.match(html,/▾ ᴄʜᴏᴏꜱᴇ ᴀ ꜱᴇʀᴠɪᴄᴇ/);
+  assert.doesNotMatch(html,/data="(?:rs:|rq:|cc:)/);
+ }
+});
