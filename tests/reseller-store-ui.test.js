@@ -11,7 +11,7 @@ test('reseller store keeps ten native centered equal-style product actions in or
  assert.match(html,/style="primary" data="rs:extra:0"/);
  assert.match(html,/data="rq:open"/);
  assert.match(html,/style="link" data="rs:menu"/);
- assert.match(html,/<small>ᴘᴏᴡᴇʀᴇᴅ ʙʏ <b>EH360BOT<\/b><\/small>/);
+ assert.match(html,/<footer>ᴘᴏᴡᴇʀᴇᴅ ʙʏ <b>EH360BOT<\/b><\/footer>/);
 });
 test('persistent keyboard retains exact existing command text and neutral secondary actions',()=>{
  const rows=homeKeyboardRows();
@@ -22,9 +22,13 @@ test('persistent keyboard retains exact existing command text and neutral second
 
 test('shared store uses normal Netflix and balanced fine spaces without mutating callbacks',()=>{
  assert.equal(storeLabel('Netflix'),'▥ Netflix');
- assert.equal(storeLabel('Prime Video'),'⎚ Prime Video');
- assert.match(productGrid([['Prime Video','cc:product:prime']]),/⎚ Prime Video/);
- assert.match(storeHtml(),/⎚ Prime Video/);
+ assert.equal(storeLabel('Prime Video'),'▸ Prime Video');
+ assert.equal(storeLabel('YouTube'),'⎚ YouTube');
+ assert.match(productGrid([['YouTube','cc:product:youtube']]),/⎚ YouTube/);
+ assert.match(storeHtml(),/⎚ YouTube/);
+ assert.ok(paddedLabel('VPN').length <  '⚿ VPN'.length+12);
+ assert.match(productGrid([['Prime Video','cc:product:prime']]),/▸ Prime Video/);
+ assert.match(storeHtml(),/▸ Prime Video/);
  for(const name of ['Spotify','YouTube','Prime Video','Crunchyroll','Netflix','Disney+','VPN','Gemini AI','Canva Pro','Duolingo']){
   const padded=paddedLabel(name),label=storeLabel(name),i=padded.indexOf(label);
   assert.ok(i>=0);assert.equal(padded.slice(1,i),padded.slice(i+label.length,-1));
