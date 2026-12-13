@@ -551,3 +551,24 @@ test('production capacity mismatch requests full inspection and releases only ab
  await post('result',{...delivery,outcome:'sent'});assert.equal(order.items[0].status,'Completed');
  assert.equal(historic[4].state,'sent');assert.equal(data.ledger.length,1);
 });
+
+test('manager verification hold survives restart, blocks claims and routing, and never transfers held reservations',async()=>{
+ const token='test-family-worker-token-verification-hold',old=process.env.YOUTUBE_FAMILY_WORKER_TOKEN,now=Date.now(),manager='held@example.test',other='ready@example.test';
+ const item={id:'i1',email:'recipient@example.test',status:'Pending Review'},order={id:'YT6012',type:'family',status:'Pending Review',items:[item]},job={id:'j1',manager,email:item.email,orderId:order.id,itemId:item.id,state:'queued',source:'manual',createdAt:now-180000};
+ const data={youtubeRequests:[order],youtubeFamilyManagers:[{email:manager,initialUsed:0},{email:other,initialUsed:0}],youtubeFamilyInvites:[job]},routes=new Map(),commands=new Map();
+ const setup=()=>{process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;try{mount({data,save:async()=>{},requireAdmin:async()=>true,updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async()=>{}}}});}finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}};
+ const post=async(route,who=manager,body={})=>{let out;await routes.get('/api/youtube-family/'+route)({body:{manager:who,...body},get:()=> 'Bearer '+token},{set(){},json(v){out=v},sendStatus(v){out=v}});return out;};
+ setup();
+ await post('routing-feedback',manager,{target:manager,reason:'LOGIN_PENDING'});
+ assert.equal(data.youtubeFamilyManagers[0].deliveryHold,undefined);
+ await post('routing-feedback',manager,{target:manager,reason:'VERIFICATION_REQUIRED'});
+ assert.equal(data.youtubeFamilyManagers[0].deliveryHold.reason,'GOOGLE_VERIFICATION_REQUIRED');
+ setup();
+ const route=await post('routing',manager,{boundManagers:[manager,other]});
+ assert.equal(route.primaryPending,false);assert.deepEqual(route.heldManagers,[manager]);assert.ok(!route.standbyManagers.includes(manager));
+ assert.equal((await post('claim',manager)).job,null);
+ assert.equal((await post('claim',other,{capacity:{free:5,emails:[]}})).job,null);
+ assert.equal(job.manager,manager);assert.equal(job.state,'queued');assert.equal(item.status,'Pending Review');
+ let reply;await commands.get('ytresume')({from:{id:1},chat:{id:1,type:'private'},message:{text:'/ytresume '+manager+' confirmed'},reply:async s=>{reply=s;}});
+ assert.match(reply,/First finish Google verification/);assert.ok(data.youtubeFamilyManagers[0].deliveryHold);
+});
