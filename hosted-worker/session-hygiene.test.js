@@ -199,3 +199,20 @@ test('idle cleanup stops if viewer or worker permission is withdrawn before next
  const blank={isClosed:()=>false,url:()=> 'about:blank',close:async()=>closed++};
  assert.equal(await pruneIdleTabs({pages:()=>[keep,blank]},keep,{canClose:()=>++calls===1,verifyKeep:()=>true}),0);assert.equal(closed,0);
 });
+
+test('verification routing yields only idle unattended family worker and keeps hold feedback across failed requests',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'gateway.js'),'utf8');
+ const start=source.indexOf('      const heldManagers=new Set('),end=source.indexOf('      const availableManager=list=>',start);
+ assert.ok(start>=0&&end>start);
+ const snippet=source.slice(start,end);
+ const run=new Function('ctx','return (async()=>{const {route,familyStatus,familyBusy,pendingFamilySetup,familyWindowOpen,adminViewerSockets,scopedViewerSockets,familyManager,familyKind,unreportedFamilyHolds,report,fs,priorityFile,familyWorker,familyMessage}=ctx;let familyDeliveryHolds,handoffAt,priorityNotice;'+snippet+'return {held:[...familyDeliveryHolds]};})()');
+ const calls=[],pending=new Set(),manager='fixture@example.test';
+ const fixture={route:{},familyStatus:'WAITING_FOR_MANAGER_VERIFICATION',familyBusy:false,pendingFamilySetup:null,familyWindowOpen:()=>false,adminViewerSockets:new Set(),scopedViewerSockets:new Set(),familyManager:manager,familyKind:()=> 'FAMILY MANAGER',unreportedFamilyHolds:pending,report:async(m,r)=>{calls.push([m,r]);return false;},fs:{rmSync:()=>{}},priorityFile:'fixture',familyWorker:{},familyMessage:x=>calls.push(x)};
+ assert.equal(await run(fixture),true);assert.deepEqual(calls,[[manager,'VERIFICATION_REQUIRED'],'drain']);assert.ok(pending.has(manager));
+ calls.length=0;assert.deepEqual(await run({...fixture,familyStatus:'DISCONNECTED',familyWorker:null}),{held:[manager]});assert.deepEqual(calls,[[manager,'VERIFICATION_REQUIRED']]);
+ assert.deepEqual(await run({...fixture,route:{heldManagers:[manager]},familyStatus:'DISCONNECTED',familyWorker:null}),{held:[manager]});assert.equal(pending.size,0);
+ calls.length=0;assert.deepEqual(await run({...fixture,adminViewerSockets:new Set(['viewer'])}),{held:[]});assert.deepEqual(calls,[]);
+ assert.deepEqual(await run({...fixture,familyBusy:true}),{held:[]});
+ assert.deepEqual(await run({...fixture,route:{testManager:manager}}),{held:[]});
+ assert.deepEqual(await run({...fixture,route:{heldManagers:[manager],loginManagers:[{email:manager,explicit:true}]}}),{held:[manager]});assert.ok(!calls.includes('drain'));
+});
