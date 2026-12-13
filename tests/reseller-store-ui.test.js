@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {storeHtml,homeKeyboardRows,paddedLabel,storeLabel,productGrid}=require('../lib/reseller-store-ui');
 test('reseller store keeps ten native centered equal-style product actions in original order',()=>{
- const html=storeHtml(),grid=html.match(/<table compact>(.*?)<\/table>/)[1];
+ const html=storeHtml(),grid=productGrid();
  assert.equal((grid.match(/<tr>/g)||[]).length,5);
  assert.equal((grid.match(/<td align="center" valign="middle">/g)||[]).length,10);
  assert.deepEqual([...grid.matchAll(/data="([^"]+)"/g)].map(m=>m[1]),['rs:spotify','rs:cat:2','rs:cat:0','rs:cat:1','rs:cat:4','rs:brand:disney:0','rs:cat:3','rs:brand:gemini:0','rs:brand:canva:0','rs:brand:duolingo:0']);
@@ -12,7 +12,9 @@ test('reseller store keeps ten native centered equal-style product actions in or
  assert.match(html,/data="rq:open"/);
  assert.match(html,/style="link" data="rs:menu"/);
  assert.match(html,/<table compact><tr><td align="center">ᴘᴏᴡᴇʀᴇᴅ ʙʏ <b>EH360BOT<\/b><\/td><\/tr><\/table>$/);
- assert.match(html,/<p>ꜱᴇʟᴇᴄᴛ ᴀ ᴘʀᴏᴅᴜᴄᴛ<\/p>/);
+ assert.match(html,/<td align="center">√ ꜱᴇʟᴇᴄᴛ ᴀ ᴘʀᴏᴅᴜᴄᴛ ▾<\/td>/);
+ assert.match(html,/<td align="center"><b>˗ˋˏ⛀⛁ 𝗣ʀᴏᴅᴜᴄᴛ 𝗦ᴛᴏʀᴇ ⛁⛀ˎˊ˗<\/b><\/td>/);
+ assert.ok(html.includes(grid));
 });
 test('persistent keyboard retains exact existing command text and neutral secondary actions',()=>{
  const rows=homeKeyboardRows();
@@ -23,14 +25,14 @@ test('persistent keyboard retains exact existing command text and neutral second
 
 test('shared store uses normal Netflix and balanced fine spaces without mutating callbacks',()=>{
  assert.equal(storeLabel('Netflix'),'▥ Netflix');
- assert.equal(storeLabel('Prime Video'),'▸ Prime Video');
+ assert.equal(storeLabel('Prime Video'),'Prime⤸Video');
  assert.equal(storeLabel('YouTube'),'⎚ YouTube');
  assert.match(productGrid([['YouTube','cc:product:youtube']]),/⎚ YouTube/);
  assert.match(storeHtml(),/⎚ YouTube/);
  assert.equal((paddedLabel('VPN').match(/\u2007/g)||[]).length,6);
  assert.equal((paddedLabel('VPN').match(/\u2009/g)||[]).length,4);
- assert.match(productGrid([['Prime Video','cc:product:prime']]),/▸ Prime Video/);
- assert.match(storeHtml(),/▸ Prime Video/);
+ assert.match(productGrid([['Prime Video','cc:product:prime']]),/Prime⤸Video/);
+ assert.match(storeHtml(),/Prime⤸Video/);
  for(const name of ['Spotify','YouTube','Prime Video','Crunchyroll','Netflix','Disney+','VPN','Gemini AI','Canva Pro','Duolingo']){
   const padded=paddedLabel(name),label=storeLabel(name),i=padded.indexOf(label);
   assert.ok(i>=0);assert.equal(padded.slice(1,i),padded.slice(i+label.length,-1));
