@@ -125,3 +125,22 @@ test('serif previews retain product symbols and exact case, all ten native color
  }
  assert.doesNotMatch(storeHtml(),/𝐍𝐄𝐓𝐅𝐋𝐈𝐗|𝐍𝐞𝐭𝐟𝐥𝐢𝐱/);
 });
+
+test('optical serif tuning preserves Prime, colors, symbols and the original four previews',()=>{
+ const {PRODUCTS,serifStoreLabel,alignedSerifLabel,serifStorePreviewHtml}=require('../lib/reseller-store-ui');
+ for(const capital of ['upper','title'])for(const size of ['large','compact']){
+  const old=serifStorePreviewHtml(capital,size,{legacy:true}),current=serifStorePreviewHtml(capital,size);
+  assert.notEqual(current,old);
+  assert.equal(alignedSerifLabel('Prime Video',capital,size),serifStoreLabel('Prime Video',capital));
+  assert.equal(current.replace(/[\u2060\u2009]/g,'').replace('──── ◇ ────<br/>√','──── ◇ ────<br/><br/>√'),old);
+  assert.ok(!old.includes('\u2060'));
+  for(const [name] of PRODUCTS)assert.equal(alignedSerifLabel(name,capital,size).replace(/[\u2060\u2009]/g,''),serifStoreLabel(name,capital));
+  const spotify=alignedSerifLabel('Spotify',capital,size),plain=serifStoreLabel('Spotify',capital);
+  const [left,right]=spotify.replace(/[\u2060]/g,'').split(plain);
+  assert.ok(right.length>left.length);
+  if(size==='compact'){
+   assert.ok(alignedSerifLabel('VPN',capital,size).length>serifStoreLabel('VPN',capital).length);
+   assert.ok(alignedSerifLabel('Netflix',capital,size).length>serifStoreLabel('Netflix',capital).length);
+  }
+ }
+});
