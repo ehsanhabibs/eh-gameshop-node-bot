@@ -27,7 +27,7 @@ test('YouTube reseller request status uses compact semantic status pills', () =>
 test('Reseller product category buttons use consistent native neutral styling', () => {
   const source = fs.readFileSync(path.join(root, 'reseller-system.js'), 'utf8');
  const grid=require('../lib/reseller-store-ui').productGrid();
- for(const [id,label] of [['0','⎚ Prime Video'],['1','֎ Crunchyroll'],['2','[▷] YouTube'],['3','⚿ VPN']]){
+ for(const [id,label] of [['0','▸ Prime Video'],['1','֎ Crunchyroll'],['2','⎚ YouTube'],['3','⚿ VPN']]){
   assert.ok(grid.includes('data="rs:cat:'+id+'"'));assert.ok(grid.includes(label));
  }
  assert.doesNotMatch(grid,/style=/);
