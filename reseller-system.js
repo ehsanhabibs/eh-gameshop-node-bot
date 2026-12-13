@@ -623,12 +623,17 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   bot.command('storepreview',async ctx=>{
     if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;
     const [,mode='links',header='0',extra]=String(ctx.message?.text||'').trim().split(/\s+/);
+    if(!extra&&['serif','serif-title'].includes(mode)&&['0','large','compact'].includes(header)){
+      const html=resellerStore.serifStorePreviewHtml(mode==='serif'?'upper':'title',header==='compact'?'compact':'large');
+      try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
+      catch{return ctx.reply('Serif preview could not render. Try the compact variant. Existing store unchanged.');}
+    }
     if(!extra&&header==='0'&&['open','box','rows','heading','stable'].includes(mode)){
       const html=mode==='stable'?resellerStore.stableStorePreviewHtml():resellerStore.refinedStoreHtml(mode);
       try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
       catch{return ctx.reply('Store preview could not render on Telegram. Try /storepreview rows. Existing store unchanged.');}
     }
-    if(extra||!['links','colors'].includes(mode)||!/^[0-8]$/.test(header))return ctx.reply('Use /storepreview rows | open | box | heading | stable, or /storepreview [links|colors] [0-8]');
+    if(extra||!['links','colors'].includes(mode)||!/^[0-8]$/.test(header))return ctx.reply('Use /storepreview serif | serif-title [large|compact], rows | open | box | heading | stable, or [links|colors] [0-8]');
     try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:resellerStore.previewStoreHtml(mode,Number(header))}});}
     catch{return ctx.reply('Store preview could not render on Telegram. Existing store unchanged.');}
   });
