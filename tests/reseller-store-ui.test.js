@@ -215,13 +215,20 @@ test('selected compact grid is unchanged; only large Spotify and Crunchyroll shi
  }
 });
 
-test('final touch-up gives large labels stronger opposite shifts and optional compact icon without altering other products',()=>{
+test('large inner-gap tuning and optional Canva link preserve compact grid, identities and other styles',()=>{
  const {PRODUCTS,finalSerifLabel,selectedSerifLabel,selectedSerifStorePreviewHtml,serifStoreLabel}=require('../lib/reseller-store-ui');
- const units=n=>'\u2009'.repeat(Math.floor(n/2))+'\u200a'.repeat(n%2);
- assert.equal(selectedSerifLabel('Spotify','large'),'\u2060'+serifStoreLabel('Spotify','title')+units(7)+'\u2060');
- assert.equal(selectedSerifLabel('Crunchyroll','large'),'\u2060'+units(5)+finalSerifLabel('Crunchyroll','large')+'\u2060');
+ assert.equal(selectedSerifLabel('Spotify','large'),serifStoreLabel('Spotify','title').replace(' ','\u200a'));
+ assert.equal(selectedSerifLabel('Crunchyroll','large'),serifStoreLabel('Crunchyroll','title'));
+ assert.equal(selectedSerifLabel('Prime Video','large'),finalSerifLabel('Prime Video','large'));
  const normal=selectedSerifStorePreviewHtml('compact'),small=selectedSerifStorePreviewHtml('compact',{smallIcon:true});
  assert.equal(small,normal.replace('>'+finalSerifLabel('Crunchyroll','compact')+'</tg-button>','>'+finalSerifLabel('Crunchyroll','compact').replace('֎','◌')+'</tg-button>'));
  assert.notEqual(small,normal);
- for(const [name] of PRODUCTS)if(name!=='Crunchyroll')assert.equal(selectedSerifLabel(name,'compact',{smallIcon:true}),finalSerifLabel(name,'compact'));
+ assert.equal(selectedSerifStorePreviewHtml('compact',{canvaLink:true}),normal);
+ const large=selectedSerifStorePreviewHtml('large'),blue=selectedSerifStorePreviewHtml('large',{canvaLink:true});
+ assert.equal(blue,large.replace('<tg-button type="callback_data" data="storetest:tap:8">','<tg-button type="callback_data" style="link" data="storetest:tap:8">'));
+ assert.notEqual(blue,large);
+ for(const [name] of PRODUCTS){
+  assert.equal(selectedSerifLabel(name,'compact'),finalSerifLabel(name,'compact'));
+  if(!['Spotify','Crunchyroll'].includes(name))assert.equal(selectedSerifLabel(name,'large'),finalSerifLabel(name,'large'));
+ }
 });
