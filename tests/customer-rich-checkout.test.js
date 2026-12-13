@@ -43,3 +43,21 @@ test('verified native customer order can use matching stock, never unpaid or twi
  const deps={today,assign:async(o,i,s,p)=>delivery.assign(o,i,s,p,today()),deliver:async(o,i)=>{sends++;i.status='Completed';i.deliveredAt='now';}};
  assert.equal(queue.ordered(data)[0],o);await queue.fulfill(data,o,deps);await queue.fulfill(data,o,deps);assert.equal(sends,1);assert.equal(data.ledger.length,0);
 });
+
+test('generic YouTube checkout requires valid email before payment even with legacy account type',async()=>{
+ const service=require('../lib/service-delivery'),old=process.env.BKASH_NUMBER;process.env.BKASH_NUMBER='01234567890';
+ const p={id:'yt',name:'YouTube Premium',price:100,package:'1 Month',durationDays:30,fulfillmentType:'account'};
+ assert.equal(service.customerProduct(p).fulfillmentType,'invite');
+ assert.equal(service.customerProduct({...p,package:'Individual'}).fulfillmentType,'account');
+ assert.equal(service.customerProduct({...p,fulfillmentType:'activation'}).fulfillmentType,'activation');
+ assert.throws(()=>service.target(service.customerProduct(p),'',1),/valid invitation email/);
+ let middleware,created=0,log=[];
+ try{
+ checkout.register({use:f=>middleware=f},{data:{resellers:{},orders:[]},isAdmin:()=>false,getCatalog:()=>[p],createOrder:async(u,body)=>{created++;assert.equal(body.serviceTarget,'buyer@example.test');assert.equal(body.expectedQuote,checkout.quote(service.customerProduct(p)));return {status:201,body:{order:{id:'EHG-TEST',price:100}}};},submitPayment:async()=>{}});
+ const tap=(action,text)=>middleware({chat:{id:123456,type:'private'},from:{id:123456},callbackQuery:action?{data:action}:undefined,message:text===undefined?undefined:{text},answerCbQuery:async()=>{},telegram:{callApi:async(_,args)=>log.push(args.rich_message.html)},reply:async(t)=>log.push(t)},async()=>{});
+ await tap('cc:product:youtube');await tap(log.at(-1).match(/data="(cc:pick:[^"]+)"/)[1]);assert.match(log.at(-1),/Send the eligible recipient email/);assert.equal(created,0);
+ await tap(null,'not-an-email');assert.match(log.at(-1),/valid invitation email/);assert.equal(created,0);
+ await tap(null,'buyer@example.test');assert.match(log.at(-1),/buyer@example.test/);
+ await tap(log.at(-1).match(/data="(cc:method:[^"]+:bKash)"/)[1]);assert.equal(created,1);
+ }finally{if(old===undefined)delete process.env.BKASH_NUMBER;else process.env.BKASH_NUMBER=old;}
+});
