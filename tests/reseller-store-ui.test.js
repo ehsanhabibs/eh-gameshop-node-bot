@@ -144,3 +144,28 @@ test('optical serif tuning preserves Prime, colors, symbols and the original fou
   }
  }
 });
+
+test('polished mixed-case variants preserve the Prime reference and native color palette while tightening optical spacing',()=>{
+ const {PRODUCTS,serifStoreLabel,alignedSerifLabel,serifStorePreviewHtml,polishedSerifLabel,polishedSerifStorePreviewHtml}=require('../lib/reseller-store-ui');
+ const normalize=s=>s.replace(/^[\u2060\u2009\u200a]+|[\u2060\u2009\u200a]+$/g,'').replace(/[\u2009\u200a]/g,' ');
+ for(const size of ['large','compact']){
+  const old=serifStorePreviewHtml('title',size),html=polishedSerifStorePreviewHtml(size);
+  assert.notEqual(html,old);
+  assert.equal(polishedSerifLabel('Prime Video',size),serifStoreLabel('Prime Video','title'));
+  const styles=h=>[...h.matchAll(/<tg-button type="callback_data"(?: style="([^"]+)")? data="storetest:tap:(\d+)"/g)].map(m=>[Number(m[2]),m[1]||'']);
+  assert.deepEqual(styles(html),styles(old));
+  assert.equal(styles(html).length,14);
+  assert.doesNotMatch(html,/data="(?:rs:|rq:|cc:)/);
+  for(const [name] of PRODUCTS)assert.equal(normalize(polishedSerifLabel(name,size)),serifStoreLabel(name,'title'));
+  assert.ok(polishedSerifLabel('Crunchyroll',size).includes('\u200a'));
+  if(size==='compact'){
+   assert.match(html,/<table compact><tr><td colspan="2" align="center" valign="middle">/);
+   assert.equal((html.match(/<td align="center" valign="middle">/g)||[]).length,10);
+   assert.ok(polishedSerifLabel('VPN',size).length>alignedSerifLabel('VPN','title',size).length);
+   assert.ok(polishedSerifLabel('Gemini AI',size).length<alignedSerifLabel('Gemini AI','title',size).length);
+  }else{
+   const pairs=[...html.matchAll(/<tg-button-row>(.*?)<\/tg-button-row>/g)].slice(0,5);
+   assert.deepEqual(pairs.map(r=>[...r[1].matchAll(/storetest:tap:(\d+)/g)].map(m=>Number(m[1]))),[[0,1],[2,3],[4,5],[6,7],[8,9]]);
+  }
+ }
+});
