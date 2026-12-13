@@ -22,6 +22,9 @@ test('persistent keyboard retains exact existing command text and neutral second
 
 test('shared store uses normal Netflix and balanced fine spaces without mutating callbacks',()=>{
  assert.equal(storeLabel('Netflix'),'▥ Netflix');
+ assert.equal(storeLabel('Prime Video'),'⎚ Prime Video');
+ assert.match(productGrid([['Prime Video','cc:product:prime']]),/⎚ Prime Video/);
+ assert.match(storeHtml(),/⎚ Prime Video/);
  for(const name of ['Spotify','YouTube','Prime Video','Crunchyroll','Netflix','Disney+','VPN','Gemini AI','Canva Pro','Duolingo']){
   const padded=paddedLabel(name),label=storeLabel(name),i=padded.indexOf(label);
   assert.ok(i>=0);assert.equal(padded.slice(1,i),padded.slice(i+label.length,-1));
