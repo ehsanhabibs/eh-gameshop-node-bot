@@ -1,6 +1,7 @@
 'use strict';
 const {productText,productStyle,POWERED_BY}=require('./lib/telegram-text-symbols');
-const {loadingHtml}=require('./lib/live-operation-feedback');
+const {loadingHtml,withLoading}=require('./lib/live-operation-feedback');
+const paymentUI=require('./lib/transaction-payment-ui');
 const resellerStore=require('./lib/reseller-store-ui');
 const vpnCatalog = require('./lib/vpn-catalog');
 const catalogStock = require('./lib/catalog-stock');
@@ -254,10 +255,10 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     });
   }
   function dueReviewHtml(r){
-    const actions=require('./lib/reseller-due-payment').awaitingAuto(r)?'':r.status==='Pending'?`<tg-button-row><tg-button type="callback_data" style="success" data="duepay:confirm:${safe(r.id)}">CONFIRM PAYMENT</tg-button><tg-button type="callback_data" style="danger" data="duepay:reject:${safe(r.id)}">REJECT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${r.status==='Confirmed'?'success':'danger'}">${safe(r.status)}</tg-button></tg-button-row>`;
-    return `<h2>💳 RESELLER DUE CLEARANCE REQUEST</h2><table bordered compact><tr><th>RESELLER</th><td>${safe(r.resellerName)} · <code>R-${safe(r.resellerId)}</code></td></tr><tr><th>AMOUNT</th><td><b>${money(r.amount)}</b></td></tr><tr><th>METHOD</th><td>${safe(r.paymentMethod)}</td></tr><tr><th>TRANSACTION ID</th><td><code>${safe(r.transactionId)}</code></td></tr><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>STATUS</th><td><b>${safe(r.status==='Confirmed'&&r.confirmedBy==='SMS Activity'?'AUTO VERIFIED':r.status)}</b></td></tr></table>${actions}`;
+    const actions=require('./lib/reseller-due-payment').awaitingAuto(r)?'':r.status==='Pending'&&r.autoDetectPayment?`<p>Match the incoming receipt in SMS Activity before settling.</p><tg-button-row><tg-button type="callback_data" style="danger" data="duepay:reject:${safe(r.id)}">REJECT</tg-button></tg-button-row>`:r.status==='Pending'?`<tg-button-row><tg-button type="callback_data" style="success" data="duepay:confirm:${safe(r.id)}">CONFIRM PAYMENT</tg-button><tg-button type="callback_data" style="danger" data="duepay:reject:${safe(r.id)}">REJECT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${r.status==='Confirmed'?'success':'danger'}">${safe(r.status)}</tg-button></tg-button-row>`;
+    return `<h2>💳 RESELLER DUE CLEARANCE REQUEST</h2><table bordered compact><tr><th>RESELLER</th><td>${safe(r.resellerName)} · <code>R-${safe(r.resellerId)}</code></td></tr><tr><th>AMOUNT</th><td><b>${r.amount==null?'Detecting…':money(r.amount)}</b></td></tr><tr><th>METHOD</th><td>${safe(r.paymentMethod||'Detecting…')}</td></tr><tr><th>TRANSACTION ID</th><td><code>${safe(r.transactionId)}</code></td></tr><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>STATUS</th><td><b>${safe(r.status==='Confirmed'&&r.confirmedBy==='SMS Activity'?'AUTO VERIFIED':r.status)}</b></td></tr></table>${actions}`;
   }
-  function dueResellerStatusHtml(r){const due=domain.dueForReseller(data,r.resellerId);return `<h2>${r.status==='Confirmed'?'✅ PAYMENT CONFIRMED':'🤝 RESELLER DUE PAYMENT UPDATE'}</h2>${r.status==='Confirmed'?'<blockquote>Your payment has been received. Your remaining due has been updated.</blockquote>':''}<table bordered compact><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>AMOUNT</th><td>${money(r.amount)}</td></tr><tr><th>STATUS</th><td><tg-button type="disabled" style="${r.status==='Confirmed'?'success':r.status==='Rejected'?'danger':'primary'}">${safe(r.status.toUpperCase())}</tg-button></td></tr><tr><th>REMAINING DUE</th><td><b>${money(due)}</b></td></tr></table>${r.status==='Rejected'?`<p>${safe(r.adminNote||'Payment could not be verified')}</p>`:''}`;}
+  function dueResellerStatusHtml(r){const due=domain.dueForReseller(data,r.resellerId);if(r.autoDetectPayment)return paymentUI.dueReceipt(r,due,{verifying:require('./lib/reseller-due-payment').awaitingAuto(r)});return `<h2>${r.status==='Confirmed'?'✅ PAYMENT CONFIRMED':'🤝 RESELLER DUE PAYMENT UPDATE'}</h2>${r.status==='Confirmed'?'<blockquote>Your payment has been received. Your remaining due has been updated.</blockquote>':''}<table bordered compact><tr><th>REQUEST</th><td><code>${safe(r.id)}</code></td></tr><tr><th>AMOUNT</th><td>${money(r.amount)}</td></tr><tr><th>STATUS</th><td><tg-button type="disabled" style="${r.status==='Confirmed'?'success':r.status==='Rejected'?'danger':'primary'}">${safe(r.status.toUpperCase())}</tg-button></td></tr><tr><th>REMAINING DUE</th><td><b>${money(due)}</b></td></tr></table>${r.status==='Rejected'?`<p>${safe(r.adminNote||'Payment could not be verified')}</p>`:''}`;}
   async function sendDueRequestMessages(r){
     r.telegramMessages||=[];
     for(const adminId of (process.env.ADMIN_IDS||'').split(/[ ,]+/).filter(Boolean))try{const sent=await adminTopicTelegram('due').callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:dueReviewHtml(r)}});domain.trackTelegramMessage(r,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_due_review'});}catch{}
@@ -636,8 +637,10 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     if (!reseller?.active) return ctx.reply('Active reseller access required.');
     const due = domain.dueForReseller(data, ctx.from.id);
     if (due <= 0) return ctx.reply('আপনার কোনো Outstanding Due নেই।');
-    flows.set(ctx.from.id, { mode: 'dueRequest', step: 'amount', due });
-    return ctx.reply(`🧾 <b>DUE CLEARANCE REQUEST</b>\nCurrent Due: <b>${money(due)}</b>\nকত টাকা পেমেন্ট করেছেন? Amount লিখুন:`, { parse_mode: 'HTML' });
+    flows.set(ctx.from.id, { mode: 'dueRequest', step: 'trx', due });
+    const numbers=Object.entries(paymentNumbers()).filter(([,n])=>n);
+    const info=numbers.map(([m,n])=>'<p><b>'+safe(m)+'</b> · <code>'+safe(n)+'</code></p>').join('');
+    return editResellerRich(ctx,'<h2>💳 ᴅᴜᴇ ᴄʟᴇᴀʀᴀɴᴄᴇ</h2><blockquote>Current Due: <b>'+money(due)+'</b></blockquote>'+info+'<p>Send Money to a configured number. After payment, send only your Transaction ID. If already paid, do not pay again.</p><p>Amount and method will be detected automatically. Do not pay more than your outstanding due.</p><p><tg-button type="callback_data" data="rs:menu" style="link">‹ BACK</tg-button></p>'+resellerStore.STORE_FOOTER,'Current Due: '+money(due)+'\nSend your Transaction ID only. Use /payment for receiving numbers.');
   }
   bot.command('due', ctx => ctx.chat?.type === 'private' ? beginDueClearance(ctx) :
     ctx.reply('Open a private chat with EH Gameshop and send /due.'));
@@ -895,8 +898,9 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
   bot.action(/^rs:vpnb:(.+)$/,async ctx=>{await ctx.answerCbQuery();const f=flows.get(ctx.from.id),r=data.resellers?.[String(ctx.from.id)];if(!f||f.mode!=='resellerShop'||!r?.active)return ctx.answerCbQuery('Please reopen /reseller.',{show_alert:true});const ref=ctx.match[1];let title='OTHER VPN',style='',items;if(ref==='_other')items=vpnCatalog.legacyPackages(data);else{const entry=vpnCatalog.listBrands(data).find(x=>x.brand.id===ref);if(!entry)return ctx.answerCbQuery('This VPN is no longer available.',{show_alert:true});title=entry.brand.name;style=entry.style;items=entry.packages;}const back=Math.max(0,(f.categories||[]).indexOf('VPN'));if(!items.length)return editResellerRich(ctx,`<h2>🛡️ ${safe(title)}</h2><p>No active package for this VPN right now. Contact Admin.</p><p><tg-button type=\"callback_data\" data=\"rs:cat:${back}\" style=\"link\">← BACK TO VPN LIST</tg-button></p>`);f.items=items;f.category='VPN';f.step='packages';flows.set(ctx.from.id,f);const rows=items.map((p,i)=>`<tg-button-row><tg-button type=\"callback_data\" ${style?`style=\"${style}\" `:''}data=\"rs:product:${i}\">${safe(p.package||'Standard')} · ${money(tierPrice(r,p.name,Number(p.price||0)))}</tg-button></tg-button-row>`).join('');return editResellerRich(ctx,`<h2>🛡️ ${safe(title)}</h2><p>Choose a package. Price shown is your reseller price.</p>${rows}<p><tg-button type=\"callback_data\" data=\"rs:cat:${back}\" style=\"link\">← BACK TO VPN LIST</tg-button></p>`);});
 
   bot.on('text', async (ctx, next) => {
-    const f = flows.get(ctx.from.id);
+    let f = flows.get(ctx.from.id);
     const input = String(ctx.message.text || '').trim();
+    if(!f&&ctx.chat?.type==='private'&&!isAdmin(ctx)&&!sandbox.isOwner(ctx.from.id)&&access.enabled(data.resellers?.[String(ctx.from.id)])&&domain.dueForReseller(data,ctx.from.id)>0&&paymentUI.looksLikeTransaction(input)){f={mode:'dueRequest',step:'trx'};flows.set(ctx.from.id,f);}
     if (!f) {
       if(ctx.chat?.type!=='private'||isAdmin(ctx)||!data.resellers?.[String(ctx.from.id)]?.active||!/^(?:EHG-|EH-|YT(?:P)?-?|ORDER-)[A-Za-z0-9-]+$/i.test(input))return next();
       const order=supportLinks.ownedOrder(data,input,ctx.from.id);
@@ -942,20 +946,18 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
     }
     if(f.mode==='youtubeEmailChange'&&f.step==='email'){const email=input.trim().toLowerCase();const parent=(data.youtubeRequests||[]).find(x=>x.id===f.requestId&&String(x.resellerId||x.customerId)===String(ctx.from.id));const item=parent?.items?.find(x=>x.id===f.itemId);if(!parent||!item){flows.delete(ctx.from.id);return ctx.reply('YouTube request is no longer available.');}try{youtubeRequests.replaceYoutubeItem(item,email,'New email supplied by reseller/customer',String(ctx.from.id));parent.status='In Progress';parent.updatedAt=item.replacedAt;await persist();const adminHtml=`<h2>✉️ YOUTUBE EMAIL CHANGED</h2><table bordered compact><tr><th>REQUEST</th><td><code>${safe(parent.id)}</code></td></tr><tr><th>RESELLER</th><td>${safe(parent.customerName||parent.resellerId)}</td></tr><tr><th>TYPE</th><td>${parent.type==='family'?'FAMILY INVITE':'INDIVIDUAL'}</td></tr><tr><th>NEW EMAIL</th><td><code>${safe(item.email)}</code></td></tr><tr><th>STATUS</th><td>PENDING REVIEW</td></tr></table><tg-button-row><tg-button type="callback_data" style="primary" data="ytadm:item:${safe(parent.id)}:${safe(item.id)}">UPDATE REQUEST</tg-button></tg-button-row>`;for(const adminId of (process.env.ADMIN_IDS||'').split(/[ ,]+/).filter(Boolean)){try{await bot.telegram.callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:adminHtml}});}catch(e){console.error('YouTube replacement Admin notification failed:',parent.id,e.message);}}flows.delete(ctx.from.id);return ctx.reply(`✅ New email submitted for Admin review.\nRequest: ${safe(parent.id)}\nNew email: ${safe(item.email)}\nEmail change allowance: 1/1`);}catch(e){return ctx.reply(`❌ ${safe(e.message)}\nPlease send a valid new email address or /cancel.`);}}
     if(f.mode==='dueRequest'){
-      if(f.step==='amount'){const amount=Number(input.replace(/[,৳\s]/g,''));if(!Number.isFinite(amount)||amount<=0||amount>f.due)return ctx.reply(`সঠিক Amount লিখুন। সর্বোচ্চ Due: ${money(f.due)}`);const methods=Object.entries(paymentNumbers()).filter(([,number])=>number);if(!methods.length){flows.delete(ctx.from.id);return ctx.reply('Payment numbers are not set. Please contact Admin.');}f.amount=amount;f.step='method';return ctx.reply('Choose a payment method:',Markup.inlineKeyboard(methods.map(([method])=>[Markup.button.callback(method,'rs:paymethod:'+method.toLowerCase())])));}
-      if(f.step==='method')return ctx.reply('নিচের Button থেকে bKash, Nagad অথবা Rocket নির্বাচন করো।');
-      if(f.step==='trx'){
-        if(!submitDuePayment)return ctx.reply('Payment service unavailable. Contact Admin.');
-        if(f.submitting)return ctx.reply('Payment submission is already in progress.');
-        f.submitting=true;
-        try{
-          const result=await submitDuePayment({resellerId:String(ctx.from.id),amount:f.amount,paymentMethod:f.paymentMethod,transactionId:input.trim(),source:'telegram'});
-          flows.delete(ctx.from.id);
-          return ctx.reply(result.item.status==='Confirmed'
-           ?'✅ PAYMENT VERIFIED\nRequest: '+result.item.id+'\nAmount: '+money(result.item.amount)+'\nRemaining Due: '+money(result.due)
-           :'✅ Payment request submitted.\nRequest: '+result.item.id+'\nAmount: '+money(result.item.amount)+'\nStatus: VERIFYING PAYMENT\nAutomatically checking your transaction for up to 45 seconds. No need to submit again.');
-        }catch(e){if(e.persistenceUncertain)flows.delete(ctx.from.id);return ctx.reply('❌ '+e.message);}finally{f.submitting=false;}
-      }
+      if(ctx.chat?.type!=='private'||isAdmin(ctx)||!access.enabled(data.resellers?.[String(ctx.from.id)]))return next();
+      if(!submitDuePayment)return ctx.reply('Payment service unavailable. Contact Admin.');
+      if(f.submitting)return ctx.reply('Payment submission is already in progress.');
+      const transactionId=paymentUI.normalizeTransaction(input);
+      if(!transactionId)return ctx.reply('Send only your Transaction ID (6–24 letters or digits).');
+      f.submitting=true;
+      try{
+        const result=await withLoading(ctx,'VERIFYING PAYMENT',()=>submitDuePayment({resellerId:String(ctx.from.id),autoDetectPayment:true,transactionId,source:'telegram'}),{html:paymentUI.paymentLoadingHtml(transactionId),delayMs:0});
+        flows.delete(ctx.from.id);
+        if(result.receiptSent)return;
+        try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:paymentUI.dueReceipt(result.item,result.due,{verifying:require('./lib/reseller-due-payment').awaitingAuto(result.item)})}});}catch{return ctx.reply('Payment request: '+result.item.id+' · '+result.item.status+'. Do not submit again.');}
+      }catch(e){if(e.persistenceUncertain)flows.delete(ctx.from.id);return ctx.reply('⦸ '+e.message);}finally{f.submitting=false;}
     }
     if (f.mode === 'reseller') {
       if (f.step === 'id') { if (!/^\d{5,20}$/.test(input)) return ctx.reply('Send a valid numeric Telegram UID:'); const c=data.customers?.[input];if(!c)return ctx.reply('This user has not started EH Gameshop yet. Ask them to press /start, then add them from Started Users or send their UID again.');return addReseller(ctx,input,c.name||input,c.username||''); }
