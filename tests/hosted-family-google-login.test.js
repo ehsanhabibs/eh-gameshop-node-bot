@@ -79,3 +79,6 @@ test('account entry uses AddSession only after ordinary sign-in returns another 
  const foreign=fixture(['https://example.test/']);assert.equal(await foreign.run(),null);assert.equal(foreign.opened.length,1);
  const bothWrong=fixture([wrong,wrong]);assert.equal(await bothWrong.run(),null);assert.deepEqual(bothWrong.closed,[0,1]);
 });
+
+// Run send-outcome safety regressions in the hosted runner CI suite.
+require('./youtube-family-send-diagnostics.test');
