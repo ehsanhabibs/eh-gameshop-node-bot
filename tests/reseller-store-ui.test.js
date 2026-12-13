@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {storeHtml,homeKeyboardRows}=require('../lib/reseller-store-ui');
+const {storeHtml,homeKeyboardRows,paddedLabel,storeLabel,productGrid}=require('../lib/reseller-store-ui');
 test('reseller store keeps ten native centered equal-style product actions in original order',()=>{
  const html=storeHtml(),grid=html.match(/<table compact>(.*?)<\/table>/)[1];
  assert.equal((grid.match(/<tr>/g)||[]).length,5);
@@ -18,4 +18,15 @@ test('persistent keyboard retains exact existing command text and neutral second
  assert.deepEqual(rows.map(r=>r.length),[2,2,1]);
  assert.deepEqual(rows.flat().map(b=>b.text),['🛒 ORDER NOW','📦 MY ORDERS','📊 PURCHASE REPORT','💳 ACCOUNT STATEMENT','🆘 SUPPORT']);
  assert.deepEqual(rows.flat().map(b=>b.style),['success','primary',undefined,undefined,undefined]);
+});
+
+test('shared store uses normal Netflix and balanced fine spaces without mutating callbacks',()=>{
+ assert.equal(storeLabel('Netflix'),'▥ Netflix');
+ for(const name of ['Spotify','YouTube','Prime Video','Crunchyroll','Netflix','Disney+','VPN','Gemini AI','Canva Pro','Duolingo']){
+  const padded=paddedLabel(name),label=storeLabel(name),i=padded.indexOf(label);
+  assert.ok(i>=0);assert.equal(padded.slice(1,i),padded.slice(i+label.length,-1));
+  assert.equal(padded.replace(/[\u2060\u2007\u2009]/g,''),label);
+ }
+ assert.match(productGrid([['Netflix','cc:product:netflix']]),/data="cc:product:netflix"/);
+ assert.doesNotMatch(productGrid([['Netflix','cc:product:netflix']]),/𝐍|style=/);
 });
