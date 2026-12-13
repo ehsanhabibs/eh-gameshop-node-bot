@@ -162,7 +162,9 @@ test('polished mixed-case variants preserve the Prime reference and native color
    assert.match(html,/<table compact><tr><td colspan="2" align="center" valign="middle">/);
    assert.equal((html.match(/<td align="center" valign="middle">/g)||[]).length,10);
    assert.ok(polishedSerifLabel('VPN',size).length>alignedSerifLabel('VPN','title',size).length);
-   assert.ok(polishedSerifLabel('Gemini AI',size).length<alignedSerifLabel('Gemini AI','title',size).length);
+   // A hair space is narrower than a thin space, not shorter in UTF-16.
+   const paddingUnits=s=>[...s].reduce((n,c)=>n+(c==='\u2009'?2:c==='\u200a'?1:0),0);
+   assert.ok(paddingUnits(polishedSerifLabel('Gemini AI',size))<paddingUnits(alignedSerifLabel('Gemini AI','title',size)));
   }else{
    const pairs=[...html.matchAll(/<tg-button-row>(.*?)<\/tg-button-row>/g)].slice(0,5);
    assert.deepEqual(pairs.map(r=>[...r[1].matchAll(/storetest:tap:(\d+)/g)].map(m=>Number(m[1]))),[[0,1],[2,3],[4,5],[6,7],[8,9]]);
