@@ -8,10 +8,11 @@ test('reseller store keeps ten native centered equal-style product actions in or
  assert.deepEqual([...grid.matchAll(/data="([^"]+)"/g)].map(m=>m[1]),['rs:spotify','rs:cat:2','rs:cat:0','rs:cat:1','rs:cat:4','rs:brand:disney:0','rs:cat:3','rs:brand:gemini:0','rs:brand:canva:0','rs:brand:duolingo:0']);
  assert.doesNotMatch(grid,/style=|𝐍etflix/);
  assert.match(grid,/✦ Gemini AI/);
- assert.match(html,/style="primary" data="rs:extra:0"/);
+ assert.match(html,/<tg-button type="callback_data" data="rs:extra:0">/);
  assert.match(html,/data="rq:open"/);
  assert.match(html,/style="link" data="rs:menu"/);
- assert.match(html,/<footer>ᴘᴏᴡᴇʀᴇᴅ ʙʏ <b>EH360BOT<\/b><\/footer>/);
+ assert.match(html,/<table compact><tr><td align="center">ᴘᴏᴡᴇʀᴇᴅ ʙʏ <b>EH360BOT<\/b><\/td><\/tr><\/table>$/);
+ assert.match(html,/<p>ꜱᴇʟᴇᴄᴛ ᴀ ᴘʀᴏᴅᴜᴄᴛ<\/p>/);
 });
 test('persistent keyboard retains exact existing command text and neutral secondary actions',()=>{
  const rows=homeKeyboardRows();
@@ -37,4 +38,12 @@ test('shared store uses normal Netflix and balanced fine spaces without mutating
  }
  assert.match(productGrid([['Netflix','cc:product:netflix']]),/data="cc:product:netflix"/);
  assert.doesNotMatch(productGrid([['Netflix','cc:product:netflix']]),/𝐍|style=/);
+});
+
+test('approved Android product alignment padding remains exactly unchanged',()=>{
+ const expected={'Spotify':[2,1],'YouTube':[1,2],'Prime Video':[0,2],'Crunchyroll':[0,2],'Netflix':[2,2],'Disney+':[2,1],'VPN':[3,2],'Gemini AI':[1,1],'Canva Pro':[1,0],'Duolingo':[1,1]};
+ for(const [name,[fig,thin]] of Object.entries(expected)){
+  const pad='\u2007'.repeat(fig)+'\u2009'.repeat(thin);
+  assert.equal(paddedLabel(name),'\u2060'+pad+storeLabel(name)+pad+'\u2060');
+ }
 });
