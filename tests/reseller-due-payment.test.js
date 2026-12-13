@@ -82,3 +82,35 @@ test('WhatsApp payment handler submits exactly to the linked reseller and existi
  assert.equal((await p.handle('pay:status',null,'linked')).header.text,'✓ PAYMENT VERIFIED');
  assert.equal(await p.handle('pay:status',null,'other'),null);
 });
+
+test('transaction-only Telegram due detects method and actual amount from all three trusted receipt formats',async()=>{
+ for(const [method,from,text,id] of [
+ ['bKash','bKash','You have received Tk 125.50. TrxID ABC123XYZ','ABC123XYZ'],
+ ['Nagad','NAGAD','Money Received.\nAmount: Tk 125.50\nSender: 01700000000\nTxnID: NTEST123\nBalance: Tk 900.00','NTEST123'],
+ ['Rocket','16216','Tk125.50 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:08-DEC-26 10:00:00 am.','1234567890']
+ ]){
+  const data=fixture({method:false});data.smsActivityEvents.push({id:'E',from,text,paymentMethod:method,transactionId:id,amountMinor:12550,status:'Manual Review',waitingForSubmission:true,receivedAt:new Date(now-1000).toISOString()});
+  const result=await due.submit(data,{resellerId:'12345',source:'telegram',autoDetectPayment:true,transactionId:id},opts);
+  assert.equal(result.item.status,'Confirmed');assert.equal(result.item.amount,125.5);assert.equal(result.item.paymentMethod,method);assert.equal(result.due,174.5);assert.equal(data.ledger.at(-1).credit,125.5);assert.equal(data.ledger.at(-1).paymentMethod,method);
+  await assert.rejects(due.submit(data,{resellerId:'12345',source:'telegram',autoDetectPayment:true,transactionId:id},opts),/already been submitted/);
+ }
+});
+test('transaction-only due waits without changing ledger; late SMS settles once; manual approval without receipt is blocked',async()=>{
+ const data=fixture({method:false}),request={resellerId:'12345',source:'telegram',autoDetectPayment:true,transactionId:tx};
+ const {item}=await due.submit(data,request,opts);assert.equal(item.amount,null);assert.equal(item.paymentMethod,null);assert.equal(item.status,'Pending');assert.equal(domain.dueForReseller(data,'12345'),300);
+ assert.throws(()=>sms.assertUnusedPayment(data,item,'reseller_due'),/matching incoming SMS/);
+ const event=fixture().smsActivityEvents[0];assert.equal(sms.classifySms(data,{from:event.from,text:event.text}).action,'auto_verify');
+ due.verify(data,item,event);assert.equal(item.status,'Confirmed');assert.equal(item.amount,100);assert.equal(item.paymentMethod,'bKash');assert.equal(domain.dueForReseller(data,'12345'),200);
+ assert.throws(()=>due.verify(data,item,event));
+});
+test('transaction-only excessive, stale, wrong sender, changed membership and competing claims never settle',async()=>{
+ const request={resellerId:'12345',source:'telegram',autoDetectPayment:true,transactionId:tx};
+ for(const data of [fixture({amount:400}),fixture({age:86400001}),fixture({method:false})]){
+  const result=await due.submit(data,request,opts);assert.equal(result.item.status,'Pending');assert.equal(result.due,300);
+ }
+ const data=fixture({method:false});data.resellers['12345'].createdAt='original';const {item}=await due.submit(data,request,opts);data.resellers['12345'].createdAt='new';
+ assert.throws(()=>due.verify(data,item,fixture().smsActivityEvents[0]),/access changed/);assert.equal(domain.dueForReseller(data,'12345'),300);
+ const bogus=fixture({method:false});bogus.smsActivityEvents.push({...fixture().smsActivityEvents[0],from:'fake-bKash'});
+ assert.equal((await due.submit(bogus,request,opts)).item.status,'Pending');
+ const competing=fixture();competing.orders.push({transactionId:tx,paymentStatus:'Pending Verification'});await assert.rejects(due.submit(competing,request,opts),/already been submitted/);
+});
