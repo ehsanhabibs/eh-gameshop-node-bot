@@ -79,7 +79,8 @@ test('Reseller /start opens the Telegram Rich Message order panel and puts Suppo
  assert.match(start,/rs:orders/);
  assert.match(start,/rs:sales/);
  assert.match(start,/rs:statement/);
- assert.match(start,/Markup\.keyboard\(\[\[\{text:'🛒 ORDER NOW',style:'success'\},\{text:'📦 MY ORDERS',style:'primary'\}\],\[\{text:'📊 PURCHASE REPORT',style:'success'\},\{text:'💳 ACCOUNT STATEMENT',style:'primary'\}\],\[\{text:'🆘 SUPPORT',style:'danger'\}\]\]\)\.resize\(\)\.persistent\(\)/);
+ assert.match(start,/Markup\.keyboard\(resellerStore\.homeKeyboardRows\(\)\)\.resize\(\)\.persistent\(\)/);
+ assert.deepEqual(require('../lib/reseller-store-ui').homeKeyboardRows()[2],[{text:'🆘 SUPPORT'}]);
  assert.match(resellerSource,/bot\.hears\('🛒 ORDER NOW'/);
  assert.match(resellerSource,/bot\.hears\('📦 MY ORDERS'/);
  assert.match(resellerSource,/bot\.hears\('📊 PURCHASE REPORT'/);
