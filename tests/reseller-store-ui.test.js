@@ -79,26 +79,27 @@ test('header gallery offers eight centered underline variants without changing a
  assert.equal(previewStoreHtml('links',9),previewStoreHtml());
 });
 
-test('refined open and box previews preserve original store and all product identities',()=>{
+test('refined paired rows preserve Prime reference, stable preset and requested colors',()=>{
  const {refinedStoreHtml,stableStorePreviewHtml,PRODUCTS}=require('../lib/reseller-store-ui');
- const stable=stableStorePreviewHtml(),original=storeHtml();
  const callbacks=[...PRODUCTS.map(x=>x[1]),'rs:extra:0','rq:open','rs:menu'];
- assert.equal(stable.replace(/data="storetest:tap:(\d+)"/g,(_,i)=>'data="'+callbacks[Number(i)]+'"'),original);
- const open=refinedStoreHtml(),box=refinedStoreHtml('box');
+ assert.equal(stableStorePreviewHtml().replace(/data="storetest:tap:(\d+)"/g,(_,i)=>'data="'+callbacks[Number(i)]+'"'),storeHtml());
+ const open=refinedStoreHtml(),box=refinedStoreHtml('box'),rows=refinedStoreHtml('rows'),heading=refinedStoreHtml('heading');
  assert.doesNotMatch(open,/<table bordered/);
- assert.match(open,/<u>ᴇʜ ɢᴀᴍᴇꜱʜᴏᴘ<\/u><br\/><b>𝗣ʀᴏᴅᴜᴄᴛ 𝗦ᴛᴏʀᴇ<\/b><br\/>──── ◇ ────<br\/>√ ꜱᴇʟᴇᴄᴛ ᴀ ᴘʀᴏᴅᴜᴄᴛ ▾/);
- const grid=box.match(/<table bordered compact>(.*?)<\/table>/)[1];
- assert.equal((grid.match(/<tr>/g)||[]).length,1);
- assert.equal((grid.match(/<td /g)||[]).length,2);
- assert.equal((grid.match(/<br\/>/g)||[]).length,8);
- assert.deepEqual([...grid.matchAll(/storetest:tap:(\d+)/g)].map(x=>Number(x[1])),[0,2,4,6,8,1,3,5,7,9]);
- for(const html of [open,box]){
-  assert.deepEqual([...html.matchAll(/data="storetest:tap:(\d+)"/g)].map(x=>Number(x[1])).sort((a,b)=>a-b),Array.from({length:14},(_,i)=>i));
+ assert.match(open,/<u>ᴇʜ ɢᴀᴍᴇꜱʜᴏᴘ<\/u><br\/><b>𝗣ʀᴏᴅᴜᴄᴛ 𝗦ᴛᴏʀᴇ<\/b><br\/>──── ◇ ────<br\/><br\/>√ ꜱᴇʟᴇᴄᴛ ᴀ ᴘʀᴏᴅᴜᴄᴛ ▾/);
+ const grid=box.match(/<table bordered>(.*?)<\/table>/)[1];
+ assert.equal((grid.match(/<tr>/g)||[]).length,5);
+ assert.equal((grid.match(/<td /g)||[]).length,10);
+ assert.doesNotMatch(grid,/<br\/>/);
+ const rowBlocks=[...rows.matchAll(/<tg-button-row align="center">(.*?)<\/tg-button-row>/g)].map(x=>x[1]);
+ assert.equal(rowBlocks.length,5);
+ assert.deepEqual(rowBlocks.map(b=>[...b.matchAll(/storetest:tap:(\d+)/g)].map(x=>Number(x[1]))),[[0,1],[2,3],[4,5],[6,7],[8,9]]);
+ assert.match(heading,/<h2><b>𝗣ʀᴏᴅᴜᴄᴛ 𝗦ᴛᴏʀᴇ<\/b><\/h2>/);
+ for(const html of [open,box,rows,heading]){
+  assert.deepEqual([...html.matchAll(/data="storetest:tap:(\d+)"/g)].map(x=>Number(x[1])),Array.from({length:14},(_,i)=>i));
   assert.doesNotMatch(html,/data="(?:rs:|rq:|cc:)/);
   for(const [i,style] of [[0,'success'],[1,'danger'],[2,'primary'],[3,'link'],[4,'danger'],[5,'primary'],[6,'success'],[7,'link'],[9,'success'],[13,'link']])assert.ok(html.includes('style="'+style+'" data="storetest:tap:'+i+'"'));
   for(const i of [8,10,11])assert.ok(html.includes('<tg-button type="callback_data" data="storetest:tap:'+i+'"'));
-  assert.match(html,/Prime⤸Video/);
-  assert.match(html,/⌕ ᴘᴏᴡᴇᴅ|⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ/);
+  assert.ok(html.includes('style="primary" data="storetest:tap:2">\u2060\u2009\u2009Prime⤸Video\u2009\u2009\u2060</tg-button>'));
   assert.equal((html.match(/⌕/g)||[]).length,1);
  }
 });
