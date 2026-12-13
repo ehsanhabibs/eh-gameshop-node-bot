@@ -623,7 +623,12 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   bot.command('storepreview',async ctx=>{
     if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;
     const [,mode='links',header='0',extra]=String(ctx.message?.text||'').trim().split(/\s+/);
-    if(extra||!['links','colors'].includes(mode)||!/^[0-8]$/.test(header))return ctx.reply('Use /storepreview [links|colors] [0-8] or /storeheaders');
+    if(!extra&&header==='0'&&['open','box','stable'].includes(mode)){
+      const html=mode==='stable'?resellerStore.stableStorePreviewHtml():resellerStore.refinedStoreHtml(mode);
+      try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
+      catch{return ctx.reply('Store preview could not render on Telegram. Try /storepreview open. Existing store unchanged.');}
+    }
+    if(extra||!['links','colors'].includes(mode)||!/^[0-8]$/.test(header))return ctx.reply('Use /storepreview open | box | stable, or /storepreview [links|colors] [0-8]');
     try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:resellerStore.previewStoreHtml(mode,Number(header))}});}
     catch{return ctx.reply('Store preview could not render on Telegram. Existing store unchanged.');}
   });
@@ -640,7 +645,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   });
   bot.action(/^storetest:tap:(\d{1,2})$/,async ctx=>{
     if(ctx.chat?.type!=='private'||!isAdmin(ctx))return ctx.answerCbQuery('Design preview only.');
-    const label=resellerStore.PREVIEW_ACTIONS[Number(ctx.match[1])];
+    const label=Number(ctx.match[1])===13?'EH360BOT':resellerStore.PREVIEW_ACTIONS[Number(ctx.match[1])];
     return ctx.answerCbQuery(label?'Preview · '+label:'Preview only');
   });
   bot.command('paymentcolors',async ctx=>{if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;return sendPaymentDiff(ctx);});
