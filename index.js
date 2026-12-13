@@ -1353,7 +1353,7 @@ function portalCatalog(){
     const rows=configured.filter(p=>!topup.isTopup(p.name)).map(p=>({id:String(p.id||p.name),name:p.name,category:p.category||"Other",package:catalogStock.shopKey(p)<0?serviceDelivery.display(p):(p.package||p.duration||"Standard"),durationDays:Number(p.durationDays||0),price:Number(p.price||0),description:p.description||"",logo:p.logo||"",fulfillmentType:p.fulfillmentType||'account',...(p.brandId?{brandId:p.brandId}:{}),active:true}));
     // The specialized package manager owns availability. Legacy stock-style product rows do not hide active UID packages.
     const ff=topup.storefrontProduct(data);if(ff)rows.push(ff);
-    return rows;
+    return rows.map(serviceDelivery.customerProduct);
   }
   const defaults=[
     ["YouTube Premium","Entertainment","1 Month",30,"YouTube","/assets/youtube-premium.png","Premium ad-free video experience"],
@@ -1366,7 +1366,7 @@ function portalCatalog(){
     ["Spotify","Music","1 Month",30,"Spotify","/assets/spotify.svg","Music streaming subscription"]
   ];
   const rows=defaults.map(([name,category,pkg,durationDays,key,logo,description])=>({id:key.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name,category,package:pkg,durationDays,price:direct.netflix(name)?150:Number(stockPrices[name]||stockPrices[key]||0),logo,description,active:true}));
-  const ff=topup.storefrontProduct(data);if(ff)rows.push(ff);return rows;
+  const ff=topup.storefrontProduct(data);if(ff)rows.push(ff);return rows.map(serviceDelivery.customerProduct);
 }
 app.get('/api/portal/settings',(_req,res)=>res.json({ok:true,settings:portalSettings()}));
 app.get('/api/catalog',(req,res)=>{const u=webUser(req);res.set('Cache-Control','no-store');const items=portalCatalog().filter(p=>u?.role!=='reseller'||(!topup.isTopup(p.name)&&serviceDelivery.resellerAllowed(p)));const topupGroups=u?.role==='customer'?topup.customerGroups(data):[];if(u?.role==='customer')console.info('CUSTOMER_SHOP_CATALOG',JSON.stringify({products:items.length,topupPackages:topupGroups.reduce((n,g)=>n+g.items.length,0),ui:'topup-4'}));return res.json({ok:true,items,topupGroups,uiRevision:'topup-4'});});
