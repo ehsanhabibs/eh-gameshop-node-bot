@@ -96,11 +96,13 @@ test('Reseller quantity preview places green +/- controls around a centered quan
  assert.match(reseller,/<tg-button-row><tg-button type="callback_data" style="success" data="rs:confirm">/);
 });
 
-test('Reseller due clearance only offers configured payment methods',()=>{
- assert.match(reseller,/Object\.entries\(paymentNumbers\(\)\)\.filter/);
- assert.match(reseller,/method\.toLowerCase\(\)/);
- assert.match(reseller,/paymentInstructions\(method,number,f\.amount\)/);
- assert.match(reseller,/bot\.action\(\/\^rs:paymethod:/);
+test('Reseller due clearance shows configured payment numbers and requests only the Transaction ID',()=>{
+ const block=reseller.slice(reseller.indexOf('function beginDueClearance(ctx)'),reseller.indexOf("bot.command('due',"));
+ assert.match(block,/Object\.entries\(paymentNumbers\(\)\)\.filter/);
+ assert.match(block,/step: 'trx'/);
+ assert.match(block,/send only your Transaction ID/);
+ assert.doesNotMatch(block,/step: 'amount'|rs:paymethod:/);
+ assert.match(reseller,/autoDetectPayment:true,transactionId,source:'telegram'/);
 });
 
 test('Add Reseller prioritizes recent activity and puts newest users nearest bottom with native navigation',()=>{
