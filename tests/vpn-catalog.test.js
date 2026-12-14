@@ -90,7 +90,7 @@ test('order of a VPN package is auto-delivered from that exact brand+package sto
   assert.equal(order2.items[0].status, 'Awaiting Stock');
 });
 
-test('wiring: reseller shop shows brands then packages, admin has /vpn commands, stock add has a brand/package picker, Mini App can add brands and packages', () => {
+test('wiring: reseller shop shows brands then packages, admin has /vpn commands, stock add has a brand/package picker, Telegram adds brands and packages; Mini App editor removed', () => {
   const fs = require('node:fs'), path = require('node:path');
   const root = path.resolve(__dirname, '..');
   const index = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
@@ -98,5 +98,6 @@ test('wiring: reseller shop shows brands then packages, admin has /vpn commands,
   const portal = fs.readFileSync(path.join(root, 'Public', 'portal.html'), 'utf8');
   for (const needle of ['rs:vpnb:', 'vpnCatalog.hasBrandCatalog(data)', 'OTHER VPN', 'tierPrice(r,p.name,Number(p.price||0))']) assert.ok(shop.includes(needle), needle);
   for (const needle of ["bot.command('vpn'", "bot.command('vpnbrand'", "bot.command('vpnpackage'", 'stockvpn:b:', 'stockvpn:p:', 'startStockAddFlow', '/api/admin/vpn-brands', '/api/admin/vpn-packages', 'stockDefaultPrice', 'stock.vpnUnit=true']) assert.ok(index.includes(needle) || index.includes(needle.replace('))', '))')), needle);
-  for (const needle of ['vpnBrandAdd', 'vpnPackageAdd', 'data-vpn-color']) assert.ok(portal.includes(needle), needle);
+  for (const needle of ['vpnBrandAdd', 'vpnPackageAdd', 'data-vpn-color']) assert.ok(!portal.includes(needle), needle);
+  assert.ok(index.includes('stockvpn:newbrand'));assert.ok(index.includes('stockvpn:newpackage:'));
 });
