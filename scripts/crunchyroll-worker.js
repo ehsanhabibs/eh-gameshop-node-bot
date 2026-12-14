@@ -977,9 +977,12 @@ function controller(page) {
     stopUnless((remove?pin==='':/^\d{4}$/.test(pin))&&typeof getPassword==='function','PROFILE_PIN_REQUEST_INVALID');
     const checkOrigin=async()=>{await guard();stopUnless(new URL(page.url()).origin===origin,'PROFILE_PIN_SETTINGS_ORIGIN_CHANGED');};
     const control=label=>page.getByRole('button',{name:label}).or(page.getByRole('link',{name:label})).filter({visible:true});
-    const one=async (loc,reason)=>{await loc.first().waitFor({timeout:12000});stopUnless(await count(loc)===1,reason);return loc;};
+    const at=async(reason,work)=>{try{return await work();}catch(error){if(chromeCrash(error)||/^[A-Z][A-Z0-9_]+$/.test(error.message))throw error;throw Error(reason);}};
+    const one=async (loc,reason)=>at(reason,async()=>{await loc.first().waitFor({timeout:12000});stopUnless(await count(loc)===1,reason);return loc;});
+    const hidden=(loc,reason)=>at(reason,()=>loc.waitFor({state:'hidden',timeout:12000}));
+    const step=label=>console.log('CR_PIN_STEP_'+label);
     const safeTarget=async loc=>tabRead(loc.evaluate(el=>(!el.form||new URL(el.form.action,location.href).origin===location.origin)&&(!el.hasAttribute('formaction')||new URL(el.getAttribute('formaction'),location.href).origin===location.origin)));
-    const click=async(loc,reason)=>{await one(loc,reason);await checkOrigin();stopUnless(await safeTarget(loc),reason);await loc.click();await checkOrigin();};
+    const click=async(loc,reason)=>{await one(loc,reason);await checkOrigin();stopUnless(await safeTarget(loc),reason);await at(reason,()=>loc.click({timeout:12000}));await checkOrigin();};
     const heading=text(name+', Manage Your Profile PIN');
     const challenge=text(/^enter your profile pin$/i);
         const pickerTile=()=>page.locator('[data-t="profile-name"]').filter({visible:true}).and(text(name));
@@ -1017,7 +1020,8 @@ function controller(page) {
       }
       throw Error('PROFILE_PIN_TARGET_SELECTION_FAILED');
     };
-    const passwordStep=async()=>{
+    const passwordStep=async(phase)=>{
+      step(phase+'_PASSWORD_DIALOG');
       const title=text(/^enter account password$/i);
       await one(title,'PROFILE_PIN_PASSWORD_HEADING_MISSING');
       await checkOrigin();
@@ -1035,9 +1039,18 @@ function controller(page) {
       stopUnless(await safeTarget(password)&&await safeTarget(cont),'PROFILE_PIN_PASSWORD_FORM_UNSAFE');
       const secret=await getPassword();
       stopUnless(typeof secret==='string'&&secret.length>0,'PROFILE_PIN_ACCOUNT_PASSWORD_UNAVAILABLE');
-      await checkOrigin();await password.fill(secret);
+      const rejected=text(/^invalid password$/i);
+      stopUnless(!await count(rejected),'PROFILE_PIN_PREVIOUS_PASSWORD_REJECTION');
+      await checkOrigin();await at('PROFILE_PIN_PASSWORD_FILL_FAILED',()=>password.fill(secret,{timeout:12000}));
+      step(phase+'_PASSWORD_SUBMIT');
       await click(cont,'PROFILE_PIN_PASSWORD_CONTINUE_UNCONFIRMED');
-      await title.waitFor({state:'hidden',timeout:12000});
+      for(let i=0;i<60;i++){
+        await checkOrigin();
+        stopUnless(!await count(rejected),'PROFILE_PIN_ACCOUNT_PASSWORD_REJECTED');
+        if(!await count(title)){step(phase+'_PASSWORD_ACCEPTED');return;}
+        await delay(250);
+      }
+      throw Error('PROFILE_PIN_PASSWORD_RESPONSE_UNCONFIRMED');
     };
     const pinSettings=async()=>{
       await checkOrigin();
@@ -1064,46 +1077,55 @@ function controller(page) {
     stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
     const verified=await readTile(name);
     stopUnless(verified.primary===primary&&verified.route===route,'PROFILE_PIN_TARGET_CHANGED');
+    step('TARGET_SELECT');
     const selected=await select();
     if(selected==='locked'){
+      step('FORGOT_PIN');
       await click(control(/^forgot pin\??$/i),'PROFILE_PIN_FORGOT_UNCONFIRMED');
       // Password acceptance can remove the old PIN. Persist the mutation fence first.
       await beforeMutation();
-      await passwordStep();
+      await passwordStep('FORGOT');
       await one(text(/^create a new pin$/i),'PROFILE_PIN_RESET_PROMPT_UNCONFIRMED');
       stopUnless(new URL(page.url()).searchParams.get('modal')==='create-pin-prompt','PROFILE_PIN_RESET_PROMPT_UNCONFIRMED');
       if(remove){
         await click(control(/^no,?\s*thanks!?$/i),'PROFILE_PIN_REMOVE_UNCONFIRMED');
-        await text(/^create a new pin$/i).waitFor({state:'hidden',timeout:12000});
+        await hidden(text(/^create a new pin$/i),'PROFILE_PIN_REMOVE_RESPONSE_UNCONFIRMED');
         return verify();
       }
+      step('YES_LETS_GO');
       await click(control(/^yes,?\s*let['’]s go!?$/i),'PROFILE_PIN_RESET_PROMPT_UNCONFIRMED');
-      await heading.waitFor({timeout:12000});
+      await one(heading,'PROFILE_PIN_RESET_SETTINGS_NOT_OPENED');
     }else{
       if(remove)return verify();
       // The video confirms this is the destination of Settings > Profile PIN.
       // Direct navigation is equivalent, and the named heading is mandatory.
       await open('/account/pin');
     }
+    step('TOGGLE');
     await pinSettings();
     stopUnless(await toggleState()==='false','PROFILE_PIN_NOT_CONFIRMED_OFF');
     await beforeMutation();
     await click(await toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');
-    await passwordStep();
+    await passwordStep('TOGGLE');
+    step('NEW_PIN_FORM');
     const formTitle=text(/^create a profile pin$/i);
     await one(formTitle,'PROFILE_PIN_FORM_UNCONFIRMED');
     stopUnless(new URL(page.url()).pathname==='/account/pin'&&new URL(page.url()).searchParams.get('modal')==='create-pin'&&await count(text(name))===1,'PROFILE_PIN_TARGET_CHANGED');
-    const inputs=page.locator('input[inputmode="numeric"],input[type="password"][maxlength="4"],input[maxlength="1"],input[maxlength="4"]').filter({visible:true});
+    const formScope=formTitle.locator('xpath=ancestor::*[.//input and .//*[self::button or self::a or @role="button"][translate(normalize-space(.),"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")="submit"]][1]');
+    await one(formScope,'PROFILE_PIN_FORM_SCOPE_MISSING');
+    const inputs=formScope.locator('input[inputmode="numeric"],input[type="password"][maxlength="4"],input[maxlength="1"],input[maxlength="4"]').filter({visible:true});
     const n=await count(inputs);
     stopUnless(n===1||n===4,'PROFILE_PIN_FORM_UNCONFIRMED');
     for(let i=0;i<n;i++){
       const input=inputs.nth(i);stopUnless(await safeTarget(input),'PROFILE_PIN_FORM_ORIGIN_CHANGED');
-      await input.fill(n===1?pin:pin[i]);
+      await at('PROFILE_PIN_DIGIT_FILL_FAILED',()=>input.fill(n===1?pin:pin[i],{timeout:12000}));
     }
-    await click(control(/^submit$/i),'PROFILE_PIN_SAVE_UNCONFIRMED');
-    await formTitle.waitFor({state:'hidden',timeout:12000});
+    step('SUBMIT_NEW_PIN');
+    await click(formScope.getByRole('button',{name:/^submit$/i}).filter({visible:true}),'PROFILE_PIN_SAVE_UNCONFIRMED');
+    await hidden(formTitle,'PROFILE_PIN_SAVE_RESPONSE_UNCONFIRMED');
     await pinSettings();
     stopUnless(await toggleState()==='true','PROFILE_PIN_SAVE_UNCONFIRMED');
+    step('VERIFY_SAVED_PIN');
     return verify();
   }
   async function replace(job, report = async () => {}, { verifiedEmail, renameProgress = new Map(), progress = createProgress(), getPassword } = {}) {
