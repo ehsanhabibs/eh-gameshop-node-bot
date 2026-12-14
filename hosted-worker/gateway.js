@@ -217,6 +217,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   liveProxy.on('error',(_error,_req,socket)=>socket.destroy());
   const priorityFile=join(stateDir,'youtube-family-order-priority');
   let manualSafety={safe:false,at:0},handoffAt=0,priorityNotice='';
+  let manualExitTimer=null;
   const priorityActive=()=>fs.existsSync(priorityFile);
   const disconnectAdmin=()=>{for(const socket of adminViewerSockets)socket.destroy()};
   proxy.on('error', (_error, _req, out) => {
@@ -358,6 +359,46 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     if (!familyEnabled) return false;
     try { const value=fs.readFileSync(familyWindowFile,'utf8').trim();return value.startsWith('smart:')||Number(value)>Date.now(); }
     catch { return false; }
+  }
+
+  // Only a real authenticated viewer disconnect starts this grace period.
+  // A newly opened viewer, service selection, or active mutation wins.
+  function cancelManualExit(){
+    clearTimeout(manualExitTimer);manualExitTimer=null;
+  }
+  function scheduleManualExit(){
+    cancelManualExit();
+    if(adminViewerSockets.size||(!familyWindowOpen()&&(!exclusiveMode||exclusiveRun)))return;
+    const generation=stopGeneration;
+    const attempt=()=>{
+      manualExitTimer=null;
+      if(generation!==stopGeneration||adminViewerSockets.size||shuttingDown||(!familyWindowOpen()&&!exclusiveMode))return;
+      if(exclusiveRun&&!pendingFamilySetup)return;
+      if(pendingFamilySetup?.automatic)return;
+      const setup=pendingFamilySetup;
+      const waiting=setup&&['WAITING_FOR_GOOGLE_SIGN_IN','WAITING_FOR_MANAGER_VERIFICATION','WORKER_START_FAILED','DISCONNECTED'].includes(familyStatus);
+      if(scopedViewerSockets.size||modeChanging||switching||familySelecting||familyRouting||checkingQueue||stoppingWorker||familyBusy||crDisplayJob||familyDisplayJob||worker&&queueHadJob||activeCrLogin()||pendingLogin||priorityActive()||handoffAt||setup&&!waiting){
+        manualExitTimer=setTimeout(attempt,1000);manualExitTimer.unref?.();return;
+      }
+      try{fs.rmSync(familyWindowFile,{force:true});fs.rmSync(exclusiveFile,{force:true});}
+      catch(error){console.warn('MANUAL_EXIT_STATE_SAVE_FAILED',error.code||error.name);manualExitTimer=setTimeout(attempt,1000);manualExitTimer.unref?.();return;}
+      if(setup){
+        // Abandon the manual setup as review, never as a verified login.
+        // Persist the provider hold through the existing feedback path.
+        if(familyKind(setup.manager)!=='TEST ONLY'){
+          unreportedFamilyHolds.add(setup.manager);familyDeliveryHolds.add(setup.manager);
+        }
+        clearTimeout(setup.reviewTimer);pendingFamilySetup=null;
+        try{writePrivateFile(loginAttemptFile(setup.manager),String(Date.now()));}catch{}
+        if(familyWorker)familyMessage('drain');
+        void reportLoginSetup(setup,'review');
+      }
+      // Do not clear reset/verification holds or alter account bindings.
+      exclusiveMode='';exclusiveRun=false;handoffAt=0;priorityNotice='';stopGeneration++;
+      console.log('SERVICE_AUTO_QUEUE_RESUMED_VIEWER_EXIT');
+      void wakeForCommand();
+    };
+    manualExitTimer=setTimeout(attempt,3000);manualExitTimer.unref?.();
   }
 
   function holdForFamily() {
@@ -1364,7 +1405,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       return;
     }
     if(session.admin&&(handoffAt||priorityActive())){socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
-    if(session.admin){adminViewerSockets.add(socket);socket.once('close',()=>adminViewerSockets.delete(socket));}
+    if(session.admin){cancelManualExit();adminViewerSockets.add(socket);socket.once('close',()=>{adminViewerSockets.delete(socket);if(!adminViewerSockets.size)scheduleManualExit();});}
     if (!session.admin) {
       scopedViewerSockets.add(socket);
       socket.once('close', () => scopedViewerSockets.delete(socket));
@@ -1714,7 +1755,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       console.error('Worker account could not be restored:', error.code);
     }
   });
-  server.on('close', () => { clearInterval(wakeTimer); clearTimeout(restart); worker?.kill('SIGTERM'); familyWorker?.kill('SIGTERM'); proxy.close(); });
+  server.on('close', () => { cancelManualExit();clearInterval(wakeTimer); clearTimeout(restart); worker?.kill('SIGTERM'); familyWorker?.kill('SIGTERM'); proxy.close(); });
   server.drainWorker = () => {
     shuttingDown = true;
     clearTimeout(restart);
