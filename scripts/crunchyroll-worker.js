@@ -2188,4 +2188,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { controller, scopedEmail, maskEmail, workerVersion, recoveryGuard, recoveryEntryCandidates, parseMembership };
+module.exports = { controller, scopedEmail, maskEmail, workerVersion, recoveryGuard, recoveryEntryCandidates, parseMembership, isProfilePinSaveRequest };
