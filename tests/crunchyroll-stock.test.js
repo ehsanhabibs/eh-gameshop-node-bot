@@ -729,6 +729,15 @@ test('profile creation accepts per-profile PIN without changing legacy name list
  assert.throws(()=>buildPlan(account,'Nova | 1234\nNova | 5678',[],'add'),/আলাদা নাম/);
  assert.deepEqual(buildPlan(account,'New | 0001',[],'add-live').profilePins,['0001']);
 });
+test('space-separated optional PINs preserve multi-word names and leading zeros',()=>{
+ const account={...stock(),originalExpiry:'2099-12-31',profiles:[]};
+ const plan=buildPlan(account,'Nova 0123\nMira Rose 2345\nKiro\nSora 4567',[],'add');
+ assert.deepEqual(plan.names,['Nova','Mira Rose','Kiro','Sora']);
+ assert.deepEqual(plan.profilePins,['0123','2345','','4567']);
+ assert.deepEqual(buildPlan(account,'Nova\nMira Rose',[],'add').names,['Nova','Mira Rose']);
+ assert.deepEqual(buildPlan(account,'Nova | 0123\nMira 2345',[],'add').profilePins,['0123','2345']);
+ assert.throws(()=>buildPlan(account,'Nova 1234\nNova 2345',[],'add'),/আলাদা নাম/);
+});
 test('PIN jobs require v11 worker and exact successful PIN verification before stock is available',async()=>{
  const crypto=require('node:crypto'),token='profile-pin-test-token-not-production-123',bridge='profile-pin-test-bridge-not-production-123';
  const previousToken=process.env.CRUNCHYROLL_WORKER_TOKEN,previousBridge=process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
