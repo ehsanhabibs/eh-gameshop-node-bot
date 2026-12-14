@@ -983,8 +983,15 @@ function controller(page) {
     const heading=text(name+', Manage Your Profile PIN');
     const challenge=text(/^enter your profile pin$/i);
         const pickerTile=()=>page.locator('[data-t="profile-name"]').filter({visible:true}).and(text(name));
-    const toggle=()=>page.getByRole('switch',{name:/^profile pin$/i}).or(page.getByRole('checkbox',{name:/^profile pin$/i})).filter({visible:true});
-    const toggleState=async()=>{const t=await one(toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');return t.evaluate(el=>el.getAttribute('aria-checked')??(el instanceof HTMLInputElement?String(el.checked):null));};
+    const toggle=async()=>{
+      const named=page.getByRole('switch',{name:/^profile pin$/i}).or(page.getByRole('checkbox',{name:/^profile pin$/i})).filter({visible:true});
+      if(await count(named))return named;
+      // The observed settings card contains one PIN toggle. Accept an unlabeled
+      // semantic switch only inside that exact card, not elsewhere on the page.
+      const card=heading.locator('xpath=ancestor::*[.//*[@role="switch" or @role="checkbox" or (@type="checkbox" and self::input)]][1]');
+      return card.locator('[role="switch"],[role="checkbox"],input[type="checkbox"]').filter({visible:true});
+    };
+    const toggleState=async()=>{const t=await one(await toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');return t.evaluate(el=>el.getAttribute('aria-checked')??(el instanceof HTMLInputElement?String(el.checked):null));};
     const openPicker=async()=>{
       await checkOrigin();
       // Use the established read-only roster navigation to reach the picker; never edit the profile.
@@ -1040,6 +1047,8 @@ function controller(page) {
         stopUnless(await enterProfilePin(pin)==='selected','PROFILE_PIN_UNLOCK_NOT_VERIFIED');
       }
       stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
+      await open('/account/pin');await pinSettings();
+      stopUnless(await toggleState()===(remove?'false':'true'),'PROFILE_PIN_FINAL_STATE_NOT_VERIFIED');
       const final=await readTile(name);
       stopUnless(final.route===route&&final.primary===primary,'PROFILE_PIN_TARGET_CHANGED');
       return true;
@@ -1071,7 +1080,7 @@ function controller(page) {
     await pinSettings();
     stopUnless(await toggleState()==='false','PROFILE_PIN_NOT_CONFIRMED_OFF');
     await beforeMutation();
-    await click(toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');
+    await click(await toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');
     await passwordStep();
     const formTitle=text(/^create a profile pin$/i);
     await one(formTitle,'PROFILE_PIN_FORM_UNCONFIRMED');
