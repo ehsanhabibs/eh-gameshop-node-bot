@@ -32,3 +32,5 @@ test('late payment claim restores only auto-expired checkout for normal verifica
  assert.equal(o.status,'Pending Purchase');assert.equal(o.paymentStatus,'Pending');assert.equal(o.items[0].status,'Pending Purchase');assert.equal(o.items[0].paymentStatus,'Pending');assert.equal(o.cancelReason,undefined);assert.equal(o.history.length,2);assert.equal(o.history[1].action,'EXPIRED_CHECKOUT_PAYMENT_CLAIM');assert.equal(expiry.lateClaimable(o),false);
  const manual=make({status:'Cancelled',paymentStatus:'Expired',cancelReason:'ADMIN_CANCEL'});assert.equal(expiry.reopenForPaymentClaim({},manual,'123456'),false);
 });
+
+ test('methodless expired checkout can claim payment using the original transaction ID',()=>{const o=make({paymentMethodAuto:true,nativePaymentMethod:undefined});assert.equal(expiry.cancelExpired(o,NOW),true);assert.equal(expiry.lateClaimable(o),true);assert.equal(expiry.reopenForPaymentClaim({orders:[o]},o,'123456',NOW),true);});
