@@ -202,7 +202,7 @@ test('idle cleanup stops if viewer or worker permission is withdrawn before next
 
 test('verification routing yields only idle unattended family worker and keeps hold feedback across failed requests',async()=>{
  const source=fs.readFileSync(path.join(__dirname,'gateway.js'),'utf8');
- const start=source.indexOf('      const heldManagers=new Set('),end=source.indexOf('      const availableManager=list=>',start);
+ const start=source.indexOf('      const verifiedFullManagers=new Set('),end=source.indexOf('      const availableManager=list=>',start);
  assert.ok(start>=0&&end>start);
  const snippet=source.slice(start,end);
  const run=new Function('ctx','return (async()=>{const {route,familyStatus,familyBusy,pendingFamilySetup,familyWindowOpen,adminViewerSockets,scopedViewerSockets,familyManager,familyKind,unreportedFamilyHolds,report,fs,priorityFile,familyWorker,familyMessage}=ctx;let familyDeliveryHolds,handoffAt,priorityNotice;'+snippet+'return {held:[...familyDeliveryHolds]};})()');
@@ -215,4 +215,17 @@ test('verification routing yields only idle unattended family worker and keeps h
  assert.deepEqual(await run({...fixture,familyBusy:true}),{held:[]});
  assert.deepEqual(await run({...fixture,route:{testManager:manager}}),{held:[]});
  assert.deepEqual(await run({...fixture,route:{heldManagers:[manager],loginManagers:[{email:manager,explicit:true}]}}),{held:[manager]});assert.ok(!calls.includes('drain'));
+ calls.length=0;
+ assert.equal(await run({...fixture,route:{verifiedFullManagers:[manager]}}),true);
+ assert.deepEqual(calls,['drain']);assert.equal(pending.size,0);
+ calls.length=0;
+ assert.deepEqual(await run({...fixture,route:{verifiedFullManagers:[manager],inspectManagers:[manager]},familyStatus:'WORKER_READY'}),{held:[manager]});
+ assert.deepEqual(calls,[]);
+});
+test('no proactive standby or warm Family login without actual queued work',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'gateway.js'),'utf8');
+ assert.match(source,/const actionable=real\|\|requested\|\|pendingTest;/);
+ assert.doesNotMatch(source,/YOUTUBE_FAMILY_PROACTIVE_STANDBY|const standby=!heldManagers/);
+ assert.match(source,/\/\/ No queued work means no automatic login or warm restart\.\n\s*if\(!next\?\.key\)return;/);
+ assert.match(source,/state==='verified'&&setup&&setup\.automatic!==true/);
 });
