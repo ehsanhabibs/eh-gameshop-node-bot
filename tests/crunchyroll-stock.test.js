@@ -738,7 +738,7 @@ test('space-separated optional PINs preserve multi-word names and leading zeros'
  assert.deepEqual(buildPlan(account,'Nova | 0123\nMira 2345',[],'add').profilePins,['0123','2345']);
  assert.throws(()=>buildPlan(account,'Nova 1234\nNova 2345',[],'add'),/আলাদা নাম/);
 });
-test('PIN jobs require v11 worker and exact successful PIN verification before stock is available',async()=>{
+test('PIN jobs require v13 worker and exact successful PIN verification before stock is available',async()=>{
  const crypto=require('node:crypto'),token='profile-pin-test-token-not-production-123',bridge='profile-pin-test-bridge-not-production-123';
  const previousToken=process.env.CRUNCHYROLL_WORKER_TOKEN,previousBridge=process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
  process.env.CRUNCHYROLL_WORKER_TOKEN=token;process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=bridge;
@@ -754,7 +754,7 @@ test('PIN jobs require v11 worker and exact successful PIN verification before s
   assert.doesNotMatch(messages.at(-1)[0],/0482|8264/);
   await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
   assert.equal((await call('claim',{email:account.email,version:10})).body.job,null);
-  const job=(await call('claim',{email:account.email,version:11})).body.job;
+  const job=(await call('claim',{email:account.email,version:13})).body.job;
   assert.deepEqual(job.profilePins,['0482','8264']);
   const changes=job.targets.map((t,i)=>({profileId:t.profileId,name:job.names[i],primary:false,profileRoute:'/profiles/manage/p'+i,pinVerified:i===0}));
   assert.equal((await call('result',{id:job.id,claimId:job.claimId,outcome:'success',changes})).body.status,'review');
@@ -762,18 +762,20 @@ test('PIN jobs require v11 worker and exact successful PIN verification before s
  }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
 });
 
-test('existing PIN plan selects only exact available unassigned profiles without saved PINs',()=>{
+test('existing PIN plan selects exact available unassigned profiles with or without saved PINs',()=>{
  const account={...stock(),originalExpiry:'2099-12-31'};
  account.profiles[0].pin='';account.profiles[1].pin='';account.profiles[1].customerId='active';
  const plan=buildPlan(account,'Alicia 0123',[],'pin');
  assert.deepEqual(plan.targets,[{profileId:'p0',oldName:'Alicia',slot:1}]);
  assert.deepEqual(plan.profilePins,['0123']);
  assert.throws(()=>buildPlan(account,'Bela 1234',[],'pin'),/available unassigned/);
- assert.throws(()=>buildPlan(account,'Chris 1234',[],'pin'),/available unassigned/);
+ assert.deepEqual(buildPlan(account,'Chris 4321',[],'pin').profilePins,['4321']);
+ assert.deepEqual(buildPlan(account,'Chris',[],'pin-remove').profilePins,['']);
+ assert.equal(buildPlan(account,'Chris',[],'pin-remove').pinRemove,true);
  assert.throws(()=>buildPlan(account,'Missing 1234',[],'pin'),/exact, unique/);
  assert.throws(()=>buildPlan(account,'Alicia',[],'pin'),/4-digit PIN/);
 });
-test('existing PIN job reserves profile, needs v12 and saves verified PIN without replacing identity',async()=>{
+test('existing PIN job reserves profile, needs v13 and saves verified PIN without replacing identity',async()=>{
  const crypto=require('node:crypto'),token='existing-pin-test-token-not-production-123',bridge='existing-pin-test-bridge-not-production-123';
  const previousToken=process.env.CRUNCHYROLL_WORKER_TOKEN,previousBridge=process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
  process.env.CRUNCHYROLL_WORKER_TOKEN=token;process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=bridge;
@@ -791,7 +793,7 @@ test('existing PIN job reserves profile, needs v12 and saves verified PIN withou
   await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
   assert.ok(account.profiles[0].reservedForItemId);
   assert.equal((await call('claim',{email:account.email,version:11})).body.job,null);
-  const job=(await call('claim',{email:account.email,version:12})).body.job;
+  const job=(await call('claim',{email:account.email,version:13})).body.job;
   assert.equal(job.mode,'pin');assert.deepEqual(job.profilePins,['0123']);
   const result=await call('result',{id:job.id,claimId:job.claimId,outcome:'success',changes:[{profileId:'p0',name:'Alicia',primary:true,profileRoute:'/profiles/manage/primary',pinVerified:true}]});
   assert.equal(result.body.status,'done');
