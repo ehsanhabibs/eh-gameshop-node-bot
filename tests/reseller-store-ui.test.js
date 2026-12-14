@@ -232,3 +232,34 @@ test('large inner-gap tuning and optional Canva link preserve compact grid, iden
   if(!['Spotify','Crunchyroll'].includes(name))assert.equal(selectedSerifLabel(name,'large'),finalSerifLabel(name,'large'));
  }
 });
+
+test('live selected designs preserve preview appearance and real reseller callbacks; original stays intact',()=>{
+ const ui=require('../lib/reseller-store-ui');
+ assert.equal(ui.activeStorePreset({}),'compact');
+ assert.equal(ui.activeStorePreset({productStorePreset:'large'}),'large');
+ assert.equal(ui.activeStorePreset({productStorePreset:'neutral'}),'neutral');
+ assert.equal(ui.activeStorePreset({productStorePreset:'bad'}),'compact');
+ assert.equal(ui.liveStoreHtml('neutral'),ui.storeHtml());
+ for(const preset of ['compact','large']){
+  const callbacks=[...ui.PRODUCTS.map(x=>x[1]),'rs:extra:0','rq:open','rs:menu'];
+  const html=ui.liveStoreHtml(preset,{botUsername:'ExampleTestBot'});
+  assert.equal(html,ui.selectedSerifStorePreviewHtml(preset,{botUsername:'ExampleTestBot'}).replace(/data="storetest:tap:(\d+)"/g,(_,i)=>'data="'+callbacks[Number(i)]+'"'));
+  assert.deepEqual([...html.matchAll(/data="([^"]+)"/g)].map(x=>x[1]),callbacks);
+  assert.doesNotMatch(html,/storetest:/);
+ }
+});
+test('customer live presets preserve all ten real product callbacks, resume and trust copy without reseller-only actions',()=>{
+ const ui=require('../lib/reseller-store-ui');
+ const ids=['spotify','youtube','prime','crunchyroll','netflix','disney','vpn','gemini','canva','duolingo'];
+ const customerEntries=ui.PRODUCTS.map(([name],i)=>[name,'cc:product:'+ids[i]]);
+ const intro='<blockquote>শতভাগ বিশ্বস্ততার প্রতিশ্রুতি</blockquote>',resume='<tg-button-row><tg-button type="callback_data" data="cc:resume">RESUME PAYMENT</tg-button></tg-button-row>';
+ for(const preset of ui.STORE_PRESETS){
+  const html=ui.liveStoreHtml(preset,{customer:true,customerEntries,customerIntroHtml:intro,customerExtraHtml:resume});
+  assert.deepEqual([...html.matchAll(/data="([^"]+)"/g)].map(x=>x[1]),[...customerEntries.map(x=>x[1]),'cc:resume']);
+  assert.ok(html.includes(intro));assert.ok(html.includes(resume));
+  assert.doesNotMatch(html,/storetest:|data="rs:|data="rq:/);
+  if(preset==='compact')assert.match(html,/<table compact><tr><td colspan="2"/);
+  if(preset==='large')assert.match(html,/ᴄʜᴏᴏꜱᴇ ᴀ ꜱᴇʀᴠɪᴄᴇ/);
+  if(preset==='neutral')assert.equal(html,ui.STORE_HEADER+intro+ui.STORE_PROMPT+ui.productGrid(customerEntries)+resume+ui.STORE_FOOTER);
+ }
+});
