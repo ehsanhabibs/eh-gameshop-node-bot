@@ -524,7 +524,20 @@ function loadOptionalImage(fileName) {
 
 // -------------------- STOCK + EXPIRY SYSTEM --------------------
 const DEFAULT_PRICES = { Prime: 80, YouTube: 120, VPN: 100, "Free Fire": 150 };
+const stockSellingPrice=require("./lib/stock-selling-price");
 const stockDefaultPrice = product => Number(stockPrices[product] || (data.products || []).find(p => p.name === product)?.price || 0);
+function selectedStockPlan(flow){
+ if(flow.vpnPlanId){const p=(data.products||[]).find(x=>String(x.id)===flow.vpnPlanId&&x.active!==false&&x.brandId);return p&&vpnCatalog.listBrands(data).some(b=>b.brand.id===p.brandId)?p:null;}
+ return flow.catalogRef?catalogStock.resolve(catalogStock.stockProducts(data.products),flow.catalogRef):null;
+}
+function stockFlowPrice(flow){
+ const p=selectedStockPlan(flow);if(p)return Number(p.price||0);
+ if(flow.spotifyDays)return 0;
+ const matches=(data.products||[]).filter(p=>p.active!==false&&!serviceDelivery.manual(p)&&domain.normalizeProductKey(p.name)===domain.normalizeProductKey(flow.product));
+ return matches.length===1?Number(matches[0].price||0):stockDefaultPrice(flow.product);
+}
+function seedStockCatalog(){return (data.products||[]).length?data.products:portalCatalog().filter(p=>!topup.isTopup(p.name)&&!String(p.id).startsWith('stock-spotify-'));}
+
 const stockPrices = { ...DEFAULT_PRICES, ...(data.settings?.prices || {}) };
 const stocks = data.stocks;
 const stockFlows = new Map();
@@ -598,30 +611,57 @@ function stockMenu() { return Markup.inlineKeyboard([
   [styledCallback("📨 Account Update Notice", "account_notice_menu", "primary")]
 ]); }
 function stockMenuRichHtml(){return `<h2>▦ 𝗦ᴛᴏᴄᴋ 𝗖ᴇɴᴛᴇʀ</h2><p>Manage stock accounts, profiles, expiry and account information.</p><tg-button-row><tg-button type="callback_data" style="success" data="stock_add">＋ ADD STOCK</tg-button><tg-button type="callback_data" style="primary" data="stock_view">📋 VIEW STOCK</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="stock_set_price">💰 DEFAULT PRICE</tg-button><tg-button type="callback_data" style="primary" data="reminder_menu">🔔 EXPIRY REMINDERS</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="stock_lifecycle_view">🗂 EXPIRED / ARCHIVED</tg-button><tg-button type="callback_data" style="link" data="stock_button_style_preview">BUTTON STYLE PREVIEW</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="link_customer_menu">🔗 LINK CUSTOMER</tg-button><tg-button type="callback_data" style="primary" data="account_update_menu">🛠️ ACCOUNT UPDATE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="account_notice_menu">📨 ACCOUNT UPDATE NOTICE</tg-button></tg-button-row>`;}
-function productKeyboardRichHtml(prefix){return padProductGrid(`<h2>🎮 SELECT PRODUCT</h2><p>Choose the product for this Stock Account.</p><table bordered compact><tr><td align="center" valign="middle"><tg-button type="callback_data" style="primary" data="${prefix}:Prime">▸ Prime Video</tg-button></td><td align="center" valign="middle"><tg-button type="callback_data" data="${prefix}:Crunchyroll">֎ Crunchyroll</tg-button></td></tr><tr><td align="center" valign="middle"><tg-button type="callback_data" style="danger" data="${prefix}:YouTube">[▷] YouTube</tg-button></td><td align="center" valign="middle"><tg-button type="callback_data" style="success" data="${prefix}:VPN">⚿ VPN</tg-button></td></tr></table>${prefix==='stockprod'?'<tg-button-row><tg-button type="callback_data" style="primary" data="stockcatalog:0">＋ OTHER PRODUCTS / CATALOG</tg-button></tg-button-row>':''}<tg-button-row><tg-button type="callback_data" style="link" data="stock_menu">← BACK TO STOCK CENTER</tg-button></tg-button-row>`);}
-function stockInputProgressHtml(flow,title,extra=''){const rows=[['PRODUCT',flow.product],['EMAIL / ID',flow.email||'Not entered'],['PASSWORD',flow.password?'Entered':'Not entered'],['ORIGINAL EXPIRY',flow.originalExpiry?fmtDate(flow.originalExpiry):'Not entered'],['PRICE',flow.price??'Not selected']].map(([k,v])=>`<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('');return `<h2>📦 ADD STOCK · ${esc(title)}</h2><table bordered compact>${rows}</table>${extra}<tg-button-row><tg-button type="callback_data" style="danger" data="stock_cancel_flow">CANCEL</tg-button></tg-button-row>`;}
+function productKeyboardRichHtml(prefix){return padProductGrid(`<h2>🎮 SELECT PRODUCT</h2><p>Choose the product for this Stock Account.</p><table bordered compact><tr><td align="center" valign="middle"><tg-button type="callback_data" style="primary" data="${prefix}:Prime">▸ Prime Video</tg-button></td><td align="center" valign="middle"><tg-button type="callback_data" data="${prefix}:Crunchyroll">֎ Crunchyroll</tg-button></td></tr><tr><td align="center" valign="middle"><tg-button type="callback_data" style="danger" data="${prefix}:YouTube">[▷] YouTube</tg-button></td><td align="center" valign="middle"><tg-button type="callback_data" style="success" data="${prefix}:VPN">⚿ VPN</tg-button></td></tr></table>${prefix==='stockprod'?'<tg-button-row><tg-button type="callback_data" style="success" data="stockprod:Spotify">ᯤ SPOTIFY</tg-button></tg-button-row>':''}${prefix==='stockprod'?'<tg-button-row><tg-button type="callback_data" style="primary" data="stockcatalog:0">＋ OTHER PRODUCTS / CATALOG</tg-button></tg-button-row>':''}<tg-button-row><tg-button type="callback_data" style="link" data="stock_menu">← BACK TO STOCK CENTER</tg-button></tg-button-row>`);}
+function stockInputProgressHtml(flow,title,extra=''){const rows=[['PRODUCT',flow.product],...(flow.spotifyDays||selectedStockPlan(flow)?[['PACKAGE',flow.spotifyDays?serviceDelivery.label(flow.spotifyDays):serviceDelivery.display(selectedStockPlan(flow))]]:[]),['EMAIL / ID',flow.email||'Not entered'],['PASSWORD',flow.password?'Entered':'Not entered'],['ORIGINAL EXPIRY',flow.originalExpiry?fmtDate(flow.originalExpiry):'Not entered'],['PRICE',flow.price??'Not selected']].map(([k,v])=>`<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('');return `<h2>📦 ADD STOCK · ${esc(title)}</h2><table bordered compact>${rows}</table>${extra}<tg-button-row><tg-button type="callback_data" style="danger" data="stock_cancel_flow">CANCEL</tg-button></tg-button-row>`;}
 async function showStockRichScreen(ctx,html,messageId=ctx.callbackQuery?.message?.message_id,chatId=ctx.callbackQuery?.message?.chat?.id||ctx.chat?.id){return editRichMessageOrSend({telegram:ctx.telegram,chatId,messageId,html});}
 
 async function updateStockFlowRich(ctx,flow,html){if(flow?.messageId){try{return await ctx.telegram.callApi('editMessageText',{chat_id:flow.chatId||ctx.chat.id,message_id:flow.messageId,rich_message:{html}});}catch(e){if(/message is not modified/i.test(e.message||''))return;console.error('Stock input Rich Message edit failed:',e.message);}}const sent=await ctx.telegram.callApi('sendRichMessage',{chat_id:flow?.chatId||ctx.chat.id,rich_message:{html}});if(flow){flow.messageId=sent.message_id;flow.chatId=sent.chat.id;stockFlows.set(ctx.from.id,flow);}return sent;}
 function productKeyboard(prefix) { return Markup.inlineKeyboard([
   [styledCallback("▸ Prime Video", `${prefix}:Prime`, "primary"),styledCallback("֎ Crunchyroll", `${prefix}:Crunchyroll`)],
   [styledCallback("[▷] YouTube", `${prefix}:YouTube`, "danger"),styledCallback("⚿ VPN", `${prefix}:VPN`, "success")],
-  ...(prefix==="stockprod"?[[styledCallback("＋ OTHER PRODUCTS / CATALOG","stockcatalog:0","primary")]]:[]),
+  ...(prefix==="stockprod"?[[styledCallback("ᯤ SPOTIFY","stockprod:Spotify","success")],[styledCallback("＋ OTHER PRODUCTS / CATALOG","stockcatalog:0","primary")]]:[]),
   [styledCallback("⬅️ BACK", "stock_menu", "primary")]
 ]); }
 async function saveStock(ctx, flow, price) {
+  if(flow.crConnect){
+    if(flow.connecting)return;
+    if(!stockSellingPrice.positive(price)||String(flow.originalExpiry||"")<dhakaToday())return ctx.reply("Enter a valid future expiry and positive selling price.");
+    flow.connecting=true;
+    try{await handleCrunchyrollText.startConnection(ctx,{email:flow.email,password:flow.password,originalExpiry:flow.originalExpiry,price,customPrice:flow.step==="customPrice"});stockFlows.delete(ctx.from.id);}
+    catch(e){flow.connecting=false;return ctx.reply("Connection could not start: "+e.message);}
+    return;
+  }
   if(topup.isTopup(flow.product)){stockFlows.delete(ctx.from.id);return ctx.reply("UID top-up cannot be saved as account stock. Use /topup.");}
-  if(flow.catalogRef){const p=catalogStock.resolve(catalogStock.stockProducts(data.products),flow.catalogRef);if(!p||p.name!==flow.product)return ctx.reply("Product changed or archived. Reopen /addstock.");if(!Number.isFinite(Number(price))||Number(price)<=0)return ctx.reply("Set a positive stock price using CUSTOM PRICE.");}
-  if(direct.vpn(flow.product,data)&&String(flow.originalExpiry||"")<dhakaToday())return ctx.reply("VPN stock expiry must be today or later.");
-  const selectedPlan=flow.catalogRef?catalogStock.resolve(catalogStock.stockProducts(data.products),flow.catalogRef):null;
+  let selectedPlan=selectedStockPlan(flow);
+  if((flow.catalogRef||flow.vpnPlanId)&&(!selectedPlan||selectedPlan.name!==flow.product))return ctx.reply("Package changed or archived. Reopen Add Stock.");
+  if(!stockSellingPrice.positive(price))return ctx.reply("Enter a positive selling price.");
+  if((direct.vpn(flow.product,data)||spotifyStock.isSpotify(flow.product))&&String(flow.originalExpiry||"")<dhakaToday())return ctx.reply("Account expiry must be today or later.");
+  const previousProducts=data.products,previousDefault=stockPrices[flow.product],previousSettings=data.settings.prices;
+  if(flow.spotifyDays&&!selectedPlan){
+    const existing=(data.products||[]).filter(p=>spotifyStock.isSpotify(p.name)&&Number(p.durationDays)===flow.spotifyDays&&!serviceDelivery.manual(p));
+    if(existing.length)return ctx.reply("This package already exists or is archived. Reopen Spotify and select its active package.");
+    const now=new Date().toISOString();
+    selectedPlan={id:crypto.randomUUID(),name:flow.product,category:"Music",package:serviceDelivery.label(flow.spotifyDays),durationDays:flow.spotifyDays,price:Number(price),fulfillmentType:"account",logo:"/assets/spotify.svg",active:true,createdAt:now,updatedAt:now};
+    const seed=seedStockCatalog().filter(p=>!(spotifyStock.isSpotify(p.name)&&Number(p.durationDays)===flow.spotifyDays));
+    data.products=[...seed,selectedPlan];
+  }
+  // The price entered in Add Stock is the base selling price for this package.
+  // Explicit reseller discounts remain separate. Never change unrelated plans.
+  if(selectedPlan){try{data.products=stockSellingPrice.updatePlan(data.products,selectedPlan,price);}catch(e){data.products=previousProducts;return ctx.reply(e.message);}}
+  else if(flow.step==="customPrice"){
+    const matching=(data.products||[]).filter(p=>p.active!==false&&!serviceDelivery.manual(p)&&domain.normalizeProductKey(p.name)===domain.normalizeProductKey(flow.product));
+    if(matching.length>1)return ctx.reply("Multiple packages found. Choose the exact package before changing its selling price.");
+    if(matching.length===1){selectedPlan=matching[0];data.products=stockSellingPrice.updatePlan(data.products,selectedPlan,price);}
+  }
   const stock = { id:`STK-${String(data.nextStockId++).padStart(4,"0")}`, product:flow.product, email:flow.email, password:flow.password,
     originalExpiry:flow.originalExpiry, price:Number(price), status:"Available", lifecycleStatus:"Active", cycle:1, profiles:[], purchaseCycles:[], reminderSent:{}, addedAt:new Date().toISOString(), updatedAt:new Date().toISOString() };
   if(selectedPlan&&Number.isSafeInteger(Number(selectedPlan.durationDays))&&Number(selectedPlan.durationDays)>0){stock.catalogProductId=String(selectedPlan.id||selectedPlan.name);stock.packageName=serviceDelivery.display(selectedPlan);stock.durationDays=Number(selectedPlan.durationDays);}
   // VPN is a whole-account or activation-code stock unit, not a shared profile.
   if(direct.vpn(flow.product,data)){stock.vpnUnit=true;stock.credentialType=flow.credentialType||"login";if(flow.activationCode)stock.activationCode=flow.activationCode;}
-  spotifyStock.ensureSlot(stock,data,dhakaToday());
-  stocks.push(stock); data.settings.prices = { ...stockPrices }; try{await saveData({strict:true});}catch(e){stocks.splice(stocks.indexOf(stock),1);return ctx.reply("Stock was not saved. Please retry.");} stockFlows.delete(ctx.from.id);await stockBecameAvailable();
-  const html=`<h2>✅ STOCK ADDED SUCCESSFULLY</h2><table bordered compact><tr><th>STOCK ID</th><td><code>${esc(stock.id)}</code></td></tr><tr><th>PRODUCT</th><td>${esc(stock.product)}</td></tr><tr><th>EMAIL / ID</th><td><code>${esc(stock.email)}</code></td></tr><tr><th>PASSWORD</th><td><code>${esc(stock.password)}</code></td></tr><tr><th>ACCOUNT EXPIRY</th><td>${fmtDate(stock.originalExpiry)}</td></tr><tr><th>PRICE</th><td>৳${stock.price}</td></tr></table><tg-button-row><tg-button type="callback_data" style="primary" data="stock_account:${esc(stock.id)}">VIEW STOCK ACCOUNT</tg-button><tg-button type="callback_data" style="primary" data="stock_menu">STOCK CENTER</tg-button></tg-button-row>`;
+  if(spotifyStock.isSpotify(stock.product)&&!spotifyStock.ensureSlot(stock,data,dhakaToday())){data.products=previousProducts;return ctx.reply("Spotify account already exists, is expired, or cannot be added safely. Check Stock Center.");}
+  if(!selectedPlan&&flow.step==="customPrice")stockPrices[flow.product]=Number(price);
+  stocks.push(stock); data.settings.prices = { ...stockPrices }; try{await saveData({strict:true});}catch(e){stocks.splice(stocks.indexOf(stock),1);data.products=previousProducts;if(previousDefault===undefined)delete stockPrices[flow.product];else stockPrices[flow.product]=previousDefault;data.settings.prices=previousSettings;return ctx.reply("Stock was not saved. Please retry.");} stockFlows.delete(ctx.from.id);await stockBecameAvailable();
+  const html=`<h2>✅ STOCK ADDED SUCCESSFULLY</h2><table bordered compact><tr><th>STOCK ID</th><td><code>${esc(stock.id)}</code></td></tr><tr><th>PRODUCT</th><td>${esc(stock.product)}</td></tr>${stock.packageName?`<tr><th>PACKAGE</th><td>${esc(stock.packageName)}</td></tr>`:""}${spotifyStock.isSpotify(stock.product)?'<tr><th>DELIVERY</th><td>Account only</td></tr>':""}<tr><th>EMAIL / ID</th><td><code>${esc(stock.email)}</code></td></tr><tr><th>PASSWORD</th><td><code>${esc(stock.password)}</code></td></tr><tr><th>ACCOUNT EXPIRY</th><td>${fmtDate(stock.originalExpiry)}</td></tr><tr><th>BASE SELLING PRICE</th><td>৳${stock.price}</td></tr></table><p>Reseller special rates remain unchanged.</p><tg-button-row><tg-button type="callback_data" style="primary" data="stock_account:${esc(stock.id)}">VIEW STOCK ACCOUNT</tg-button><tg-button type="callback_data" style="primary" data="stock_menu">STOCK CENTER</tg-button></tg-button-row>`;
   if(flow.chatId&&flow.messageId){try{return await bot.telegram.callApi('editMessageText',{chat_id:flow.chatId,message_id:flow.messageId,rich_message:{html}});}catch(e){console.error('Stock added Rich Message update failed:',e.message);}}
   return bot.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}}).catch(()=>ctx.reply(`✅ Stock ${stock.id} added successfully.`,stockMenu()));
 }
@@ -670,9 +710,17 @@ bot.action("stock_add", async ctx => { await ctx.answerCbQuery(); if (!await req
 bot.action("stock_set_price", async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; return showStockRichScreen(ctx,productKeyboardRichHtml('priceprod')); });
 bot.action("reminder_menu", async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; refreshAllStockLifecycle(); return showStockRichScreen(ctx, expiryReminderMenuHtml()); });
 bot.action("reminder_toggle_repeat", async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; data.settings ||= {}; data.settings.expiredRepeatReminderEnabled = data.settings.expiredRepeatReminderEnabled === false; await saveData(); return showStockRichScreen(ctx, expiryReminderMenuHtml()); });
-function startStockAddFlow(ctx,product,catalogRef){if(topup.isTopup(product))return ctx.reply("Free Fire is a UID Top-up service. Use /topup for package management.");const flow={mode:"add",step:"email",product,catalogRef,chatId:ctx.chat.id,messageId:ctx.callbackQuery.message?.message_id};stockFlows.set(ctx.from.id,flow);if(direct.vpn(product,data)){flow.step="vpnType";return ctx.reply("Choose VPN credential type. Stocked units require an actual expiry date.",{reply_markup:{inline_keyboard:[[{text:"LOGIN / PASSWORD",callback_data:"vs:type:login"},{text:"ACTIVATION CODE",callback_data:"vs:type:code"}]]}});}return updateStockFlowRich(ctx,flow,stockInputProgressHtml(flow,'EMAIL / ACCOUNT ID')).then(()=>ctx.reply(`📧 ${esc(product)} · Email / Account ID পাঠাও:`));}
+function startStockAddFlow(ctx,product,catalogRef,options={}){if(topup.isTopup(product))return ctx.reply("Free Fire is a UID Top-up service. Use /topup for package management.");const flow={mode:"add",step:"email",product,catalogRef,...options,chatId:ctx.chat.id,messageId:ctx.callbackQuery?.message?.message_id};stockFlows.set(ctx.from.id,flow);if(direct.vpn(product,data)){flow.step="vpnType";return ctx.reply("Choose VPN credential type. Stocked units require an actual expiry date.",{reply_markup:{inline_keyboard:[[{text:"LOGIN / PASSWORD",callback_data:"vs:type:login"},{text:"ACTIVATION CODE",callback_data:"vs:type:code"}]]}});}return updateStockFlowRich(ctx,flow,stockInputProgressHtml(flow,'EMAIL / ACCOUNT ID')).then(()=>ctx.reply(`📧 ${esc(product)} · Email / Account ID পাঠাও:`));}
 bot.action(/^vs:type:(login|code)$/,async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=="private"||!await requireAdmin(ctx))return;const f=stockFlows.get(ctx.from.id);if(!f||f.mode!=="add"||f.step!=="vpnType"||String(f.chatId)!==String(ctx.chat.id))return ctx.reply("Stock session expired. Reopen Add Stock and select the VPN package again.");f.credentialType=ctx.match[1];f.step=f.credentialType==="code"?"vpnCode":"email";return ctx.reply(f.step==="vpnCode"?"Send activation code.":"Send account ID / email.");});
-bot.action(/^stockprod:(.+)$/, async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; const product=ctx.match[1]; if(product==="VPN"&&vpnCatalog.hasBrandCatalog(data)) return showStockRichScreen(ctx,vpnStockBrandHtml()); return startStockAddFlow(ctx,product); });
+bot.action(/^stockprod:(.+)$/, async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; const product=ctx.match[1]; if(product==="VPN") return showStockRichScreen(ctx,vpnStockBrandHtml()); if(/crunchyroll/i.test(product))return showStockRichScreen(ctx,'<h2>֎ ADD CRUNCHYROLL STOCK</h2><p>Telegram থেকে Account Setup করো।</p><tg-button-row><tg-button type="callback_data" style="success" data="stockcr:connect">CONNECT &amp; VERIFY</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="stockcr:manual">MANUAL ADD</tg-button></tg-button-row><p><tg-button type="callback_data" style="link" data="stock_add">← BACK</tg-button></p>'); if(spotifyStock.isSpotify(product))return showStockRichScreen(ctx,spotifyStockPackageHtml()); return startStockAddFlow(ctx,product); });
+bot.action(/^stockcr:(connect|manual)$/,async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=="private"||!await requireAdmin(ctx))return;return startStockAddFlow(ctx,"Crunchyroll",null,{crConnect:ctx.match[1]==="connect"});});
+function spotifyStockPackageHtml(){
+ const plans=catalogStock.stockProducts(data.products).filter(p=>spotifyStock.isSpotify(p.name));
+ const rows=plans.map(p=>'<tg-button-row><tg-button type="callback_data" style="success" data="stockcatalogpick:'+catalogStock.token(p)+'">'+esc(serviceDelivery.display(p))+' · '+(Number(p.price)>0?'৳'+Number(p.price):'SET PRICE')+'</tg-button></tg-button-row>').join('');
+ const create=[30,60,90].filter(days=>!(data.products||[]).some(p=>spotifyStock.isSpotify(p.name)&&Number(p.durationDays)===days&&!serviceDelivery.manual(p))).map(days=>'<tg-button-row><tg-button type="callback_data" data="stockspotify:new:'+days+'">＋ '+serviceDelivery.label(days).toUpperCase()+'</tg-button></tg-button-row>').join('');
+ return '<h2>ᯤ SPOTIFY · ADD ACCOUNT</h2><blockquote>Account delivery only · No profile or PIN</blockquote><p>মেয়াদ অনুযায়ী প্যাকেজ বেছে নাও। নতুন প্যাকেজের দাম Stock Save করার সময় সেট হবে।</p>'+rows+create+'<tg-button-row><tg-button type="callback_data" style="link" data="stock_add">← BACK</tg-button></tg-button-row>';
+}
+bot.action(/^stockspotify:new:(30|60|90)$/,async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;const days=Number(ctx.match[1]);if((data.products||[]).some(p=>spotifyStock.isSpotify(p.name)&&Number(p.durationDays)===days&&!serviceDelivery.manual(p)))return showStockRichScreen(ctx,spotifyStockPackageHtml());return startStockAddFlow(ctx,spotifyStock.packageStockName(days),null,{spotifyDays:days});});
 function catalogStockPageHtml(number){
  const pg=catalogStock.page(catalogStock.stockProducts(data.products),number);
  const rows=pg.rows.map(p=>'<tg-button-row><tg-button type="callback_data" '+(productStyle(p.name)?'style="'+productStyle(p.name)+'" ':'')+'data="stockcatalogpick:'+catalogStock.token(p)+'">'+esc(productText(p.name))+' · '+esc(serviceDelivery.display(p))+'</tg-button></tg-button-row>').join('');
@@ -721,14 +769,16 @@ bot.action(/^vpn:b:([a-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!awai
 bot.action(/^vpn:t:([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const p=(data.products||[]).find(x=>String(x.id)===ctx.match[1]&&x.brandId);if(!p)return vpnEdit(ctx,vpnOverviewHtml());p.active=p.active===false;p.updatedAt=new Date().toISOString();await saveData();return vpnEdit(ctx,vpnBrandHtml(p.brandId)||vpnOverviewHtml());});
 bot.action(/^vpn:c:([a-z0-9-]+):(auto|green|blue|red|none)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;try{vpnCatalog.updateBrand(data,ctx.match[1],{color:ctx.match[2]});await saveData();}catch(e){return vpnEdit(ctx,vpnOverviewHtml());}return vpnEdit(ctx,vpnBrandHtml(ctx.match[1])||vpnOverviewHtml());});
 // Add Stock for VPN: brand -> package, then the normal ID / password flow with the package as the product.
-function vpnStockBrandHtml(){const entries=vpnCatalog.listBrands(data).filter(x=>x.packages.length),legacy=vpnCatalog.legacyPackages(data);const rows=entries.map(x=>`<tg-button-row><tg-button type="callback_data" ${x.style?`style="${x.style}" `:''}data="stockvpn:b:${esc(x.brand.id)}">🛡️ ${esc(x.brand.name)}</tg-button></tg-button-row>`).join('')+(legacy.length?'<tg-button-row><tg-button type="callback_data" data="stockvpn:other">🛡️ OTHER VPN (no brand)</tg-button></tg-button-row>':'');return `<h2>🛡️ ADD VPN STOCK</h2><p>Choose the VPN brand.</p>${rows}<tg-button-row><tg-button type="callback_data" style="link" data="stock_add">← BACK</tg-button></tg-button-row>`;}
-bot.action(/^stockvpn:b:([a-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const entry=vpnCatalog.listBrands(data).find(x=>x.brand.id===ctx.match[1]);if(!entry)return showStockRichScreen(ctx,vpnStockBrandHtml());const rows=entry.packages.map(p=>`<tg-button-row><tg-button type="callback_data" ${entry.style?`style="${entry.style}" `:''}data="stockvpn:p:${esc(p.id)}">${esc(p.package)} · ৳${Number(p.price||0)}</tg-button></tg-button-row>`).join('');return showStockRichScreen(ctx,`<h2>🛡️ ${esc(entry.brand.name)}</h2><p>Choose the package this ID and password belong to.</p>${rows}<tg-button-row><tg-button type="callback_data" style="link" data="stockvpn:menu">← VPN BRANDS</tg-button></tg-button-row>`);});
+function vpnStockBrandHtml(){const entries=vpnCatalog.listBrands(data),legacy=vpnCatalog.legacyPackages(data);const rows=entries.map(x=>`<tg-button-row><tg-button type="callback_data" ${x.style?`style="${x.style}" `:''}data="stockvpn:b:${esc(x.brand.id)}">🛡️ ${esc(x.brand.name)}</tg-button></tg-button-row>`).join('')+(legacy.length?'<tg-button-row><tg-button type="callback_data" data="stockvpn:other">🛡️ OTHER VPN (no brand)</tg-button></tg-button-row>':'');return `<h2>🛡️ ADD VPN STOCK</h2><p>Choose the VPN brand, or create one here.</p>${rows}<tg-button-row><tg-button type="callback_data" style="success" data="stockvpn:newbrand">＋ ADD BRAND</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="link" data="stock_add">← BACK</tg-button></tg-button-row>`;}
+bot.action(/^stockvpn:b:([a-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const entry=vpnCatalog.listBrands(data).find(x=>x.brand.id===ctx.match[1]);if(!entry)return showStockRichScreen(ctx,vpnStockBrandHtml());const rows=entry.packages.map(p=>`<tg-button-row><tg-button type="callback_data" ${entry.style?`style="${entry.style}" `:''}data="stockvpn:p:${esc(p.id)}">${esc(p.package)} · ৳${Number(p.price||0)}</tg-button></tg-button-row>`).join('');return showStockRichScreen(ctx,`<h2>🛡️ ${esc(entry.brand.name)}</h2><p>Choose the package this ID and password belong to.</p>${rows}<tg-button-row><tg-button type="callback_data" style="success" data="stockvpn:newpackage:${esc(entry.brand.id)}">＋ ADD PACKAGE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="link" data="stockvpn:menu">← VPN BRANDS</tg-button></tg-button-row>`);});
 bot.action('stockvpn:menu',async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;return showStockRichScreen(ctx,vpnStockBrandHtml());});
 bot.action('stockvpn:other',async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;return startStockAddFlow(ctx,'VPN');});
-bot.action(/^stockvpn:p:([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const p=(data.products||[]).find(x=>String(x.id)===ctx.match[1]&&x.brandId);if(!p)return showStockRichScreen(ctx,vpnStockBrandHtml());return startStockAddFlow(ctx,p.name);});
+bot.action(/^stockvpn:p:([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const p=(data.products||[]).find(x=>String(x.id)===ctx.match[1]&&x.brandId);if(!p||p.active===false||!vpnCatalog.listBrands(data).some(b=>b.brand.id===p.brandId))return showStockRichScreen(ctx,vpnStockBrandHtml());return startStockAddFlow(ctx,p.name,null,{vpnPlanId:String(p.id)});});
 
+bot.action('stockvpn:newbrand',async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;const f={mode:'vpnCatalogAdd',step:'brand',chatId:ctx.chat.id,messageId:ctx.callbackQuery?.message?.message_id};stockFlows.set(ctx.from.id,f);return ctx.reply('VPN Brand-এর নাম লিখো। যেমন: NordVPN বা Surfshark। /cancel দিয়ে বাতিল করতে পারো।');});
+bot.action(/^stockvpn:newpackage:([a-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;if(!vpnCatalog.findBrand(data,ctx.match[1]))return showStockRichScreen(ctx,vpnStockBrandHtml());stockFlows.set(ctx.from.id,{mode:'vpnCatalogAdd',step:'days',brandId:ctx.match[1],chatId:ctx.chat.id,messageId:ctx.callbackQuery?.message?.message_id});return ctx.reply('Package-এর মেয়াদ লিখো। যেমন: 30 বা 90 (days)।');});
 bot.action(/^priceprod:(.+)$/, async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; const product=ctx.match[1],flow={mode:"setprice",product,chatId:ctx.chat.id,messageId:ctx.callbackQuery.message?.message_id}; stockFlows.set(ctx.from.id,flow); await updateStockFlowRich(ctx,flow,`<h2>💰 UPDATE DEFAULT PRICE</h2><table bordered compact><tr><th>PRODUCT</th><td>${esc(product)}</td></tr><tr><th>CURRENT PRICE</th><td>৳${Number(stockPrices[product]||0)}</td></tr></table><p>Send the new default price in the chat.</p><tg-button-row><tg-button type="callback_data" style="danger" data="stock_cancel_flow">CANCEL</tg-button></tg-button-row>`); return ctx.reply(`💰 ${esc(product)}-এর বর্তমান দাম ৳${stockPrices[product] || 0}। নতুন দাম পাঠাও:`); });
-bot.action(/^stockprice:(default|custom)$/, async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; const flow=stockFlows.get(ctx.from.id); if(!flow||flow.mode!=="add"||flow.step!=="priceChoice") return ctx.reply("এই ধাপটি শেষ হয়েছে। আবার /addstock দাও।"); if(ctx.match[1]==="default") return saveStock(ctx,flow,stockDefaultPrice(flow.product)); flow.step="customPrice"; stockFlows.set(ctx.from.id,flow); await updateStockFlowRich(ctx,flow,stockInputProgressHtml(flow,'CUSTOM PRICE','<p>Send a custom price for this Stock Account.</p>')); return ctx.reply("এই Stock-এর Custom Price পাঠাও:"); });
+bot.action(/^stockprice:(default|custom)$/, async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; const flow=stockFlows.get(ctx.from.id); if(!flow||flow.mode!=="add"||flow.step!=="priceChoice") return ctx.reply("এই ধাপটি শেষ হয়েছে। আবার /addstock দাও।"); if(ctx.match[1]==="default") return saveStock(ctx,flow,stockFlowPrice(flow)); flow.step="customPrice"; stockFlows.set(ctx.from.id,flow); await updateStockFlowRich(ctx,flow,stockInputProgressHtml(flow,'SELLING PRICE','<p>এই Package-এর নতুন সাধারণ বিক্রয়মূল্য লিখো। Reseller Special Rate অপরিবর্তিত থাকবে।</p>')); return ctx.reply("এই Stock-এর Custom Price পাঠাও:"); });
 function stockPurchaseCycleRecord(stock,create=true){return stockPurchaseCycles.currentCycleRecord(stock,{create});}
 function stockPurchaseCycleChain(stock){return stockPurchaseCycles.cycleChain(stocks,stock);}
 function stockPurchaseCycleHtml(stock){
@@ -1062,7 +1112,35 @@ bot.on("text", async (ctx, next) => {
   if (!await requireAdmin(ctx)) { stockFlows.delete(ctx.from.id); return; }
   const input = String(ctx.message.text || "").trim();
   if (input.startsWith("/")) return next();
-  if (flow.mode === 'crunchyrollReplace') return handleCrunchyrollText(ctx, stocks.find(s => s.id === flow.stockId), input);
+  if(flow.mode==='vpnCatalogAdd'){
+    if(ctx.chat?.type!=='private'||String(flow.chatId)!==String(ctx.chat.id))return next();
+    if(flow.step==='brand'){
+      const existing=vpnCatalog.findBrand(data,input);
+      if(existing){flow.brandId=existing.id;flow.step='days';return ctx.reply('Brand পাওয়া গেছে। Package-এর মেয়াদ লিখো (যেমন 30)।');}
+      // Keep new brand in draft until its package and price are valid.
+      if(!input||input.length>40||/[|·]/.test(input))return ctx.reply('সঠিক Brand Name লিখো (সর্বোচ্চ 40 characters)।');
+      flow.brandName=input;flow.step='days';return ctx.reply('Package-এর মেয়াদ লিখো (যেমন 30 বা 90 days)।');
+    }
+    if(flow.step==='days'){try{flow.days=serviceDelivery.days(input);}catch(e){return ctx.reply(e.message);}flow.step='price';return ctx.reply('এই '+serviceDelivery.label(flow.days)+' Package-এর বিক্রয় মূল্য লিখো (টাকা)।');}
+    if(flow.step==='price'){
+      const price=Number(input.replace(/[,৳\s]/g,''));if(!Number.isFinite(price)||price<=0||price>1000000)return ctx.reply('সঠিক দাম লিখো।');
+      if(flow.submitting)return;flow.submitting=true;
+      const previousProducts=data.products,previousBrands=data.vpnBrands;
+      let p;
+      try{
+        const draft={...data,products:[...seedStockCatalog()],vpnBrands:(data.vpnBrands||[]).map(b=>({...b}))};
+        const brand=flow.brandId?vpnCatalog.findBrand(draft,flow.brandId):vpnCatalog.findBrand(draft,flow.brandName)||vpnCatalog.addBrand(draft,{name:flow.brandName,color:'auto'});
+        if(!brand)throw Error('Brand not found.');
+        p=vpnCatalog.addPackage(draft,{brandId:brand.id,label:serviceDelivery.label(flow.days),days:flow.days,price});
+        data.products=draft.products;data.vpnBrands=draft.vpnBrands;
+        await saveData({strict:true});
+      }catch(e){data.products=previousProducts;data.vpnBrands=previousBrands;flow.submitting=false;return ctx.reply('Package not saved: '+e.message);}
+      stockFlows.delete(ctx.from.id);
+      await ctx.reply('✅ '+p.brand+' · '+p.package+' · ৳'+p.price+' saved. Now add the account.');
+      return startStockAddFlow(ctx,p.name,null,{vpnPlanId:String(p.id)});
+    }
+  }
+  if (flow.mode === 'crunchyrollReplace'||flow.mode==='crConnectPin') return handleCrunchyrollText(ctx, stocks.find(s => s.id === flow.stockId), input);
 
 
   if(flow.mode==="linkCustomer"){
@@ -1133,8 +1211,8 @@ bot.on("text", async (ctx, next) => {
   if (flow.step === "expiry") {
     const d=parseDateInput(input); if(!d) return ctx.reply("❌ তারিখটি 4.11 / 4-11 / 4/11 ফরম্যাটে দাও:");
     flow.originalExpiry=d; flow.step="priceChoice"; stockFlows.set(ctx.from.id,flow);
-    const price=stockDefaultPrice(flow.product);
-    const html=`<h2>💰 PRICE CONFIRMATION</h2><table bordered compact><tr><th>PRODUCT</th><td>${esc(flow.product)}</td></tr><tr><th>ACCOUNT EXPIRY</th><td>${fmtDate(d)}</td></tr><tr><th>DEFAULT PRICE</th><td>৳${price}</td></tr></table><p>Choose Default Price or enter a Custom Price.</p><tg-button-row><tg-button type="callback_data" style="success" data="stockprice:default">USE DEFAULT · ৳${price}</tg-button><tg-button type="callback_data" style="primary" data="stockprice:custom">CUSTOM PRICE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="stock_cancel_flow">CANCEL</tg-button></tg-button-row>`;
+    const price=stockFlowPrice(flow);
+    const html=`<h2>💰 PRICE CONFIRMATION</h2><table bordered compact><tr><th>PRODUCT</th><td>${esc(flow.product)}</td></tr><tr><th>ACCOUNT EXPIRY</th><td>${fmtDate(d)}</td></tr><tr><th>SELLING PRICE</th><td>${price>0?`৳${price}`:"Not set"}</td></tr></table><p>আগের দাম ব্যবহার করো অথবা নতুন সাধারণ বিক্রয়মূল্য সেট করো।</p><tg-button-row>${price>0?`<tg-button type="callback_data" style="success" data="stockprice:default">USE DEFAULT · ৳${price}</tg-button>`:""}<tg-button type="callback_data" style="primary" data="stockprice:custom">${price>0?"CHANGE SELLING PRICE":"SET SELLING PRICE"}</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="stock_cancel_flow">CANCEL</tg-button></tg-button-row>`;
     return updateStockFlowRich(ctx,flow,html);
   }
   if (flow.step === "customPrice") {
@@ -1242,9 +1320,24 @@ app.use((req,res,next)=>{
  return next();
 });
 app.use("/api/reseller",(req,res,next)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});if(!ADMIN_IDS.has(String(u.id))&&!resellerAccess.enabled(data.resellers?.[String(u.id)]))return res.status(403).json({ok:false,error:"Reseller access disabled"});return next();}); app.use(express.static(path.join(__dirname,"Public"))); app.use("/assets",express.static(path.join(__dirname,"assets")));
+async function commitConnectedCrunchyroll(draft,primary,pin,customPrice){
+  if(stocks.some(s=>crunchyrollStock.isCrunchyrollStock(s)&&String(s.email).trim().toLowerCase()===String(draft.email).trim().toLowerCase())||stocks.some(s=>s.id===draft.id))throw Error("Account or stock ID already exists.");
+  if(String(draft.originalExpiry)<dhakaToday()||!stockSellingPrice.positive(draft.price)||!primary?.primary||!/^\/profiles\/manage\/[\w-]{1,128}$/.test(primary.route))throw Error("Invalid or expired verified account.");
+  const now=new Date().toISOString(),previousProducts=data.products,previousPrice=stockPrices.Crunchyroll,previousSettings=data.settings.prices;
+  const matching=(data.products||[]).filter(p=>p.active!==false&&!serviceDelivery.manual(p)&&domain.normalizeProductKey(p.name)==="crunchyroll");
+  if(customPrice&&matching.length>1)throw Error("Multiple Crunchyroll packages found. Use Manual Add or resolve the exact package price first.");
+  const selected=matching.length===1?matching[0]:null;
+  const stock={id:draft.id,product:draft.product,email:draft.email,password:draft.password,originalExpiry:draft.originalExpiry,price:draft.price,status:"Available",lifecycleStatus:"Active",cycle:1,profiles:[{id:draft.id+"-P-"+crypto.randomUUID().replace(/-/g,"").slice(0,12),profile:primary.name,pin,primary:true,active:true,status:"Available",crProfileRoute:primary.route,crIdentityEmail:String(draft.email).trim().toLowerCase(),createdAt:now,telegramMessages:[]}],purchaseCycles:[],reminderSent:{},addedAt:now,updatedAt:now};
+  if(selected&&Number(selected.durationDays)>0){stock.catalogProductId=String(selected.id||selected.name);stock.packageName=serviceDelivery.display(selected);stock.durationDays=Number(selected.durationDays);}
+  if(customPrice){if(selected)data.products=stockSellingPrice.updatePlan(data.products,selected,draft.price);else stockPrices.Crunchyroll=draft.price;}
+  stocks.push(stock);data.settings.prices={...stockPrices};
+  try{await saveData({strict:true});}
+  catch(e){stocks.splice(stocks.indexOf(stock),1);data.products=previousProducts;if(previousPrice===undefined)delete stockPrices.Crunchyroll;else stockPrices.Crunchyroll=previousPrice;data.settings.prices=previousSettings;throw e;}
+  return stock;
+}
 const handleCrunchyrollText = crunchyrollStock.mount({
   bot, app, data, stocks, flow: stockFlows, requireAdmin, adminIds: ADMIN_IDS,
-  save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages
+  save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages, commitConnection:commitConnectedCrunchyroll
 });
 const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
   app, bot, data, requireAdmin, save: () => saveData({ strict: true }),
@@ -1361,7 +1454,7 @@ function portalCatalog(){
     const rows=configured.filter(p=>!topup.isTopup(p.name)).map(p=>({id:String(p.id||p.name),name:p.name,category:p.category||"Other",package:catalogStock.shopKey(p)<0?serviceDelivery.display(p):(p.package||p.duration||"Standard"),durationDays:Number(p.durationDays||0),price:Number(p.price||0),description:p.description||"",logo:p.logo||"",fulfillmentType:p.fulfillmentType||'account',...(p.brandId?{brandId:p.brandId}:{}),active:true}));
     // The specialized package manager owns availability. Legacy stock-style product rows do not hide active UID packages.
     const ff=topup.storefrontProduct(data);if(ff)rows.push(ff);
-    return rows.map(serviceDelivery.customerProduct);
+    return require("./lib/spotify-reseller-catalog").catalogue(rows,data.products,stockPrices,stocks,dhakaToday()).map(serviceDelivery.customerProduct);
   }
   const defaults=[
     ["YouTube Premium","Entertainment","1 Month",30,"YouTube","/assets/youtube-premium.png","Premium ad-free video experience"],
@@ -1374,7 +1467,7 @@ function portalCatalog(){
     ["Spotify","Music","1 Month",30,"Spotify","/assets/spotify.svg","Music streaming subscription"]
   ];
   const rows=defaults.map(([name,category,pkg,durationDays,key,logo,description])=>({id:key.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name,category,package:pkg,durationDays,price:direct.netflix(name)?150:Number(stockPrices[name]||stockPrices[key]||0),logo,description,active:true}));
-  const ff=topup.storefrontProduct(data);if(ff)rows.push(ff);return rows.map(serviceDelivery.customerProduct);
+  const ff=topup.storefrontProduct(data);if(ff)rows.push(ff);return require("./lib/spotify-reseller-catalog").catalogue(rows,data.products,stockPrices,stocks,dhakaToday()).map(serviceDelivery.customerProduct);
 }
 app.get('/api/portal/settings',(_req,res)=>res.json({ok:true,settings:portalSettings()}));
 app.get('/api/catalog',(req,res)=>{const u=webUser(req);res.set('Cache-Control','no-store');const items=portalCatalog().filter(p=>u?.role!=='reseller'||(!topup.isTopup(p.name)&&serviceDelivery.resellerAllowed(p)));const topupGroups=u?.role==='customer'?topup.customerGroups(data):[];if(u?.role==='customer')console.info('CUSTOMER_SHOP_CATALOG',JSON.stringify({products:items.length,topupPackages:topupGroups.reduce((n,g)=>n+g.items.length,0),ui:'topup-4'}));return res.json({ok:true,items,topupGroups,uiRevision:'topup-4'});});
@@ -1382,13 +1475,16 @@ app.get('/api/admin/portal-settings',(req,res)=>{if(!adminAuth(req,res))return;r
 app.put('/api/admin/portal-settings',async(req,res)=>{if(!adminAuth(req,res))return;try{const b=req.body||{},current=portalSettings();const next={...current};for(const k of ['brandName','tagline'])if(b[k]!==undefined){const v=String(b[k]).trim();if(!v||v.length>(k==='brandName'?48:100))throw Error(`${k} is required and too long`);next[k]=v;}if(b.accent!==undefined){if(!/^#[0-9a-fA-F]{6}$/.test(String(b.accent)))throw Error('Accent must be a six-digit HEX colour');next.accent=String(b.accent);}if(b.font!==undefined){if(!['Inter','Manrope','DM Sans','Roboto','Nunito Sans'].includes(b.font))throw Error('Unsupported font');next.font=b.font;}if(b.buttonStyle!==undefined){if(!['rounded','pill','square'].includes(b.buttonStyle))throw Error('Invalid button style');next.buttonStyle=b.buttonStyle;}if(b.layout!==undefined){if(!['comfortable','compact'].includes(b.layout))throw Error('Invalid layout density');next.layout=b.layout;}if(b.logo!==undefined){const logo=String(b.logo);if(logo.length>650000||!(logo===''||/^\/(?:eh-logo\.png|assets\/[a-z0-9._-]+\.(?:png|svg))$/i.test(logo)||/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(logo)))throw Error('Logo must be a bundled image or PNG/JPG/WEBP image under 450KB');next.logo=logo;}data.settings.portal=next;await saveData();res.json({ok:true,settings:next});}catch(e){res.status(400).json({ok:false,error:e.message});}});
 app.get('/api/admin/products',(req,res)=>{if(!adminAuth(req,res))return;res.json({ok:true,items:(data.products||[]).map(p=>({...p}))});});
 app.get('/api/admin/vpn-brands',(req,res)=>{if(!adminAuth(req,res))return;res.json({ok:true,items:vpnCatalog.listBrands(data,{activeOnly:false}).map(x=>({...x.brand,resolvedColor:vpnCatalog.resolveColor(x.brand.color,x.brand.name),packages:x.packages.length}))});});
-app.post('/api/admin/vpn-brands',async(req,res)=>{if(!adminAuth(req,res))return;try{const item=vpnCatalog.addBrand(data,{name:req.body?.name,color:req.body?.color});await saveData();res.status(201).json({ok:true,item});}catch(e){res.status(400).json({ok:false,error:e.message});}});
-app.patch('/api/admin/vpn-brands/:id',async(req,res)=>{if(!adminAuth(req,res))return;try{const item=vpnCatalog.updateBrand(data,req.params.id,{color:req.body?.color,active:req.body?.active});await saveData();res.json({ok:true,item});}catch(e){res.status(e.message==='Brand not found'?404:400).json({ok:false,error:e.message});}});
-app.post('/api/admin/vpn-packages',async(req,res)=>{if(!adminAuth(req,res))return;try{const item=vpnCatalog.addPackage(data,{brandId:req.body?.brandId,label:req.body?.label,days:req.body?.days,price:req.body?.price});await saveData();res.status(201).json({ok:true,item});}catch(e){res.status(400).json({ok:false,error:e.message});}});
-app.post('/api/admin/products/seed-defaults',async(req,res)=>{if(!adminAuth(req,res))return;if((data.products||[]).length)return res.status(409).json({ok:false,error:'Product catalogue already contains entries'});data.products=portalCatalog().map(p=>({...p,id:crypto.randomUUID(),createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}));await saveData();res.status(201).json({ok:true,items:data.products});});
-app.post('/api/admin/products',async(req,res)=>{if(!adminAuth(req,res))return;try{const b=req.body||{},name=String(b.name||'').trim(),price=Number(b.price),logo=String(b.logo||'');if(logo&&!/^\/(?:eh-logo\.png|assets\/[a-z0-9._-]+\.(?:png|svg))$/i.test(logo))throw Error('Choose a bundled product logo');if(!name||name.length>80)throw Error('Product name is required (max 80 characters)');if(!Number.isFinite(price)||price<0)throw Error('Enter a valid product price');if((data.products||[]).some(p=>String(p.name||'').toLowerCase()===name.toLowerCase()))throw Error('A product with this name already exists');const fulfillmentType=serviceDelivery.type(b.fulfillmentType);if((catalogStock.shopKey({name,category:b.category})>=0||topup.isTopup(name))&&fulfillmentType!=='account')throw Error('Use the specialized product menu.');const item={id:crypto.randomUUID(),name,category:String(b.category||'Other').slice(0,48),package:String(b.package||'Standard').slice(0,48),durationDays:Math.max(0,Math.min(3650,Number(b.durationDays)||0)),fulfillmentType,price,description:String(b.description||'').slice(0,240),logo,active:b.active!==false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};data.products||=[];data.products.push(item);await saveData();await notifyProductRequests();res.status(201).json({ok:true,item});}catch(e){res.status(400).json({ok:false,error:e.message});}});
-app.patch('/api/admin/products/:id',async(req,res)=>{if(!adminAuth(req,res))return;const p=(data.products||[]).find(x=>String(x.id)===req.params.id);if(!p)return res.status(404).json({ok:false,error:'Product not found'});try{const b=req.body||{};if(b.fulfillmentType!==undefined){const type=serviceDelivery.type(b.fulfillmentType);if((catalogStock.shopKey({...p,...b})>=0||topup.isTopup(b.name||p.name))&&type!=='account')throw Error('Use the specialized product menu.');}if(b.name!==undefined){const name=String(b.name).trim();if(!name||name.length>80)throw Error('Invalid product name');if((data.products||[]).some(x=>x!==p&&String(x.name||'').toLowerCase()===name.toLowerCase()))throw Error('Product name already exists');p.name=name;}for(const k of ['category','package','description','logo'])if(b[k]!==undefined){const value=String(b[k]);if(k==='logo'&&value&&!/^\/(?:eh-logo\.png|assets\/[a-z0-9._-]+\.(?:png|svg))$/i.test(value))throw Error('Choose a bundled product logo');p[k]=value.slice(0,k==='description'?240:100);}if(b.price!==undefined){const price=Number(b.price);if(!Number.isFinite(price)||price<0)throw Error('Invalid price');p.price=price;}if(b.durationDays!==undefined)p.durationDays=Math.max(0,Math.min(3650,Number(b.durationDays)||0));if(b.fulfillmentType!==undefined)p.fulfillmentType=serviceDelivery.type(b.fulfillmentType);if(b.active!==undefined)p.active=Boolean(b.active);p.updatedAt=new Date().toISOString();await saveData();res.json({ok:true,item:p});}catch(e){res.status(400).json({ok:false,error:e.message});}});
-app.delete('/api/admin/products/:id',async(req,res)=>{if(!adminAuth(req,res))return;const p=(data.products||[]).find(x=>String(x.id)===req.params.id);if(!p)return res.status(404).json({ok:false,error:'Product not found'});p.active=false;p.archivedAt=new Date().toISOString();await saveData();res.json({ok:true,archived:true,item:p});});
+// Product administration is Telegram-only. Keep read routes and the shared
+// catalogue for existing orders, shop displays and reseller price management.
+function catalogueWritesDisabled(req,res){if(!adminAuth(req,res))return;return res.status(410).json({ok:false,error:'Manage products and VPN packages from Telegram Stock Center.'});}
+app.post('/api/admin/vpn-brands',catalogueWritesDisabled);
+app.patch('/api/admin/vpn-brands/:id',catalogueWritesDisabled);
+app.post('/api/admin/vpn-packages',catalogueWritesDisabled);
+app.post('/api/admin/products/seed-defaults',catalogueWritesDisabled);
+app.post('/api/admin/products',catalogueWritesDisabled);
+app.patch('/api/admin/products/:id',catalogueWritesDisabled);
+app.delete('/api/admin/products/:id',catalogueWritesDisabled);
 
 
 // Routes below are registered only after the Express app is initialized.
@@ -2107,7 +2203,9 @@ async function runUnpaidCheckoutExpiry(){
 async function startApplication() {
   await connectMongoAndLoad();
   const spotifyBackfill=stocks.filter(st=>spotifyStock.ensureSlot(st,data,dhakaToday()));
-  if(spotifyBackfill.length){await saveData({strict:true});console.info("SPOTIFY_ACCOUNT_SLOTS_CREATED",spotifyBackfill.length);}
+  const priceRepair=stockSellingPrice.reconcileSpotify(data.products||[],stocks,dhakaToday());
+  if(priceRepair.count)data.products=priceRepair.rows;
+  if(spotifyBackfill.length||priceRepair.count){await saveData({strict:true});console.info("SPOTIFY_ACCOUNT_SLOTS_CREATED",spotifyBackfill.length,"SPOTIFY_PACKAGE_PRICE_RECONCILED",priceRepair.count);}
   await require('./lib/sandbox-restock-repair').run(data,{today:dhakaToday,save:saveData,removeMessage:r=>bot.telegram.deleteMessage(Number(r.chatId),Number(r.messageId)),syncOrder:syncOrderTelegramMessages,log:outcomes=>console.info('SANDBOX_RESTOCK_REPAIR',JSON.stringify(outcomes))}).catch(e=>console.error('Sandbox restock repair failed:',e.message));
   await require('./lib/sandbox-restock-repair').runLegacy(data,{today:dhakaToday,save:saveData,removeMessage:r=>bot.telegram.deleteMessage(Number(r.chatId),Number(r.messageId)),syncOrder:syncOrderTelegramMessages,syncStock:syncStockTelegramMessages,log:outcomes=>console.info('LEGACY_SANDBOX_RESTOCK_20261207',JSON.stringify(outcomes))}).catch(e=>console.error('Legacy incident restock failed:',e.message));
   // Verify saved recovery records against current persisted profile and ledger state (no credentials).

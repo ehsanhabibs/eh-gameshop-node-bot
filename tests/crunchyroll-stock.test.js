@@ -683,3 +683,38 @@ test('verified primary rename import produces a sale-ready unassigned stock prof
  assert.equal(imported.crProfileRoute,'/profiles/manage/verified-primary-id');assert.equal(imported.crIdentityEmail,account.email.toLowerCase());
  assert.equal(require('../lib/domain').isAvailableProfile(imported),true);
 });
+
+test('Telegram connection draft requires active membership, complete profile snapshot and owner confirmation before save',async()=>{
+ const crypto=require('node:crypto'),token='connection-test-token-not-production-123',bridge='connection-test-bridge-not-production-123';
+ const previousToken=process.env.CRUNCHYROLL_WORKER_TOKEN,previousBridge=process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+ process.env.CRUNCHYROLL_WORKER_TOKEN=token;process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=bridge;
+ try{
+  const actions=new Map(),routes=new Map(),flow=new Map(),stocks=[],data={nextStockId:1},messages=[];let commits=0;
+  const record=async(...args)=>{messages.push(args);return {message_id:messages.length};};
+  const handle=mount({bot:{command(){},action:(k,h)=>actions.set(k,h),telegram:{sendMessage:record,editMessageText:record}},app:{post:(k,...f)=>routes.set(k,f)},data,stocks,flow,save:async()=>{},requireAdmin:async()=>true,syncStock:async()=>{},commitConnection:async(draft,primary,pin)=>{commits++;const saved={...draft,profiles:[{profile:primary.name,pin,primary:true}]};stocks.push(saved);return saved;}});
+  const ctx={from:{id:1},chat:{id:1,type:'private'},reply:record,answerCbQuery:async()=>{},callbackQuery:{message:{message_id:1}}};
+  const action=async(value,actor=ctx)=>{const [pattern,fn]=[...actions].find(([k])=>k instanceof RegExp&&k.test(value));actor.match=value.match(pattern);return fn(actor);};
+  const email='draft@example.test',id='STK-0001',identity=Buffer.from(id+':'+email).toString('base64url'),key='cr1.'+identity+'.'+crypto.createHmac('sha256',token).update('cr-worker-v1:'+identity).digest('base64url');
+  const call=async(name,body)=>{const [auth,fn]=routes.get('/api/cr-worker/'+name);const req={body,get:h=>h==='Authorization'?'Bearer '+key:bridge};const out={};const res={set(){},json(v){out.body=v;return res;},sendStatus(v){out.code=v;return res;}};let next=false;await auth(req,res,()=>next=true);if(next)await fn(req,res);return out;};
+  await handle.startConnection(ctx,{email,password:'fixture-password',originalExpiry:'2099-12-31',price:130});
+  assert.equal(stocks.length,0);assert.equal(commits,0);
+  assert.equal((await call('session-login',{email:'different@example.test'})).code,404);
+  assert.equal((await call('session-login',{email})).body.password,'fixture-password');
+  await action('crconnect:import:'+id);assert.equal(flow.has(1),false);
+  let check=(await call('membership-claim',{email})).body.check;
+  assert.equal(check.kind,'membership');
+  await call('membership-result',{...check,status:'Inactive'});
+  assert.equal(commits,0);
+  await action('crconnect:retry:'+id);
+  check=(await call('membership-claim',{email})).body.check;
+  await call('membership-result',{...check,status:'Active'});
+  let scan=(await call('membership-claim',{email})).body.check;assert.equal(scan.kind,'profile-sync');
+  await call('membership-result',{...scan,email,profiles:[{name:'Mother',primary:true,route:'/profiles/manage/primary'}]});
+  assert.equal(stocks.length,0);
+  await action('crconnect:import:'+id,{...ctx,from:{id:2}});assert.equal(flow.has(2),false);
+  await action('crconnect:import:'+id);assert.equal(flow.get(1).mode,'crConnectPin');
+  await handle(ctx,null,'wrong');assert.equal(commits,0);
+  await handle(ctx,null,'NONE');assert.equal(commits,1);assert.equal(stocks[0].profiles[0].profile,'Mother');
+  await action('crconnect:import:'+id);assert.equal(commits,1);
+ }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
+});

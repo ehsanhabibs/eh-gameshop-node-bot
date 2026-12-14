@@ -43,7 +43,7 @@ test('catalog actions are connected to stock save, price validation and reseller
  assert.ok(index.includes('catalogStock.stockProducts(data.products)'));
  assert.ok(index.includes('return startStockAddFlow(ctx,p.name,ctx.match[1])'));
  assert.ok(index.includes("bot.command('addproduct'"));
- assert.ok(index.includes('if(flow.catalogRef)'));
+ assert.ok(index.includes('if((flow.catalogRef||flow.vpnPlanId)&&(!selectedPlan||selectedPlan.name!==flow.product))'));
  assert.ok(reseller.includes('rs:extrapick:'));
  assert.ok(reseller.includes('catalogStock.extraProducts(getCatalog())'));
  assert.ok(reseller.includes('quotedUnit:f.quotedUnit'));

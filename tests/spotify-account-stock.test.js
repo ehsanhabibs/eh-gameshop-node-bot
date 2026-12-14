@@ -29,3 +29,33 @@ test("Spotify credential delivery and copy action exclude profile and PIN",()=>{
  assert.match(h,/EMAIL \/ ID/);assert.match(h,/sample&amp;pass/);assert.match(h,/type="copy_text"/);assert.doesNotMatch(h,/PROFILE|PIN/i);
  assert.equal(spotify.isSpotify("Spotify Premium"),true);assert.equal(spotify.isSpotify("Crunchyroll"),false);
 });
+
+test("new Spotify 2 and 3 month plans are distinct pricing keys and still whole accounts",()=>{
+ const catalogue=require("../lib/spotify-reseller-catalog"),{tierPrice}=require("../reseller-system");
+ const short=spotify.packageStockName(30),long=spotify.packageStockName(90);
+ assert.equal(short,"Spotify");assert.equal(long,"Spotify · 3 Months");assert.notEqual(short,long);
+ assert.equal(spotify.isSpotify(long),true);assert.equal(spotify.isSpotify(spotify.packageStockName(60)),true);
+ assert.throws(()=>spotify.packageStockName(120));
+ const s=stock({product:long,originalExpiry:"2027-04-01",durationDays:90,price:250});
+ assert.equal(spotify.ensureSlot(s,{stocks:[],orders:[]},today),true);
+ assert.equal(s.profiles.length,1);assert.equal(s.profiles[0].accountOnly,true);
+ assert.equal(domain.stockPlanMatches(s,{product:long,durationDays:90},today),true);
+ assert.equal(domain.stockPlanMatches(s,{product:long,durationDays:30},today),false);
+ const reseller={specialPrices:{Spotify:90}};
+ assert.equal(tierPrice(reseller,long,250),250);
+ const rows=catalogue.catalogue([{id:"spotify-90",name:long,durationDays:90,price:250,active:true,fulfillmentType:"account"}],[],{},[s],today);
+ assert.equal(rows[0].price,250);
+});
+test("Telegram stock wizard opens Spotify package selection and VPN creation without commands, customer catalogue shares Spotify pricing",()=>{
+ const fs=require("node:fs"),path=require("node:path"),source=fs.readFileSync(path.join(__dirname,"../index.js"),"utf8"),portal=fs.readFileSync(path.join(__dirname,"../Public/portal.html"),"utf8");
+ assert.match(source,/stockprod:Spotify/);
+ assert.match(source,/function spotifyStockPackageHtml\(\)/);
+ assert.match(source,/stockspotify:new:/);
+ assert.match(source,/spotifyStock\.packageStockName\(days\)/);
+ assert.match(source,/stockvpn:newbrand/);
+ assert.match(source,/stockvpn:newpackage:/);
+ assert.match(source,/vpnPlanId:String\(p\.id\)/);
+ const customer=source.slice(source.indexOf("function portalCatalog()"),source.indexOf("app.get('/api/portal/settings'"));
+ assert.equal((customer.match(/spotify-reseller-catalog/g)||[]).length,2);
+ assert.match(portal,/Whole account delivery\. No profile name or PIN needed/);
+});
