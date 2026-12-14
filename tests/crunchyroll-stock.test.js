@@ -215,8 +215,8 @@ test('stock button and /rep share the current email and wait for verified worker
       const frames = new Set();
       const timeout = setTimeout(() => reject(Error('Expected two loading frames without worker progress.')), 8000);
       observeEdit = message => {
-        const frame = message.match(/<pre>([◐◓◑◒] working\.{1,3}  0\/1)\n/);
-        if (!frame || !message.includes('edit opened · Bela')) return;
+        const frame = message.match(/<pre><code class="language-json">([◐◓◑◒] working\.{1,3}  0\/1)\n/);
+        if (!frame || !message.includes('🔵 <b>edit opened · Bela</b>')) return;
         frames.add(frame[1]);
         if (frames.size < 2) return;
         clearTimeout(timeout);
@@ -230,9 +230,9 @@ test('stock button and /rep share the current email and wait for verified worker
     assert.equal(timelineEdits.at(-1)[0], 42);
     const receipt = timelineEdits.at(-1)[1];
     assert.match(receipt, /edit opened · Bela/);
-    const [activity, success] = receipt.split('\n✅ ');
+    const [activity, success] = receipt.split('\n<pre><code class="language-diff">+ ✅ ');
     assert.doesNotMatch(activity, /\p{Script=Bengali}|working\./u);
-    assert.match(success, /শেষ · ১টি প্রোফাইল বদলানো হয়েছে · Stock আপডেট হয়েছে<\/pre>$/);
+    assert.match(success, /শেষ · ১টি প্রোফাইল বদলানো হয়েছে · Stock আপডেট হয়েছে<\/code><\/pre>$/);
     const editCount = timelineEdits.length;
     await delay(2200);
     assert.equal(timelineEdits.length, editCount);
