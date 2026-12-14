@@ -718,3 +718,37 @@ test('Telegram connection draft requires active membership, complete profile sna
   await action('crconnect:import:'+id);assert.equal(commits,1);
  }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
 });
+
+test('profile creation accepts per-profile PIN without changing legacy name list input',()=>{
+ const account={...stock(),originalExpiry:'2099-12-31',profiles:[]};
+ const plan=buildPlan(account,'Nova | 0482\nMira | NONE\nSora | 8264',[],'add');
+ assert.deepEqual(plan.names,['Nova','Mira','Sora']);
+ assert.deepEqual(plan.profilePins,['0482','','8264']);
+ assert.deepEqual(buildPlan(account,'Nova|Mira',[],'add').names,['Nova','Mira']);
+ assert.throws(()=>buildPlan(account,'Nova | 123',[],'add'),/4-digit PIN/);
+ assert.throws(()=>buildPlan(account,'Nova | 1234\nNova | 5678',[],'add'),/আলাদা নাম/);
+ assert.deepEqual(buildPlan(account,'New | 0001',[],'add-live').profilePins,['0001']);
+});
+test('PIN jobs require v11 worker and exact successful PIN verification before stock is available',async()=>{
+ const crypto=require('node:crypto'),token='profile-pin-test-token-not-production-123',bridge='profile-pin-test-bridge-not-production-123';
+ const previousToken=process.env.CRUNCHYROLL_WORKER_TOKEN,previousBridge=process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+ process.env.CRUNCHYROLL_WORKER_TOKEN=token;process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=bridge;
+ try{
+  const actions=new Map(),commands=new Map(),routes=new Map(),flow=new Map(),account={...stock(),profiles:[],originalExpiry:'2099-12-31'},data={},messages=[];
+  const record=async(...args)=>{messages.push(args);return {message_id:messages.length};};
+  mount({bot:{command:(k,h)=>commands.set(k,h),action:(k,h)=>actions.set(k,h),telegram:{sendMessage:record,editMessageText:record}},app:{post:(k,...f)=>routes.set(k,f)},data,stocks:[account],flow,save:async()=>{},requireAdmin:async()=>true,syncStock:async()=>{}});
+  const ctx={from:{id:1},chat:{id:1,type:'private'},message:{text:'/pradd '+account.email+' Nova | 0482\nMira | 8264'},reply:record,answerCbQuery:async()=>{},callbackQuery:{message:{message_id:1}}};
+  const action=async value=>{const [pattern,fn]=[...actions].find(([k])=>k instanceof RegExp&&k.test(value));ctx.match=value.match(pattern);return fn(ctx);};
+  const identity=Buffer.from(account.id+':'+account.email).toString('base64url'),key='cr1.'+identity+'.'+crypto.createHmac('sha256',token).update('cr-worker-v1:'+identity).digest('base64url');
+  const call=async(name,body)=>{const [auth,fn]=routes.get('/api/cr-worker/'+name);const req={body,get:h=>h==='Authorization'?'Bearer '+key:bridge};const out={};const res={set(){},json(v){out.body=v;return res;},sendStatus(v){out.code=v;return res;}};let next=false;await auth(req,res,()=>next=true);if(next)await fn(req,res);return out;};
+  await commands.get('pradd')(ctx);
+  assert.doesNotMatch(messages.at(-1)[0],/0482|8264/);
+  await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+  assert.equal((await call('claim',{email:account.email,version:10})).body.job,null);
+  const job=(await call('claim',{email:account.email,version:11})).body.job;
+  assert.deepEqual(job.profilePins,['0482','8264']);
+  const changes=job.targets.map((t,i)=>({profileId:t.profileId,name:job.names[i],primary:false,profileRoute:'/profiles/manage/p'+i,pinVerified:i===0}));
+  assert.equal((await call('result',{id:job.id,claimId:job.claimId,outcome:'success',changes})).body.status,'review');
+  assert.equal(account.profiles.length,0);
+ }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
+});
