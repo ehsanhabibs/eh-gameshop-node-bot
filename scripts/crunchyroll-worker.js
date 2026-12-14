@@ -1034,15 +1034,19 @@ function controller(page) {
       await one(scope,'PROFILE_PIN_PASSWORD_SCOPE_MISSING');
       const password=scope.locator('input[type="password"]').filter({visible:true});
       await one(password,'PROFILE_PIN_PASSWORD_FIELD_AMBIGUOUS');
-      const cont=scope.getByRole('button',{name:/^continue$/i}).or(scope.getByRole('link',{name:/^continue$/i})).filter({visible:true});
-      await one(cont,'PROFILE_PIN_PASSWORD_CONTINUE_MISSING');
-      stopUnless(await safeTarget(password)&&await safeTarget(cont),'PROFILE_PIN_PASSWORD_FORM_UNSAFE');
+      // The scope was identified by its literal Continue control. Use that
+      // same DOM criterion, rather than requiring an accessible name match.
+      const cont=scope.locator('xpath=.//*[self::button or self::a or @role="button"][translate(normalize-space(.),"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")="continue"]').filter({visible:true});
+      stopUnless(await safeTarget(password),'PROFILE_PIN_PASSWORD_FORM_UNSAFE');
       const secret=await getPassword();
       stopUnless(typeof secret==='string'&&secret.length>0,'PROFILE_PIN_ACCOUNT_PASSWORD_UNAVAILABLE');
       const rejected=text(/^invalid password$/i);
       stopUnless(!await count(rejected),'PROFILE_PIN_PREVIOUS_PASSWORD_REJECTION');
       await checkOrigin();await at('PROFILE_PIN_PASSWORD_FILL_FAILED',()=>password.fill(secret,{timeout:12000}));
       step(phase+'_PASSWORD_SUBMIT');
+      // Some controls are only rendered/enabled after input.
+      await one(cont,'PROFILE_PIN_PASSWORD_CONTINUE_MISSING');
+      stopUnless(await safeTarget(cont),'PROFILE_PIN_PASSWORD_FORM_UNSAFE');
       await click(cont,'PROFILE_PIN_PASSWORD_CONTINUE_UNCONFIRMED');
       for(let i=0;i<60;i++){
         await checkOrigin();
