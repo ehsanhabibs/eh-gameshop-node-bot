@@ -43,3 +43,9 @@ test("admin directory and credit/rate callbacks recognize WhatsApp IDs",()=>{
  assert.match(s,/ADD WHATSAPP USER/);assert.match(s,/WHATSAPP ONLY/);assert.match(s,/WA-\[a-f0-9\]\{12\}/);
  assert.match(s,/Activate the account before enabling credit/);
 });
+
+test("admin reply-keyboard management opens the WhatsApp registration action",()=>{
+ const s=fs.readFileSync(path.join(__dirname,"..","index.js"),"utf8");
+ const handler=s.split("\n").find(line=>line.includes("bot.hears('🤝 RESELLER MANAGEMENT'"));
+ assert.ok(handler);assert.match(handler,/ADD WHATSAPP USER/);assert.match(handler,/rs:waadd/);
+});
