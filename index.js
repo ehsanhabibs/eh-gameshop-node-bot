@@ -402,12 +402,12 @@ async function notifyAdminPaymentReview(order){
  }
  await saveData();
 }
-async function syncOrderTelegramMessages(order){
+async function syncOrderTelegramMessages(order,{renameDeliveryRefs=new Set()}={}){
  if(!order)return {total:0,edited:0,replaced:0,failed:0,skipped:0};
  const relatedProfiles=(order.items||[]).filter(item=>!item.profileReleasedAt).map(item=>{const st=stocks.find(x=>String(x.id)===String(item.stockId));return st?.profiles?.find(p=>String(p.id)===String(item.stockProfileId));}).filter(Boolean);
  const targets=[order,...(order.items||[]),...relatedProfiles];
  await refreshResellerAdminNotice(order);
- return syncTrackedMessages({targets,filterRef:ref=>!['reseller_admin_order','youtube_invite_progress','youtube_test_progress'].includes(ref.kind),telegram:bot.telegram,save:saveData,
+ return syncTrackedMessages({targets,filterRef:ref=>!renameDeliveryRefs.has(String(ref.chatId)+':'+String(ref.messageId))&&!['reseller_admin_order','youtube_invite_progress','youtube_test_progress'].includes(ref.kind),telegram:bot.telegram,save:saveData,
   render:async(owner,ref)=>{
    if(owner===order&&ref.kind==='admin_payment_review')return {rich:true,rich_message:{html:adminPaymentReviewHtml(order)}};
    if(owner===order&&ref.kind==='admin_service_delivery')return {rich:true,rich_message:{html:serviceOrderHtml(order)}};
@@ -1462,10 +1462,23 @@ app.delete('/api/admin/reminder-accounts/:id/profiles/:profileId',(req,res)=>{if
 app.patch('/api/admin/reminder-accounts/:id',(req,res)=>{if(!adminAuth(req,res))return;try{const a=(data.reminderAccounts||[]).find(x=>x.id===req.params.id);if(!a)return res.status(404).json({ok:false,error:'Account not found'});if(req.body?.email!==undefined)a.email=String(req.body.email).trim();if(req.body?.password!==undefined)a.password=String(req.body.password).trim();if(req.body?.originalExpiry!==undefined){const d=reminderDate(req.body.originalExpiry);if(!d)throw Error('Invalid expiry date');a.originalExpiry=d;for(const p of a.profiles||[])p.extraDaysRequired=reminderCalculatedExtraDays(d,p.customerExpiry);a.reminderSent={};}a.updatedAt=new Date().toISOString();saveData();res.json({ok:true,item:a});}catch(e){res.status(400).json({ok:false,error:e.message});}});
 app.post('/api/admin/reminder-accounts/:id/test-reminder',(req,res)=>{if(!adminAuth(req,res))return;const a=(data.reminderAccounts||[]).find(x=>x.id===req.params.id);if(!a)return res.status(404).json({ok:false,error:'Account not found'});sendReminderAccountNotice(a,'MANUAL PREVIEW').then(()=>res.json({ok:true})).catch(e=>res.status(502).json({ok:false,error:e.message}));});
 
-async function syncStockTelegramMessages(stock){
+async function syncStockTelegramMessages(stock,{profileRenames=[]}={}){
  const related=(data.orders||[]).filter(order=>(order.items||[]).some(item=>String(item.stockId||'')===String(stock.id)));
  const summary={total:0,edited:0,replaced:0,failed:0,skipped:0};
- for(const order of related){const out=await syncOrderTelegramMessages(order);for(const key of Object.keys(summary))summary[key]+=Number(out[key]||0);}
+ const renameDeliveryRefs=new Set();
+ for(const [item,oldName] of profileRenames){
+  const order=related.find(o=>(o.items||[]).includes(item));
+  const profile=(stock.profiles||[]).find(p=>String(p.id)===String(item.stockProfileId));
+  if(!order||!profile)continue;
+  for(const owner of [item,profile])for(const ref of owner.telegramMessages||[])if(ref.kind==='delivery')renameDeliveryRefs.add(String(ref.chatId)+':'+String(ref.messageId));
+  try{
+   const result=await require('./lib/profile-rename-delivery').refreshRenamedDelivery({order,item,stock,profile,oldName,recipient:customerDelivery.recipient(order,item),today:dhakaToday(),telegram:bot.telegram,save:saveData,
+    render:()=>{const type=order.deliveryTemplateKey||(order.resellerId?'reseller_delivery':'customer_delivery');const rendered=renderPreview(type,deliveryTemplateValues(order,item,stock,profile));return type.endsWith('_reference')?rendered:appendOrderState(rendered,order,item);}
+   });
+   console.info('PROFILE_RENAME_DELIVERY',order.id,item.id,result);
+  }catch(e){console.warn('PROFILE_RENAME_DELIVERY_FAILED',order.id,item.id,e.message);}
+ }
+ for(const order of related){const out=await syncOrderTelegramMessages(order,{renameDeliveryRefs});for(const key of Object.keys(summary))summary[key]+=Number(out[key]||0);}
  const notices=await syncTrackedMessages({targets:[stock],telegram:bot.telegram,save:saveData,
   render:async(_owner,ref)=>({rich:true,rich_message:{html:ref.kind==='stock_account'?stockAccountRichHtml(stock):accountUpdateNoticeHtml(stock,(stock.profiles||[]).find(p=>String(p.id)===String(ref.profileId)),ref.recipientId)}}),
   sendFallback:async(ref,rendered)=>bot.telegram.callApi('sendRichMessage',{chat_id:Number(ref.chatId),rich_message:rendered.rich_message})
