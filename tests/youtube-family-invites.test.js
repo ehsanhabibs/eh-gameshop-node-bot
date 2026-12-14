@@ -618,7 +618,7 @@ test('last complete Google member result is durable and failed or partial checks
  let stored;
  const setup=()=>{process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;try{mount({data,save:async()=>{stored=JSON.parse(JSON.stringify(data));},requireAdmin:async()=>true,updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async()=>{}}}});}finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}};
  const post=async(route,body={})=>{let out;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){out=v},sendStatus(v){out=v}});return out;};
- const check=async(snapshot)=>{await post('manual-verified');const scan=(await post('claim',{supportsInspect:true})).job;assert.equal(scan.action,'inspect');return post('result',{...scan,outcome:'inspected',snapshot});};
+ const check=async(snapshot)=>{await commands.get('invitecheckall')({from:{id:1},chat:{id:1,type:'private'},message:{text:'/invitecheckall member@example.test'},reply:async()=>{}});const scan=(await post('claim',{supportsInspect:true})).job;assert.equal(scan.action,'inspect');return post('result',{...scan,outcome:'inspected',snapshot});};
  setup();
  const members=[{email:'member@example.test',state:'invited'}];
  await check({free:4,members});
