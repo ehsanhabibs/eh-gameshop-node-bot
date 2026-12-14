@@ -33,7 +33,7 @@ test('Only known uneditable-message errors trigger fallback',()=>{
 
 test('Order payment and status routes use the shared tracked-message synchronizer',()=>{
  const fs=require('node:fs');const path=require('node:path');const source=fs.readFileSync(path.join(__dirname,'..','index.js'),'utf8');
- assert.match(source,/async function syncOrderTelegramMessages\(order\)/);
+ assert.match(source,/async function syncOrderTelegramMessages\(order,\{renameDeliveryRefs=new Set\(\)\}=\{\}\)/);
  assert.match(source,/await notifyAdminPaymentReview\(order\)/);
  assert.match(source,/await syncOrderTelegramMessages\(o\)/);
  assert.match(source,/kind:'admin_payment_review'/);
