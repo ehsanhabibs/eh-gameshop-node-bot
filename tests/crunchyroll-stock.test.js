@@ -801,9 +801,17 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   await action('crrep:resume-pin:'+job.id);
   const retry=(await call('claim',{email:account.email,version:14})).body.job;
   assert.equal(retry.id,job.id);assert.notEqual(retry.claimId,job.claimId);
-  const result=await call('result',{id:retry.id,claimId:retry.claimId,outcome:'success',changes:[{profileId:'p0',name:'Alicia',primary:true,profileRoute:'/profiles/manage/primary',pinVerified:true}]});
+  await call('result',{id:retry.id,claimId:retry.claimId,outcome:'review',reason:'PROFILE_PIN_PASSWORD_CONTINUE_MISSING'});
+  await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 9876');
+  assert.doesNotMatch(messages.at(-1)[0],/9876/);
+  await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+  assert.equal(data.crunchyrollProfileJobs[job.id].status,'cancelled');
+  assert.equal(data.crunchyrollProfileJobs[job.id].reason,'SUPERSEDED_BY_NEW_PIN');
+  const fresh=(await call('claim',{email:account.email,version:14})).body.job;
+  assert.notEqual(fresh.id,job.id);assert.deepEqual(fresh.profilePins,['9876']);assert.equal(account.profiles[0].reservedForItemId,fresh.id);
+  const result=await call('result',{id:fresh.id,claimId:fresh.claimId,outcome:'success',changes:[{profileId:'p0',name:'Alicia',primary:true,profileRoute:'/profiles/manage/primary',pinVerified:true}]});
   assert.equal(result.body.status,'done');
-  assert.equal(account.profiles.length,5);assert.equal(account.profiles[0].id,'p0');assert.equal(account.profiles[0].pin,'0123');assert.equal(account.profiles[0].reservedForItemId,null);
+  assert.equal(account.profiles.length,5);assert.equal(account.profiles[0].id,'p0');assert.equal(account.profiles[0].pin,'9876');assert.equal(account.profiles[0].reservedForItemId,null);
   assert.equal(account.profiles[1].pin,'1234');
  }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
 });

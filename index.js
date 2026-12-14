@@ -816,10 +816,11 @@ function stockAccountRichHtml(st) {
     else html+=`<p>ACCOUNT EXPIRY STATUS: ${expiryBadge}</p>`;
   }
   const profileRows=profiles.length?profiles.map((p,i)=>{
-    const assigned=Boolean(p.customerId||p.customerLinked||p.assignedOrderItemId||p.reservedForItemId);
+    const display=stockView.profileDisplay(p,data.crunchyrollProfileJobs||{});
+    const assigned=display.sold||display.held;
     const hasHistory=(data.orders||[]).some(o=>(o.items||[]).some(it=>it.stockId===st.id&&it.stockProfileId===p.id));
     const deletable=!assigned&&!hasHistory;
-    const customer=p.customerName||(assigned?"Linked":"Available");
+    const customer=display.customer;
     const expiryDays=p.customerExpiry?expiryMaintenance.daysUntilExpiry(p.customerExpiry,dhakaToday()):null;
     const expiryCell=expiryDays===null?'—':expiryDays<0?`<tg-button type="disabled" style="danger">EXPIRED</tg-button><br/><b>${esc(fmtDate(p.customerExpiry))}</b>`:`${esc(fmtDate(p.customerExpiry))}<br/>${expiryDays===0?'0 Days Left':`${expiryDays} Days Left`}`;
     const edit=`<tg-button type="callback_data" style="primary" data="stock_profile_edit:${esc(st.id)}:${esc(p.id)}">EDIT</tg-button>`;
@@ -897,8 +898,8 @@ function stockCompactPreviewHtml(product,expandedStockId=null,section='all'){
   const limit=domain.slotLimit(st.product);
   const expired=Boolean(st.originalExpiry&&String(st.originalExpiry).slice(0,10)<dhakaToday());
   const expiry=st.originalExpiry?fmtDateNumeric(st.originalExpiry):'—';
-  const profileRows=profiles.map((p,i)=>{const assigned=Boolean(p.customerId||p.customerLinked||p.assignedOrderItemId||p.reservedForItemId);const pexpired=Boolean(p.customerExpiry&&String(p.customerExpiry)<dhakaToday());const pstatus=pexpired?'<tg-button type="disabled" style="danger">EXPIRED</tg-button>':assigned?'<tg-button type="disabled" style="success">✓ SOLD</tg-button>':'<tg-button type="callback_data" style="success" data="stock_profile_status_noop">ACTIVE</tg-button>';const pin=p.pin?`<code>${esc(p.pin)}</code>`:'—';const pdate=p.customerExpiry?esc(fmtDateNumeric(p.customerExpiry)):'—';return `<tr><td><b>${String(i+1).padStart(2,'0')}. ${esc(p.profile||`Profile ${i+1}`)}</b><br/><small>${esc(p.customerName||p.customerId||'Available')}</small></td><td>${pin}</td><td>${pdate}</td><td>${pstatus}</td></tr>`;}).join('')||'<tr><td colspan="4">No profiles added.</td></tr>';
-  const assignedCount=profiles.filter(p=>p.customerId||p.customerLinked||p.assignedOrderItemId||p.reservedForItemId).length;
+  const profileRows=profiles.map((p,i)=>{const display=stockView.profileDisplay(p,data.crunchyrollProfileJobs||{});const assigned=display.sold;const pexpired=Boolean(p.customerExpiry&&String(p.customerExpiry)<dhakaToday());const pstatus=pexpired?'<tg-button type="disabled" style="danger">EXPIRED</tg-button>':assigned?'<tg-button type="disabled" style="success">✓ SOLD</tg-button>':display.state==='AVAILABLE'?'<tg-button type="callback_data" style="success" data="stock_profile_status_noop">ACTIVE</tg-button>':'<tg-button type="disabled" style="primary">'+esc(display.state)+'</tg-button>';const pin=p.pin?`<code>${esc(p.pin)}</code>`:'—';const pdate=p.customerExpiry?esc(fmtDateNumeric(p.customerExpiry)):'—';return `<tr><td><b>${String(i+1).padStart(2,'0')}. ${esc(p.profile||`Profile ${i+1}`)}</b><br/><small>${esc(display.customer)}</small></td><td>${pin}</td><td>${pdate}</td><td>${pstatus}</td></tr>`;}).join('')||'<tr><td colspan="4">No profiles added.</td></tr>';
+  const assignedCount=profiles.filter(p=>stockView.profileDisplay(p,data.crunchyrollProfileJobs||{}).sold).length;
   const status=expired?`<tg-button type="disabled" style="danger">${stockBadgeText('EXPIRED')}</tg-button>`:assignedCount>=limit?`<tg-button type="disabled" style="success">${stockBadgeText('✓ SOLD')}</tg-button>`:`<tg-button type="callback_data" style="success" data="stock_account_status_noop">${stockBadgeText('ACTIVE')}</tg-button>`;
   const cap=stockView.capacity(st,dhakaToday()),free=cap.ready+cap.empty,freeLabel=cap.usable&&free>0?`${free}/${limit}`:'\u200b';
   const head=`<table compact><tr><td><code>${esc(st.email||'—')}</code></td><td align="right">${status}</td></tr><tr><td><code>${esc(st.password||'—')}</code></td><td align="right"><b>${esc(expiry)}</b></td></tr></table>`;
@@ -1045,14 +1046,14 @@ function linkCustomerStockListHtml(product){
 function linkCustomerStockHtml(st,flow){
  const active=(st.profiles||[]).filter(p=>p.active!==false&&p.status!=="Deleted");
  const available=active.filter(p=>!p.customerId&&!p.customerLinked&&!p.assignedOrderItemId&&!p.reservedForItemId);
- const linked=active.filter(p=>p.customerId||p.customerLinked||p.assignedOrderItemId||p.reservedForItemId);
+ const linked=active.filter(p=>stockView.profileDisplay(p,data.crunchyrollProfileJobs||{}).sold);
  const limit=domain.slotLimit(st.product);
  const rows=available.map((p,i)=>`<tr><td><b>${esc(p.profile||`Profile ${i+1}`)}</b><br/><i>${esc(p.pin?'PIN saved':'No PIN')}</i></td><td><tg-button type="callback_data" style="primary" data="link_customer_pick:${i}">SELECT</tg-button></td></tr>`).join('');
  const add=active.length<limit?'<tg-button type="callback_data" style="success" data="link_customer_pick:new">＋ ADD PROFILE & LINK CUSTOMER</tg-button>':'<tg-button type="disabled">PROFILE CAPACITY FULL</tg-button>';
  return `<h2>🔗 ${esc(st.product)} · ${esc(st.id)}</h2><table bordered compact><tr><th>ACCOUNT</th><td>${esc(st.email||'—')}</td></tr><tr><th>PROFILE CAPACITY</th><td>${active.length}/${limit}</td></tr><tr><th>AVAILABLE</th><td>${available.length}</td></tr><tr><th>LINKED</th><td>${linked.length}</td></tr></table><h3>SELECT AN AVAILABLE PROFILE</h3><table bordered compact><tr><th>PROFILE</th><th>ACTION</th></tr>${rows||'<tr><td colspan="2">No existing available profiles.</td></tr>'}</table><tg-button-row>${add}</tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="link_customer_view_profiles">VIEW LINKED PROFILES</tg-button><tg-button type="callback_data" style="primary" data="link_customer_another_stock">CHOOSE ANOTHER STOCK</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="link_customer_cancel">CANCEL</tg-button></tg-button-row>`;
 }
 function linkCustomerLinkedProfilesHtml(st){
- const linked=(st.profiles||[]).filter(p=>p.active!==false&&p.status!=="Deleted"&&(p.customerId||p.customerLinked||p.assignedOrderItemId||p.reservedForItemId));
+ const linked=(st.profiles||[]).filter(p=>p.active!==false&&p.status!=="Deleted"&&stockView.profileDisplay(p,data.crunchyrollProfileJobs||{}).sold);
  const rows=linked.map(p=>`<tr><td><b>${esc(p.profile||'Profile')}</b></td><td>${esc(p.customerName||p.customerId||'Assigned')}</td><td>${p.customerExpiry?esc(fmtDate(p.customerExpiry)):'—'}</td></tr>`).join('');
  return `<h2>👥 LINKED PROFILES · ${esc(st.id)}</h2><table bordered compact><tr><th>PROFILE</th><th>CUSTOMER</th><th>EXPIRY</th></tr>${rows||'<tr><td colspan="3">No linked profiles yet.</td></tr>'}</table><tg-button-row><tg-button type="callback_data" style="primary" data="link_customer_back:chooseProfile">← BACK TO STOCK</tg-button><tg-button type="callback_data" style="primary" data="link_customer_another_stock">CHOOSE ANOTHER STOCK</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="link_customer_cancel">CANCEL</tg-button></tg-button-row>`;
 }

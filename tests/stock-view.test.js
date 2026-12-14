@@ -35,3 +35,14 @@ test('manual removal preserves history for expired customer and rejects live or 
  assert.notEqual(v.manualRemovalError(data,st,p,today),'');item.status='Completed';
  assert.equal(v.manualRemovalError(data,st,p,today),'');v.removeManually(data,st,p,'admin',today);assert.equal(p.active,false);assert.ok(item.profileReleasedAt);
 });
+
+test('automation hold is not a sale and remains unavailable until verified',()=>{
+ const p={id:'P',profile:'Nova',status:'Available',reservedForItemId:'crrep-test'};
+ const jobs={'crrep-test':{mode:'pin',status:'review'}};
+ assert.deepEqual(v.profileDisplay(p,jobs),{sold:false,held:true,state:'PIN REVIEW',customer:'PIN REVIEW'});
+ assert.equal(v.capacity(stock('S','2099-12-31',[p]),today).ready,0);
+ jobs['crrep-test'].status='running';assert.equal(v.profileDisplay(p,jobs).state,'PIN UPDATING');
+ assert.equal(v.profileDisplay({...p,reservedForItemId:null},jobs).state,'AVAILABLE');
+ assert.equal(v.profileDisplay({...p,customerId:'1'},jobs).state,'SOLD');
+ assert.equal(v.profileDisplay({...p,reservedForItemId:'order1'},jobs).state,'RESERVED');
+});
