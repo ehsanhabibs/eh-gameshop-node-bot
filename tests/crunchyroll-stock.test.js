@@ -788,13 +788,13 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   const action=async value=>{const [pattern,fn]=[...actions].find(([k])=>k instanceof RegExp&&k.test(value));ctx.match=value.match(pattern);return fn(ctx);};
   const identity=Buffer.from(account.id+':'+account.email).toString('base64url'),key='cr1.'+identity+'.'+crypto.createHmac('sha256',token).update('cr-worker-v1:'+identity).digest('base64url');
   const call=async(name,body)=>{const [auth,fn]=routes.get('/api/cr-worker/'+name);const req={body,get:h=>h==='Authorization'?'Bearer '+key:bridge};const out={};const res={set(){},json(v){out.body=v;return res;},sendStatus(v){out.code=v;return res;}};let next=false;await auth(req,res,()=>next=true);if(next)await fn(req,res);return out;};
-  await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 0123');
+  await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 0123\nBela 2345');
   assert.doesNotMatch(messages.at(-1)[0],/0123/);
   await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
   assert.ok(account.profiles[0].reservedForItemId);
   assert.equal((await call('claim',{email:account.email,version:11})).body.job,null);
   const job=(await call('claim',{email:account.email,version:14})).body.job;
-  assert.equal(job.mode,'pin');assert.deepEqual(job.profilePins,['0123']);
+  assert.equal(job.mode,'pin');assert.deepEqual(job.profilePins,['0123','2345']);
   await call('progress',{id:job.id,claimId:job.claimId,code:'pinning',profileId:'p0',name:'Alicia'});
   const reviewed=await call('result',{id:job.id,claimId:job.claimId,outcome:'review',reason:'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED'});
   assert.equal(reviewed.body.status,'review');assert.ok(account.profiles[0].reservedForItemId);
@@ -805,13 +805,20 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 9876');
   assert.doesNotMatch(messages.at(-1)[0],/9876/);
   await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
-  assert.equal(data.crunchyrollProfileJobs[job.id].status,'cancelled');
-  assert.equal(data.crunchyrollProfileJobs[job.id].reason,'SUPERSEDED_BY_NEW_PIN');
+  assert.equal(data.crunchyrollProfileJobs[job.id].status,'review');
+  assert.deepEqual(data.crunchyrollProfileJobs[job.id].names,['Bela']);
+  assert.deepEqual(data.crunchyrollProfileJobs[job.id].profilePins,['2345']);
+  assert.equal(account.profiles[1].reservedForItemId,job.id);
   const fresh=(await call('claim',{email:account.email,version:14})).body.job;
   assert.notEqual(fresh.id,job.id);assert.deepEqual(fresh.profilePins,['9876']);assert.equal(account.profiles[0].reservedForItemId,fresh.id);
   const result=await call('result',{id:fresh.id,claimId:fresh.claimId,outcome:'success',changes:[{profileId:'p0',name:'Alicia',primary:true,profileRoute:'/profiles/manage/primary',pinVerified:true}]});
   assert.equal(result.body.status,'done');
   assert.equal(account.profiles.length,5);assert.equal(account.profiles[0].id,'p0');assert.equal(account.profiles[0].pin,'9876');assert.equal(account.profiles[0].reservedForItemId,null);
   assert.equal(account.profiles[1].pin,'1234');
+  await action('crrep:resume-pin:'+job.id);
+  const remaining=(await call('claim',{email:account.email,version:14})).body.job;
+  assert.equal(remaining.id,job.id);assert.deepEqual(remaining.names,['Bela']);
+  const rest=await call('result',{id:remaining.id,claimId:remaining.claimId,outcome:'success',changes:[{profileId:'p1',name:'Bela',primary:false,profileRoute:'/profiles/manage/secondary',pinVerified:true}]});
+  assert.equal(rest.body.status,'done');assert.equal(account.profiles[1].pin,'2345');assert.equal(account.profiles[1].reservedForItemId,null);
  }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
 });
