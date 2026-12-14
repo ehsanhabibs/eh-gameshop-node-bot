@@ -530,7 +530,12 @@ function selectedStockPlan(flow){
  if(flow.vpnPlanId){const p=(data.products||[]).find(x=>String(x.id)===flow.vpnPlanId&&x.active!==false&&x.brandId);return p&&vpnCatalog.listBrands(data).some(b=>b.brand.id===p.brandId)?p:null;}
  return flow.catalogRef?catalogStock.resolve(catalogStock.stockProducts(data.products),flow.catalogRef):null;
 }
-function stockFlowPrice(flow){const p=selectedStockPlan(flow);return p?Number(p.price||0):flow.spotifyDays?0:stockDefaultPrice(flow.product);}
+function stockFlowPrice(flow){
+ const p=selectedStockPlan(flow);if(p)return Number(p.price||0);
+ if(flow.spotifyDays)return 0;
+ const matches=(data.products||[]).filter(p=>p.active!==false&&!serviceDelivery.manual(p)&&domain.normalizeProductKey(p.name)===domain.normalizeProductKey(flow.product));
+ return matches.length===1?Number(matches[0].price||0):stockDefaultPrice(flow.product);
+}
 function seedStockCatalog(){return (data.products||[]).length?data.products:portalCatalog().filter(p=>!topup.isTopup(p.name)&&!String(p.id).startsWith('stock-spotify-'));}
 
 const stockPrices = { ...DEFAULT_PRICES, ...(data.settings?.prices || {}) };
