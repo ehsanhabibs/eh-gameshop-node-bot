@@ -229,3 +229,25 @@ test('no proactive standby or warm Family login without actual queued work',()=>
  assert.match(source,/\/\/ No queued work means no automatic login or warm restart\.\n\s*if\(!next\?\.key\)return;/);
  assert.match(source,/state==='verified'&&setup&&setup\.automatic!==true/);
 });
+
+test('last manual viewer exit has a three-second reconnect grace, retains holds and resumes safely',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'gateway.js'),'utf8');
+ const start=source.indexOf('  function cancelManualExit(){'),end=source.indexOf('  function holdForFamily() {',start);
+ assert.ok(start>=0&&end>start);
+ const create=new Function('ctx',`
+ let manualExitTimer=null,stopGeneration=0,exclusiveMode='crunchyroll',exclusiveRun=false,handoffAt=0,priorityNotice='',pendingFamilySetup=null,modeChanging=false,shuttingDown=false,switching=false,familySelecting=false,familyRouting=false,checkingQueue=false,stoppingWorker=false,familyBusy=false,crDisplayJob=false,familyDisplayJob=false,worker=null,queueHadJob=false,pendingLogin=0,familyWorker=null,familyStatus='WORKER_READY';
+ const {adminViewerSockets,scopedViewerSockets,fs,setTimeout,clearTimeout}=ctx;
+ const familyWindowOpen=()=>false,activeCrLogin=()=>false,priorityActive=()=>false,wakeForCommand=()=>ctx.calls.push('wake'),familyWindowFile='window',exclusiveFile='exclusive';
+ `+source.slice(start,end)+`
+ return {scheduleManualExit,cancelManualExit,setBusy:v=>familyBusy=v,setGeneration:()=>stopGeneration++,mode:()=>exclusiveMode};
+ `);
+ const fixture=()=>{const calls=[],timers=new Map();let seq=0;const ctx={calls,adminViewerSockets:new Set(),scopedViewerSockets:new Set(),fs:{rmSync:f=>calls.push(f)},setTimeout:(fn,ms)=>{const key=++seq;timers.set(key,{fn,ms});return key;},clearTimeout:k=>timers.delete(k)};
+ const state=create(ctx);const tick=()=>{const [key,t]=timers.entries().next().value;timers.delete(key);t.fn();};return {...ctx,...state,timers,tick};};
+ const a=fixture();a.scheduleManualExit();assert.equal([...a.timers.values()][0].ms,3000);assert.deepEqual(a.calls,[]);a.tick();assert.deepEqual(a.calls,['window','exclusive','wake']);assert.equal(a.mode(),'');
+ const b=fixture();b.scheduleManualExit();b.cancelManualExit();b.adminViewerSockets.add('reopened');assert.equal(b.timers.size,0);assert.equal(b.mode(),'crunchyroll');
+ const c=fixture();c.scheduleManualExit();c.setBusy(true);c.tick();assert.deepEqual(c.calls,[]);assert.equal([...c.timers.values()][0].ms,1000);c.setBusy(false);c.tick();assert.equal(c.mode(),'');
+ const d=fixture();d.scheduleManualExit();d.setGeneration();d.tick();assert.deepEqual(d.calls,[]);assert.equal(d.mode(),'crunchyroll');
+ const e=fixture();e.adminViewerSockets.add('remaining');e.scheduleManualExit();assert.equal(e.timers.size,0);
+ assert.match(source,/cancelManualExit\(\);adminViewerSockets\.add\(socket\)/);
+ assert.match(source,/if\(!adminViewerSockets\.size\)scheduleManualExit\(\)/);
+});
