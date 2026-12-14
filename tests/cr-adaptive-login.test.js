@@ -254,3 +254,22 @@ test('normal-resource runner preserves complete identity checks without forced r
  assert.ok(start.includes('redirectBrowserCaches(chromeDir'));
  assert.ok(gateway.includes('WAITING_FOR_CHROME_STORAGE'));
 });
+
+test('PIN settings use actual toggle state, not cached picker unlock as proof of save',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
+ const start=worker.indexOf('async function setupNewProfilePin('),end=worker.indexOf('async function replace(',start);
+ assert.ok(start>=0&&end>start);
+ const pin=worker.slice(start,end);
+ assert.ok(pin.includes("step('DIRECT_PROFILE_ENTRY')"));
+ assert.ok(pin.includes('await disableExistingPin()'));
+ assert.ok(pin.includes("if(initial==='false')return"));
+ assert.ok(pin.includes("step('EXISTING_PIN_ON')"));
+ assert.ok(pin.includes("await passwordStep('DISABLE')"));
+ assert.ok(pin.includes("PROFILE_PIN_DISABLE_NOT_VERIFIED"));
+ assert.ok(pin.includes('PROFILE_PIN_STALE_SAVE_CONFIRMATION'));
+ assert.ok(pin.includes('PROFILE_PIN_SAVE_CONFIRMATION_MISSING'));
+ assert.ok(pin.includes("step('PIN_SAVE_CONFIRMED')"));
+ assert.ok(!pin.includes('enterProfilePin(pin)'));
+ assert.ok(pin.includes("await toggleState()==='true'"));
+});

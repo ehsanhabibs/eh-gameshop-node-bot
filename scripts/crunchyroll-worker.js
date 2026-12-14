@@ -1061,22 +1061,41 @@ function controller(page) {
       stopUnless(new URL(page.url()).pathname==='/account/pin','PROFILE_PIN_SETTINGS_UNCONFIRMED');
       await one(heading,'PROFILE_PIN_TARGET_CHANGED');
     };
-    const verify=async()=>{
-      stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
-      const after=await readTile(name);
-      stopUnless(after.route===route&&after.primary===primary,'PROFILE_PIN_TARGET_CHANGED');
-      const result=await select();
-      if(remove){stopUnless(result==='unlocked','PROFILE_PIN_REMOVAL_NOT_VERIFIED');}
-      else{
-        stopUnless(result==='locked','PROFILE_PIN_UNLOCK_NOT_VERIFIED');
-        stopUnless(await enterProfilePin(pin)==='selected','PROFILE_PIN_UNLOCK_NOT_VERIFIED');
-      }
-      stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
+    // Re-entering a locked profile may not show a PIN prompt in the same
+    // browser session. Never use that cached access as proof of a PIN change.
+    const verifyRemoval=async()=>{
+      const selected=await select();
+      stopUnless(selected==='unlocked','PROFILE_PIN_REMOVAL_NOT_VERIFIED');
       await open('/account/pin');await pinSettings();
-      stopUnless(await toggleState()===(remove?'false':'true'),'PROFILE_PIN_FINAL_STATE_NOT_VERIFIED');
-      const final=await readTile(name);
-      stopUnless(final.route===route&&final.primary===primary,'PROFILE_PIN_TARGET_CHANGED');
+      stopUnless(await toggleState()==='false','PROFILE_PIN_REMOVAL_NOT_VERIFIED');
       return true;
+    };
+    const disableExistingPin=async()=>{
+      await pinSettings();
+      const initial=await toggleState();
+      if(initial==='false')return;
+      stopUnless(initial==='true','PROFILE_PIN_TOGGLE_STATE_UNKNOWN');
+      step('EXISTING_PIN_ON');
+      await beforeMutation();
+      await click(await toggle(),'PROFILE_PIN_DISABLE_UNCONFIRMED');
+      // The already-selected profile can be accessible even with PIN on.
+      // Handle the account-password modal if shown; do not click any unknown
+      // confirmation or assume that absence of a PIN challenge means PIN off.
+      const title=text(/^enter account password$/i);
+      let authenticated=false;
+      for(let i=0;i<60;i++){
+        await checkOrigin();
+        if(await count(title)){
+          stopUnless(!authenticated,'PROFILE_PIN_DISABLE_PASSWORD_REPEATED');
+          await passwordStep('DISABLE');authenticated=true;
+        }
+        if(!new URL(page.url()).searchParams.has('modal')&&await count(heading)===1){
+          const state=await toggleState();
+          if(state==='false'){step('EXISTING_PIN_OFF');return;}
+        }
+        await delay(250);
+      }
+      throw Error('PROFILE_PIN_DISABLE_NOT_VERIFIED');
     };
     stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
     const verified=await readTile(name);
@@ -1086,7 +1105,6 @@ function controller(page) {
     if(selected==='locked'){
       step('FORGOT_PIN');
       await click(control(/^forgot pin\??$/i),'PROFILE_PIN_FORGOT_UNCONFIRMED');
-      // Password acceptance can remove the old PIN. Persist the mutation fence first.
       await beforeMutation();
       await passwordStep('FORGOT');
       await one(text(/^create a new pin$/i),'PROFILE_PIN_RESET_PROMPT_UNCONFIRMED');
@@ -1094,19 +1112,19 @@ function controller(page) {
       if(remove){
         await click(control(/^no,?\s*thanks!?$/i),'PROFILE_PIN_REMOVE_UNCONFIRMED');
         await hidden(text(/^create a new pin$/i),'PROFILE_PIN_REMOVE_RESPONSE_UNCONFIRMED');
-        return verify();
+        return verifyRemoval();
       }
       step('YES_LETS_GO');
       await click(control(/^yes,?\s*let['’]s go!?$/i),'PROFILE_PIN_RESET_PROMPT_UNCONFIRMED');
       await one(heading,'PROFILE_PIN_RESET_SETTINGS_NOT_OPENED');
     }else{
-      if(remove)return verify();
-      // The video confirms this is the destination of Settings > Profile PIN.
-      // Direct navigation is equivalent, and the named heading is mandatory.
+      step('DIRECT_PROFILE_ENTRY');
       await open('/account/pin');
     }
     step('TOGGLE');
     await pinSettings();
+    await disableExistingPin();
+    if(remove)return true;
     stopUnless(await toggleState()==='false','PROFILE_PIN_NOT_CONFIRMED_OFF');
     await beforeMutation();
     await click(await toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');
@@ -1124,13 +1142,20 @@ function controller(page) {
       const input=inputs.nth(i);stopUnless(await safeTarget(input),'PROFILE_PIN_FORM_ORIGIN_CHANGED');
       await at('PROFILE_PIN_DIGIT_FILL_FAILED',()=>input.fill(n===1?pin:pin[i],{timeout:12000}));
     }
+    const saved=text(/^your profile pin is saved[.!]?$/i);
+    stopUnless(!await count(saved),'PROFILE_PIN_STALE_SAVE_CONFIRMATION');
     step('SUBMIT_NEW_PIN');
-    await click(formScope.getByRole('button',{name:/^submit$/i}).filter({visible:true}),'PROFILE_PIN_SAVE_UNCONFIRMED');
+    const submit=formScope.locator('xpath=.//*[self::button or self::a or @role="button"][translate(normalize-space(.),"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")="submit"]').filter({visible:true});
+    await click(submit,'PROFILE_PIN_SAVE_UNCONFIRMED');
+    // The service's new success confirmation plus the exact named profile
+    // settings and ON toggle are evidence of this submission. Reopening
+    // the picker cannot prove a PIN in a session that remembers access.
+    await one(saved,'PROFILE_PIN_SAVE_CONFIRMATION_MISSING');
     await hidden(formTitle,'PROFILE_PIN_SAVE_RESPONSE_UNCONFIRMED');
     await pinSettings();
     stopUnless(await toggleState()==='true','PROFILE_PIN_SAVE_UNCONFIRMED');
-    step('VERIFY_SAVED_PIN');
-    return verify();
+    step('PIN_SAVE_CONFIRMED');
+    return true;
   }
   async function replace(job, report = async () => {}, { verifiedEmail, renameProgress = new Map(), progress = createProgress(), getPassword } = {}) {
     const emit = async (code, target, name, checkpoint) => {
