@@ -562,11 +562,13 @@ test('stock button and /rep share the current email and wait for verified worker
     const added = resumedAdd.targets.map((target, index) => ({
       profileId: target.profileId, name: resumedAdd.names[index], primary: false
     }));
+    for(const change of added)assert.equal((await call('progress',{id:resumedAdd.id,claimId:resumedAdd.claimId,profileId:change.profileId,name:change.name,code:'created'},scoped)).body.ok,true);
     const addResult = { id: resumedAdd.id, claimId: resumedAdd.claimId, outcome: 'success', changes: added };
     assert.equal((await call('result', addResult, scoped)).body.status, 'done');
     assert.deepEqual(account.profiles, storedProfiles);
     assert.equal(timelineEdits.at(-1)[0], 43);
-    assert.match(timelineEdits.at(-1)[1], /<pre>[\s\S]*Mira &amp; Yuki[\s\S]*✅ শেষ[\s\S]*<\/pre>/);
+    assert.match(timelineEdits.at(-1)[1], /<pre><code class="language-json">[\s\S]*"Mira &amp; Yuki": "created"[\s\S]*"Nova": "created"[\s\S]*<\/code><\/pre>/);
+    assert.match(timelineEdits.at(-1)[1], /<pre><code class="language-diff">\+ ✅ শেষ[\s\S]*<\/code><\/pre>/);
 
     const second = (await call('desktop-access', {
       action: 'select', ticket: opened.admin, email: secondAccount.email
