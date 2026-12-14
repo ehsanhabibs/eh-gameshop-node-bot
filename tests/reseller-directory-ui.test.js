@@ -96,11 +96,17 @@ test('Reseller quantity preview places green +/- controls around a centered quan
  assert.match(reseller,/<tg-button-row><tg-button type="callback_data" style="success" data="rs:confirm">/);
 });
 
-test('Reseller due clearance only offers configured payment methods',()=>{
- assert.match(reseller,/Object\.entries\(paymentNumbers\(\)\)\.filter/);
- assert.match(reseller,/method\.toLowerCase\(\)/);
- assert.match(reseller,/paymentInstructions\(method,number,f\.amount\)/);
- assert.match(reseller,/bot\.action\(\/\^rs:paymethod:/);
+test('Reseller due clearance displays configured receiving numbers and requires only Transaction ID',()=>{
+ const {paymentCard}=require('../lib/v1216-corrections');
+ const card=paymentCard({bKash:'01700000000',Nagad:'01700000000',Rocket:''});
+ assert.equal(card.keyboard.length,1);
+ assert.deepEqual(card.keyboard[0][0].copy_text,{text:'01700000000'});
+ assert.match(card.html,/bKash/);assert.match(card.html,/Nagad/);assert.doesNotMatch(card.html,/Rocket/);
+ const begin=reseller.slice(reseller.indexOf('async function beginDueClearance'),reseller.indexOf("bot.command('due'"));
+ assert.match(begin,/paymentCard\(paymentNumbers\(\)\)/);
+ assert.match(begin,/step:'trx'/);assert.match(begin,/transactionOnly:true/);
+ assert.doesNotMatch(begin,/step:'amount'|step:'method'|paymentMethod:/);
+ assert.doesNotMatch(reseller,/Choose a payment method:|paymentInstructions\(method,number,f\.amount\)/);
 });
 
 test('Add Reseller prioritizes recent activity and puts newest users nearest bottom with native navigation',()=>{
