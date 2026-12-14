@@ -8,7 +8,7 @@ const { adaptiveSignIn, enterLogin, classifyLoginFailure, watchAuthNetwork } = r
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const profileEditRoute = /^\/profiles\/manage\/[\w-]{1,128}$/;
-const workerVersion = 13;
+const workerVersion = 14;
 const isRename = mode => mode === 'rename' || mode === 'rename-live';
 const isAdd = mode => mode === 'add' || mode === 'add-live';
 const isRemove = mode => mode === 'remove' || mode === 'remove-live';
@@ -1019,16 +1019,24 @@ function controller(page) {
     };
     const passwordStep=async()=>{
       const title=text(/^enter account password$/i);
-      await one(title,'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
-      const password=page.locator('input[type="password"]').filter({visible:true});
-      const cont=control(/^continue$/i);
-      await one(password,'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
-      await one(cont,'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
+      await one(title,'PROFILE_PIN_PASSWORD_HEADING_MISSING');
       await checkOrigin();
-      stopUnless(new URL(page.url()).searchParams.get('modal')==='password-required'&&await safeTarget(password)&&await safeTarget(cont),'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
+      const url=new URL(page.url());
+      stopUnless(url.searchParams.get('modal')==='password-required'&&(url.pathname==='/account/pin'||url.pathname==='/profiles/pin-access/'+route.split('/').at(-1)),'PROFILE_PIN_PASSWORD_URL_MISMATCH');
+      // The recorded Forgot PIN modal overlays the four underlying PIN fields.
+      // Locate the smallest heading ancestor containing the account password
+      // field, rather than counting every password input on the page.
+      const scope=title.locator('xpath=ancestor::*[.//input[@type="password"] and .//*[self::button or self::a or @role="button"][translate(normalize-space(.),"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")="continue"]][1]');
+      await one(scope,'PROFILE_PIN_PASSWORD_SCOPE_MISSING');
+      const password=scope.locator('input[type="password"]').filter({visible:true});
+      await one(password,'PROFILE_PIN_PASSWORD_FIELD_AMBIGUOUS');
+      const cont=scope.getByRole('button',{name:/^continue$/i}).or(scope.getByRole('link',{name:/^continue$/i})).filter({visible:true});
+      await one(cont,'PROFILE_PIN_PASSWORD_CONTINUE_MISSING');
+      stopUnless(await safeTarget(password)&&await safeTarget(cont),'PROFILE_PIN_PASSWORD_FORM_UNSAFE');
       const secret=await getPassword();
       stopUnless(typeof secret==='string'&&secret.length>0,'PROFILE_PIN_ACCOUNT_PASSWORD_UNAVAILABLE');
-      await password.fill(secret);await click(cont,'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
+      await checkOrigin();await password.fill(secret);
+      await click(cont,'PROFILE_PIN_PASSWORD_CONTINUE_UNCONFIRMED');
       await title.waitFor({state:'hidden',timeout:12000});
     };
     const pinSettings=async()=>{
