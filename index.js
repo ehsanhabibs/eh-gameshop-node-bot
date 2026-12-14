@@ -623,6 +623,14 @@ function productKeyboard(prefix) { return Markup.inlineKeyboard([
   [styledCallback("⬅️ BACK", "stock_menu", "primary")]
 ]); }
 async function saveStock(ctx, flow, price) {
+  if(flow.crConnect){
+    if(flow.connecting)return;
+    if(!stockSellingPrice.positive(price)||String(flow.originalExpiry||"")<dhakaToday())return ctx.reply("Enter a valid future expiry and positive selling price.");
+    flow.connecting=true;
+    try{await handleCrunchyrollText.startConnection(ctx,{email:flow.email,password:flow.password,originalExpiry:flow.originalExpiry,price,customPrice:flow.step==="customPrice"});stockFlows.delete(ctx.from.id);}
+    catch(e){flow.connecting=false;return ctx.reply("Connection could not start: "+e.message);}
+    return;
+  }
   if(topup.isTopup(flow.product)){stockFlows.delete(ctx.from.id);return ctx.reply("UID top-up cannot be saved as account stock. Use /topup.");}
   let selectedPlan=selectedStockPlan(flow);
   if((flow.catalogRef||flow.vpnPlanId)&&(!selectedPlan||selectedPlan.name!==flow.product))return ctx.reply("Package changed or archived. Reopen Add Stock.");
@@ -704,7 +712,8 @@ bot.action("reminder_menu", async ctx => { await ctx.answerCbQuery(); if (!await
 bot.action("reminder_toggle_repeat", async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; data.settings ||= {}; data.settings.expiredRepeatReminderEnabled = data.settings.expiredRepeatReminderEnabled === false; await saveData(); return showStockRichScreen(ctx, expiryReminderMenuHtml()); });
 function startStockAddFlow(ctx,product,catalogRef,options={}){if(topup.isTopup(product))return ctx.reply("Free Fire is a UID Top-up service. Use /topup for package management.");const flow={mode:"add",step:"email",product,catalogRef,...options,chatId:ctx.chat.id,messageId:ctx.callbackQuery?.message?.message_id};stockFlows.set(ctx.from.id,flow);if(direct.vpn(product,data)){flow.step="vpnType";return ctx.reply("Choose VPN credential type. Stocked units require an actual expiry date.",{reply_markup:{inline_keyboard:[[{text:"LOGIN / PASSWORD",callback_data:"vs:type:login"},{text:"ACTIVATION CODE",callback_data:"vs:type:code"}]]}});}return updateStockFlowRich(ctx,flow,stockInputProgressHtml(flow,'EMAIL / ACCOUNT ID')).then(()=>ctx.reply(`📧 ${esc(product)} · Email / Account ID পাঠাও:`));}
 bot.action(/^vs:type:(login|code)$/,async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=="private"||!await requireAdmin(ctx))return;const f=stockFlows.get(ctx.from.id);if(!f||f.mode!=="add"||f.step!=="vpnType"||String(f.chatId)!==String(ctx.chat.id))return ctx.reply("Stock session expired. Reopen Add Stock and select the VPN package again.");f.credentialType=ctx.match[1];f.step=f.credentialType==="code"?"vpnCode":"email";return ctx.reply(f.step==="vpnCode"?"Send activation code.":"Send account ID / email.");});
-bot.action(/^stockprod:(.+)$/, async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; const product=ctx.match[1]; if(product==="VPN") return showStockRichScreen(ctx,vpnStockBrandHtml()); if(spotifyStock.isSpotify(product))return showStockRichScreen(ctx,spotifyStockPackageHtml()); return startStockAddFlow(ctx,product); });
+bot.action(/^stockprod:(.+)$/, async ctx => { await ctx.answerCbQuery(); if (!await requireAdmin(ctx)) return; const product=ctx.match[1]; if(product==="VPN") return showStockRichScreen(ctx,vpnStockBrandHtml()); if(/crunchyroll/i.test(product))return showStockRichScreen(ctx,'<h2>֎ ADD CRUNCHYROLL STOCK</h2><p>Telegram থেকে Account Setup করো।</p><tg-button-row><tg-button type="callback_data" style="success" data="stockcr:connect">CONNECT &amp; VERIFY</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="stockcr:manual">MANUAL ADD</tg-button></tg-button-row><p><tg-button type="callback_data" style="link" data="stock_add">← BACK</tg-button></p>'); if(spotifyStock.isSpotify(product))return showStockRichScreen(ctx,spotifyStockPackageHtml()); return startStockAddFlow(ctx,product); });
+bot.action(/^stockcr:(connect|manual)$/,async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=="private"||!await requireAdmin(ctx))return;return startStockAddFlow(ctx,"Crunchyroll",null,{crConnect:ctx.match[1]==="connect"});});
 function spotifyStockPackageHtml(){
  const plans=catalogStock.stockProducts(data.products).filter(p=>spotifyStock.isSpotify(p.name));
  const rows=plans.map(p=>'<tg-button-row><tg-button type="callback_data" style="success" data="stockcatalogpick:'+catalogStock.token(p)+'">'+esc(serviceDelivery.display(p))+' · '+(Number(p.price)>0?'৳'+Number(p.price):'SET PRICE')+'</tg-button></tg-button-row>').join('');
@@ -1131,7 +1140,7 @@ bot.on("text", async (ctx, next) => {
       return startStockAddFlow(ctx,p.name,null,{vpnPlanId:String(p.id)});
     }
   }
-  if (flow.mode === 'crunchyrollReplace') return handleCrunchyrollText(ctx, stocks.find(s => s.id === flow.stockId), input);
+  if (flow.mode === 'crunchyrollReplace'||flow.mode==='crConnectPin') return handleCrunchyrollText(ctx, stocks.find(s => s.id === flow.stockId), input);
 
 
   if(flow.mode==="linkCustomer"){
@@ -1311,9 +1320,24 @@ app.use((req,res,next)=>{
  return next();
 });
 app.use("/api/reseller",(req,res,next)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});if(!ADMIN_IDS.has(String(u.id))&&!resellerAccess.enabled(data.resellers?.[String(u.id)]))return res.status(403).json({ok:false,error:"Reseller access disabled"});return next();}); app.use(express.static(path.join(__dirname,"Public"))); app.use("/assets",express.static(path.join(__dirname,"assets")));
+async function commitConnectedCrunchyroll(draft,primary,pin,customPrice){
+  if(stocks.some(s=>crunchyrollStock.isCrunchyrollStock(s)&&String(s.email).trim().toLowerCase()===String(draft.email).trim().toLowerCase())||stocks.some(s=>s.id===draft.id))throw Error("Account or stock ID already exists.");
+  if(String(draft.originalExpiry)<dhakaToday()||!stockSellingPrice.positive(draft.price)||!primary?.primary||!/^\/profiles\/manage\/[\w-]{1,128}$/.test(primary.route))throw Error("Invalid or expired verified account.");
+  const now=new Date().toISOString(),previousProducts=data.products,previousPrice=stockPrices.Crunchyroll,previousSettings=data.settings.prices;
+  const matching=(data.products||[]).filter(p=>p.active!==false&&!serviceDelivery.manual(p)&&domain.normalizeProductKey(p.name)==="crunchyroll");
+  if(customPrice&&matching.length>1)throw Error("Multiple Crunchyroll packages found. Use Manual Add or resolve the exact package price first.");
+  const selected=matching.length===1?matching[0]:null;
+  const stock={id:draft.id,product:draft.product,email:draft.email,password:draft.password,originalExpiry:draft.originalExpiry,price:draft.price,status:"Available",lifecycleStatus:"Active",cycle:1,profiles:[{id:draft.id+"-P-"+crypto.randomUUID().replace(/-/g,"").slice(0,12),profile:primary.name,pin,primary:true,active:true,status:"Available",crProfileRoute:primary.route,crIdentityEmail:String(draft.email).trim().toLowerCase(),createdAt:now,telegramMessages:[]}],purchaseCycles:[],reminderSent:{},addedAt:now,updatedAt:now};
+  if(selected&&Number(selected.durationDays)>0){stock.catalogProductId=String(selected.id||selected.name);stock.packageName=serviceDelivery.display(selected);stock.durationDays=Number(selected.durationDays);}
+  if(customPrice){if(selected)data.products=stockSellingPrice.updatePlan(data.products,selected,draft.price);else stockPrices.Crunchyroll=draft.price;}
+  stocks.push(stock);data.settings.prices={...stockPrices};
+  try{await saveData({strict:true});}
+  catch(e){stocks.splice(stocks.indexOf(stock),1);data.products=previousProducts;if(previousPrice===undefined)delete stockPrices.Crunchyroll;else stockPrices.Crunchyroll=previousPrice;data.settings.prices=previousSettings;throw e;}
+  return stock;
+}
 const handleCrunchyrollText = crunchyrollStock.mount({
   bot, app, data, stocks, flow: stockFlows, requireAdmin, adminIds: ADMIN_IDS,
-  save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages
+  save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages, commitConnection:commitConnectedCrunchyroll
 });
 const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
   app, bot, data, requireAdmin, save: () => saveData({ strict: true }),
