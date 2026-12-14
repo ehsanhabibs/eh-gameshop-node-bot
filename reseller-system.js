@@ -133,7 +133,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   const resellerHomeKeyboard=()=>Markup.keyboard(resellerStore.homeKeyboardRows()).resize().persistent();
   function productLabel(name){const n=String(name||'').toLowerCase();if(n.includes('prime')||n==='prime')return 'Amazon Prime';if(n.includes('youtube'))return 'YouTube Premium';return String(name||'Product');}
   function resellerMenuHtml(r){return `<h2>𝗥ᴇꜱᴇʟʟᴇʀ 𝗣ᴀɴᴇʟ</h2><p>Welcome, <b>${safe(r.name||'Reseller')}</b> · ${safe(r.tier||'Rate 1')}</p><table bordered compact><tr><th>ACCOUNT</th><td>${r.active?'🟢 ACTIVE':'🔴 INACTIVE'}</td></tr><tr><th>CREDIT</th><td>${r.creditAuthorized?'🟢 ON':'🔴 OFF'}</td></tr><tr><th>${!sandbox.isOwner(r.id)&&domain.dueForReseller(data,r.id)<0?'ADVANCE BALANCE':'OUTSTANDING DUE'}</th><td>${money(Math.abs(sandbox.isOwner(r.id)?sandbox.due(data,r.id):domain.dueForReseller(data,r.id)))}</td></tr></table><p>Choose an action below. All reseller work is handled here in Telegram.</p><tg-button-row><tg-button type="callback_data" style="success" data="rs:shop">🛒 ORDER NOW</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:orders">📦 MY ORDERS</tg-button><tg-button type="callback_data" data="rs:sales">📊 PURCHASE REPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:ytrequests">⎚ YOUTUBE REQUESTS</tg-button><tg-button type="callback_data" data="rs:statement">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rs:support">🆘 SUPPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rq:open">➕ REQUEST A PRODUCT</tg-button></tg-button-row>${sandbox.isOwner(r.id)?'<tg-button-row><tg-button type="callback_data" style="primary" data="sb:list">SANDBOX · RESTORE ORDER</tg-button></tg-button-row>':''}`;}
-  function resellerOrderCategoriesHtml(){return resellerStore.storeHtml();}
+  function resellerOrderCategoriesHtml(ctx){return resellerStore.liveStoreHtml(resellerStore.activeStorePreset(data),{botUsername:ctx.botInfo?.username||''});}
 
   function resellerQuantityHtml(f,r){const unit=tierPrice(r,f.product.name,Number(f.product.price||0)),total=unit*Number(f.quantity||1),qty=Number(f.quantity||1);return `<h2>🧾 ORDER PREVIEW</h2><table bordered compact><tr><th>PRODUCT</th><td>${safe(productText(productLabel(f.product.name)))}</td></tr><tr><th>PACKAGE</th><td>${safe(f.product.package||f.product.duration||'Standard')}</td></tr><tr><th>UNIT PRICE</th><td>${money(unit)}</td></tr><tr><th>TOTAL DUE</th><td><b>${money(total)}</b></td></tr><tr><th>⛟ DELIVERY TO</th><td>Your reseller Telegram account</td></tr></table><table compact><tr><td align="center"><tg-button type="callback_data" style="success" data="rs:qty:minus">&nbsp;&nbsp;−&nbsp;&nbsp;</tg-button></td><td align="center"><tg-button type="disabled">QTY: ${qty}</tg-button></td><td align="center"><tg-button type="callback_data" style="success" data="rs:qty:plus">&nbsp;&nbsp;＋&nbsp;&nbsp;</tg-button></td></tr></table><tg-button-row><tg-button type="callback_data" style="success" data="rs:confirm">CONFIRM ORDER</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rs:cancel">CANCEL</tg-button></tg-button-row>`;}
   const adminOnly = async ctx => {
@@ -592,7 +592,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     const key=catalogStock.shopKey;
     const catalog=all.filter(p=>key(p)>=0),categories=['Amazon Prime','Crunchyroll','YouTube Premium','VPN','Netflix'];
     flows.set(ctx.from.id,{mode:'resellerShop',step:'category',categories,catalog,quantity:1});
-    return sendResellerRich(ctx,resellerOrderCategoriesHtml(),'Order categories are unavailable in this Telegram client.');
+    return sendResellerRich(ctx,resellerOrderCategoriesHtml(ctx),'Order categories are unavailable in this Telegram client.');
   }
   bot.hears('🛒 ORDER NOW', openResellerOrder);
   bot.command('order', ctx => ctx.chat?.type === 'private' ? openResellerOrder(ctx) :
@@ -629,9 +629,33 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   bot.command('activation', async ctx=>{if(ctx.chat?.type!=='private')return;const id=String(ctx.from.id),requestId=String(ctx.message?.text||'').trim().split(/\s+/)[1];const request=(data.youtubeRequests||[]).find(x=>x.id===requestId&&x.type==='individual'&&(String(x.resellerId||'')===id||String(x.customerId||'')===id));if(!request)return ctx.reply('Use /activation followed by your Individual request ID.');const html=activationHandoffHtml(request);try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}catch(_){return ctx.reply('Request: '+request.id+'\nStatus: '+request.status+'\nContact EH Gameshop Admin with your request ID. Do not send passwords or codes to this bot.');}});
   bot.command('payment', async ctx => {if(ctx.chat?.type!=='private')return ctx.reply('Open a private chat with EH Gameshop and send /payment.');if(isAdmin(ctx)&&String(ctx.message?.text||'').trim().split(/\s+/)[1]?.toLowerCase()==='diff')return sendPaymentDiff(ctx);return sendPaymentCard(ctx);});
   // Design-only commands: do not write order/session data or reuse live store callbacks.
+  const storeDesignNames={compact:'Compact Final',large:'Large Final',neutral:'Original Neutral'};
+  let changingStoreDesign=false;
+  function showStoreDesigns(ctx){
+    const active=resellerStore.activeStorePreset(data);
+    return ctx.reply('PRODUCT STORE DESIGNS\nActive: '+storeDesignNames[active]+'\nBoth customer and reseller stores use the active design. Preview or switch below.',{reply_markup:{inline_keyboard:resellerStore.STORE_PRESETS.map(p=>[{text:storeDesignNames[p]+' · PREVIEW',callback_data:'storedesign:preview:'+p},{text:p===active?'✓ ACTIVE':'USE DESIGN',callback_data:'storedesign:use:'+p}])}});
+  }
+  bot.action(/^storedesign:(preview|use):(compact|large|neutral)$/,async ctx=>{
+    if(ctx.chat?.type!=='private'||!isAdmin(ctx))return ctx.answerCbQuery('Admin only');
+    await ctx.answerCbQuery();
+    const [,action,preset]=ctx.match;
+    if(action==='preview'){
+      const html=preset==='neutral'?resellerStore.stableStorePreviewHtml():resellerStore.selectedSerifStorePreviewHtml(preset,{botUsername:ctx.botInfo?.username||''});
+      try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}catch{return ctx.reply('Preview unavailable on this client.');}
+    }
+    if(changingStoreDesign)return ctx.reply('Design change in progress.');
+    if(resellerStore.activeStorePreset(data)===preset)return showStoreDesigns(ctx);
+    changingStoreDesign=true;const previous=data.productStorePreset;
+    try{data.productStorePreset=preset;await saveData({strict:true});}
+    catch(e){if(previous===undefined)delete data.productStorePreset;else data.productStorePreset=previous;return ctx.reply('Design change could not be saved. Check the current design before retrying.');}
+    finally{changingStoreDesign=false;}
+    await ctx.reply('LIVE PRODUCT STORE · '+storeDesignNames[preset]);
+    return showStoreDesigns(ctx);
+  });
   bot.command('storepreview',async ctx=>{
     if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;
     const [,mode='links',header='0',extra]=String(ctx.message?.text||'').trim().split(/\s+/);
+    if(mode==='designs'&&header==='0'&&!extra)return showStoreDesigns(ctx);
     if(!extra&&mode==='final-blue'&&['0','large'].includes(header)){
       const html=resellerStore.selectedSerifStorePreviewHtml('large',{prompt:'choose',botUsername:ctx.botInfo?.username||'',canvaLink:true});
       try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
@@ -894,7 +918,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
       const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});if(!r.creditAuthorized)return editResellerRich(ctx,`<h2>▦ RESELLER SHOP</h2><p>Credit purchasing is not enabled. Please contact EH Gameshop Admin.</p><p><tg-button type="callback_data" data="rs:menu" style="link">← BACK TO MENU</tg-button></p>`);
       const all=(getCatalog()||[]).filter(p=>p.active!==false&&Number(tierPrice(r,p.name,Number(p.price||0)))>0);
       const key=catalogStock.shopKey;
-      const catalog=all.filter(p=>key(p)>=0);const categories=['Amazon Prime','Crunchyroll','YouTube Premium','VPN','Netflix'];flows.set(ctx.from.id,{mode:'resellerShop',step:'category',categories,catalog,quantity:1});return editResellerRich(ctx,resellerOrderCategoriesHtml());
+      const catalog=all.filter(p=>key(p)>=0);const categories=['Amazon Prime','Crunchyroll','YouTube Premium','VPN','Netflix'];flows.set(ctx.from.id,{mode:'resellerShop',step:'category',categories,catalog,quantity:1});return editResellerRich(ctx,resellerOrderCategoriesHtml(ctx));
     }
     if(action.startsWith('product:')){const f=flows.get(ctx.from.id);if(!f||f.mode!=='resellerShop')return ctx.answerCbQuery('Order session expired. Open /reseller again.',{show_alert:true});const p=f.items?.[Number(action.split(':')[1])];if(!p)return ctx.answerCbQuery('Package not found.',{show_alert:true});f.product=p;f.quantity=1;f.step='preview';flows.set(ctx.from.id,f);return editResellerRich(ctx,resellerQuantityHtml(f,data.resellers[String(ctx.from.id)]));}
     if(action==='qty:plus'||action==='qty:minus'){const f=flows.get(ctx.from.id);if(!f||f.mode!=='resellerShop'||!f.product)return ctx.answerCbQuery('Order session expired.',{show_alert:true});f.quantity=Math.max(1,Math.min(20,Number(f.quantity||1)+(action==='qty:plus'?1:-1)));flows.set(ctx.from.id,f);return editResellerRich(ctx,resellerQuantityHtml(f,data.resellers[String(ctx.from.id)]));}
