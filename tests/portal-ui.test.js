@@ -43,10 +43,11 @@ test('Mini App product catalogue and purchase/order views render product logos',
   }
 });
 
-test('Admin Mini App includes product, brand and system maintenance studios', () => {
-  for (const fn of ['productStudio', 'brandStudio', 'systemMaintenance', 'adminReport', 'lifetimeReport']) {
+test('Admin Mini App keeps brand and system studios without catalogue editing', () => {
+  for (const fn of ['brandStudio', 'systemMaintenance', 'adminReport', 'lifetimeReport']) {
     assert.match(html, new RegExp(`function ${fn}\\(`), `missing ${fn}`);
   }
+  assert.doesNotMatch(html,/function productStudio|tab\('Product Catalogue'/);
   assert.match(html, /tab\('Brand Studio',brandStudio\)/);
   assert.match(html, /tab\('System Health',systemMaintenance\)/);
 });
@@ -56,7 +57,7 @@ test('Backend exposes public catalogue/branding and authenticated product manage
     assert.ok(server.includes(route), `missing route ${route}`);
   }
   assert.match(server, /app\.use\("\/assets",express\.static/);
-  assert.match(server, /p\.active=false;p\.archivedAt=/);
+  assert.match(server, /app\.delete\('\/api\/admin\/products\/:id',catalogueWritesDisabled\)/);
   assert.match(server, /app\.post\("\/api\/customer\/subscription-orders"/);
   assert.match(server, /app\.post\("\/api\/customer\/orders\/:id\/payment"/);
 });
