@@ -658,3 +658,32 @@ test('independent admin invite and cancellation create no sale, order or ledger 
  assert.equal(JSON.stringify([data.orders,data.youtubeRequests,data.ledger]),before);
  assert.equal(data.youtubeFamilyInvites[0].state,'cancelled');assert.equal(data.youtubeFamilyInvites[0].adminOnlyCancellation,true);assert.ok(notices.every(x=>!x.includes(data.youtubeFamilyInvites[0].orderId)));
 });
+
+test('short invite refreshes saved full capacity on demand after manual cancellations without accounting changes',async()=>{
+ const token='test-family-worker-token-for-regression',old=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const manager='manager@example.test',routes=new Map(),commands=new Map(),now=Date.now(),account={email:manager,initialUsed:2,verifiedFullAt:now-60000};
+ const historic=Array.from({length:3},(_,i)=>({id:'old-'+i,orderId:'OLD-'+i,email:'old'+i+'@example.test',manager,state:'sent',source:'manual'}));
+ const data={youtubeFamilyManagers:[account],youtubeFamilyInvites:historic.slice(),youtubeRequests:[],orders:[],ledger:[]};
+ try{mount({data,requireAdmin:async()=>true,save:async()=>{},updateParent:()=>assert.fail('no order'),notifyOwner:async()=>assert.fail('no customer notice'),app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async()=>{}}}});}
+ finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}
+ const post=async(route,body={})=>{let out;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){out=v},sendStatus(v){out=v}});return out;};
+ const cmd=async(text)=>{let out;await commands.get(text.split(' ')[0].slice(1))({from:{id:1},chat:{id:1,type:'private'},message:{text},reply:async v=>{out=v}});return out;};
+ assert.equal((await post('routing',{boundManagers:[manager]})).inspectManagers,undefined);
+ assert.match(await cmd('/inv new@example.test'),/INVITE QUEUED/);
+ assert.deepEqual((await post('routing',{boundManagers:[manager]})).inspectManagers,[manager]);
+ const scan=(await post('claim',{supportsInspect:true})).job;assert.equal(scan.action,'inspect');
+ await post('result',{...scan,outcome:'inspected',snapshot:{free:4,members:[{email:historic[0].email,state:'invited'}]}});
+ assert.equal(account.verifiedFullAt,undefined);assert.equal(account.initialUsed,0);
+ assert.ok(historic[1].googleCapacityReleasedAt&&historic[2].googleCapacityReleasedAt);
+ assert.equal(historic[1].state,'sent');
+ const {job}=await post('claim',{supportsInspect:true,capacity:{free:4,emails:[historic[0].email]}});
+ assert.equal(job.email,'new@example.test');
+ await post('result',{...job,outcome:'sent'});
+ assert.deepEqual(data.orders,[]);assert.deepEqual(data.ledger,[]);
+ account.verifiedFullAt=Date.now();
+ assert.match(await cmd('/can new@example.test'),/cancellation queued/);
+ const route=await post('routing',{boundManagers:[manager]});assert.equal(route.primaryPending,true);assert.ok(!route.verifiedFullManagers?.includes(manager));
+ const cancellation=(await post('claim',{supportsCancel:true})).job;assert.equal(cancellation.action,'cancel');
+ await post('result',{...cancellation,outcome:'cancelled'});
+ assert.deepEqual(data.ledger,[]);assert.equal(data.youtubeFamilyInvites.at(-1).state,'cancelled');
+});
