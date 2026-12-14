@@ -269,6 +269,14 @@ test('PIN settings use actual toggle state, not cached picker unlock as proof of
  assert.ok(pin.includes("PROFILE_PIN_DISABLE_NOT_VERIFIED"));
  assert.ok(pin.includes('PROFILE_PIN_STALE_SAVE_CONFIRMATION'));
  assert.ok(pin.includes('PROFILE_PIN_SAVE_CONFIRMATION_MISSING'));
+ const toast=pin.match(/const saved=text\((\/.+?\/i)\);/)?.[1];
+ assert.ok(toast);
+ const pattern=new RegExp(toast.slice(1,-2),'i');
+ assert.ok(pattern.test('Click, Click! Your profile PIN is saved.'));
+ assert.ok(pattern.test('Your profile PIN is saved.'));
+ assert.ok(!pattern.test('Your profile PIN is not saved.'));
+ assert.ok(worker.includes('await switchPinProfile()'));
+ assert.ok(worker.includes('pickerReady:i>0'));
  assert.ok(pin.includes("step('PIN_SAVE_CONFIRMED')"));
  assert.ok(!pin.includes('enterProfilePin(pin)'));
  assert.ok(pin.includes("await toggleState()==='true'"));
