@@ -380,6 +380,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if(scopedViewerSockets.size||modeChanging||switching||familySelecting||familyRouting||checkingQueue||stoppingWorker||familyBusy||crDisplayJob||familyDisplayJob||worker&&queueHadJob||activeCrLogin()||pendingLogin||priorityActive()||handoffAt||setup&&!waiting){
         manualExitTimer=setTimeout(attempt,1000);manualExitTimer.unref?.();return;
       }
+      try{fs.rmSync(familyWindowFile,{force:true});fs.rmSync(exclusiveFile,{force:true});}
+      catch(error){console.warn('MANUAL_EXIT_STATE_SAVE_FAILED',error.code||error.name);manualExitTimer=setTimeout(attempt,1000);manualExitTimer.unref?.();return;}
       if(setup){
         // Abandon the manual setup as review, never as a verified login.
         // Persist the provider hold through the existing feedback path.
@@ -391,7 +393,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(familyWorker)familyMessage('drain');
         void reportLoginSetup(setup,'review');
       }
-      fs.rmSync(familyWindowFile,{force:true});fs.rmSync(exclusiveFile,{force:true});
       // Do not clear reset/verification holds or alter account bindings.
       exclusiveMode='';exclusiveRun=false;handoffAt=0;priorityNotice='';stopGeneration++;
       console.log('SERVICE_AUTO_QUEUE_RESUMED_VIEWER_EXIT');
