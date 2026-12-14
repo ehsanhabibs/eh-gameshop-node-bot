@@ -349,8 +349,8 @@ async function sendDueClearanceMessages(request){
 async function deliverDueClearanceMessages(request){
  request.telegramMessages||=[];
  for(const adminId of ADMIN_IDS)try{if(request.telegramMessages.some(ref=>ref.kind==='admin_due_review'&&String(ref.chatId)===String(adminId)))continue;const sent=await adminTopics.telegram('due',bot.telegram).callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:dueReviewHtml(request)}});domain.trackTelegramMessage(request,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_due_review'});}catch(e){console.error('Admin due review message failed:',request.id,e.message);}
- try{if(!request.telegramMessages.some(ref=>['reseller_due_confirmed','reseller_due_status'].includes(ref.kind))){const confirmed=request.status==='Confirmed';const sent=await bot.telegram.callApi('sendRichMessage',{chat_id:Number(request.resellerId),rich_message:{html:dueResellerStatusHtml(request)}});domain.trackTelegramMessage(request,{chatId:sent.chat.id,messageId:sent.message_id,kind:confirmed?'reseller_due_confirmed':'reseller_due_status'});}}catch(e){console.error('Reseller due status message failed:',request.id,e.message);}
- if([...ADMIN_IDS].every(id=>request.telegramMessages.some(ref=>ref.kind==='admin_due_review'&&String(ref.chatId)===String(id)))&&request.telegramMessages.some(ref=>['reseller_due_confirmed','reseller_due_status'].includes(ref.kind)))request.reviewNoticeSentAt=new Date().toISOString();else request.reviewNoticeRetryAt=new Date(Date.now()+60000).toISOString();await saveData();
+ try{if(data.resellers?.[String(request.resellerId)]?.channel!=='whatsapp_only'&&!request.telegramMessages.some(ref=>['reseller_due_confirmed','reseller_due_status'].includes(ref.kind))){const confirmed=request.status==='Confirmed';const sent=await bot.telegram.callApi('sendRichMessage',{chat_id:Number(request.resellerId),rich_message:{html:dueResellerStatusHtml(request)}});domain.trackTelegramMessage(request,{chatId:sent.chat.id,messageId:sent.message_id,kind:confirmed?'reseller_due_confirmed':'reseller_due_status'});}}catch(e){console.error('Reseller due status message failed:',request.id,e.message);}
+ if([...ADMIN_IDS].every(id=>request.telegramMessages.some(ref=>ref.kind==='admin_due_review'&&String(ref.chatId)===String(id)))&&(data.resellers?.[String(request.resellerId)]?.channel==='whatsapp_only'||request.telegramMessages.some(ref=>['reseller_due_confirmed','reseller_due_status'].includes(ref.kind))))request.reviewNoticeSentAt=new Date().toISOString();else request.reviewNoticeRetryAt=new Date(Date.now()+60000).toISOString();await saveData();
 }
 async function checkDueReviewWindows(){
  for(const request of data.dueClearanceRequests||[]){if(request.status==='Pending'&&request.autoVerifyUntil&&!duePayment.awaitingAuto(request)&&!request.reviewNoticeSentAt&&!(Date.parse(request.reviewNoticeRetryAt)>Date.now())&&!dueNoticeInFlight.has(request.id)){try{await sendDueClearanceMessages(request);if(request.status!=='Pending')await syncDueClearanceMessages(request);}catch(e){console.warn('Due review fallback notice failed',request.id,e.message);}}}
@@ -1227,7 +1227,9 @@ const app=express();
 const whatsappYoutubeEngine=require("./lib/shared-youtube-invite-engine").createSharedYoutubeInvite({data,saveData,getCatalog:()=>resellerProductCatalog(),quote:(id,p)=>tierPrice(data.resellers[id],p.name,Number(p.price||stockPrices[p.name]||0)),classifyOrder:o=>youtubeFamilyInvites.classifyOrder(o),startOrderProgress:o=>youtubeFamilyInvites.startOrderProgress(o),refreshNotice:o=>youtubeFamilyInvites.refreshNotice(o),notifyAdmin:notifyYoutubeResellerAdmins});
 const whatsappYoutube=require("./lib/whatsapp-youtube-invite-handler").createHandler({engine:whatsappYoutubeEngine,identity:whatsappLinkPilot.youtubeIdentity,data,saveData});
 const whatsappPayment=require("./lib/whatsapp-due-payment").createPayment({data,identity:whatsappLinkPilot.youtubeIdentity,submit:submitSharedDuePayment,dueFor:id=>domain.dueForReseller(data,id),saveData});
-require("./lib/whatsapp-webhook").mount(app,express,{linkPilot:whatsappLinkPilot,youtube:whatsappYoutube,payment:whatsappPayment});
+require("./lib/whatsapp-webhook").mount(app,express,{linkPilot:whatsappLinkPilot,youtube:whatsappYoutube,payment:whatsappPayment,notifyRegistration:async({id,name})=>{
+ for(const adminId of ADMIN_IDS)try{await bot.telegram.sendMessage(Number(adminId),'NEW WHATSAPP RESELLER\n'+name+'\nID: '+id+'\nPending approval · Credit OFF',{reply_markup:{inline_keyboard:[[{text:'OPEN RESELLER',callback_data:'rs:detail:'+id}]]}});}catch(e){console.warn('WHATSAPP_REGISTRATION_NOTICE_FAILED',e.message);}
+}});
 app.use(express.json({limit:"5mb"}));
 // Authenticated API and HTML must not reuse an old role, catalogue, or checkout screen.
 app.use((req,res,next)=>{
@@ -1621,6 +1623,7 @@ function youtubeRequestStatusHtml(parent){
 }
 async function notifyYoutubeRequestOwner(parent){
  if(parent.resellerId)await youtubeFamilyInvites.refreshNotice(parent);
+ if(data.resellers?.[String(parent.resellerId||parent.customerId)]?.channel==='whatsapp_only')return;
  const html=youtubeRequestStatusHtml(parent),refs=(parent.telegramMessages||[]).filter(x=>x.kind==='youtube_reseller_status');
  if(refs.length){await syncTrackedMessages({targets:[parent],filterRef:ref=>ref.kind==='youtube_reseller_status',telegram:bot.telegram,save:saveData,render:async()=>({rich:true,rich_message:{html}}),sendFallback:async ref=>bot.telegram.callApi('sendRichMessage',{chat_id:Number(ref.chatId),rich_message:{html}})});return;}
  try{const sent=await bot.telegram.callApi('sendRichMessage',{chat_id:Number(parent.resellerId||parent.customerId),rich_message:{html}});domain.trackTelegramMessage(parent,{chatId:sent.chat.id,messageId:sent.message_id,kind:'youtube_reseller_status'});await saveData();}catch(e){console.error('YouTube request status notification failed:',parent.id,e.message);}
