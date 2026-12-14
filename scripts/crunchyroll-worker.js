@@ -8,7 +8,7 @@ const { adaptiveSignIn, enterLogin, classifyLoginFailure, watchAuthNetwork } = r
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const profileEditRoute = /^\/profiles\/manage\/[\w-]{1,128}$/;
-const workerVersion = 12;
+const workerVersion = 13;
 const isRename = mode => mode === 'rename' || mode === 'rename-live';
 const isAdd = mode => mode === 'add' || mode === 'add-live';
 const isRemove = mode => mode === 'remove' || mode === 'remove-live';
@@ -973,62 +973,130 @@ function controller(page) {
 
   // Only set a PIN on the newly created, uniquely identified profile. Unknown
   // site layouts are stopped for review instead of clicking unrelated settings.
-  async function setupNewProfilePin(name, route, pin, email, getPassword, {primary=false,beforeMutation=async()=>{}}={}) {
-    stopUnless(/^\d{4}$/.test(pin)&&typeof getPassword==='function','PROFILE_PIN_REQUEST_INVALID');
+  async function setupNewProfilePin(name, route, pin, email, getPassword, {primary=false,beforeMutation=async()=>{},remove=false}={}) {
+    stopUnless((remove?pin==='':/^\d{4}$/.test(pin))&&typeof getPassword==='function','PROFILE_PIN_REQUEST_INVALID');
+    const checkOrigin=async()=>{await guard();stopUnless(new URL(page.url()).origin===origin,'PROFILE_PIN_SETTINGS_ORIGIN_CHANGED');};
+    const control=label=>page.getByRole('button',{name:label}).or(page.getByRole('link',{name:label})).filter({visible:true});
+    const one=async (loc,reason)=>{await loc.first().waitFor({timeout:12000});stopUnless(await count(loc)===1,reason);return loc;};
+    const safeTarget=async loc=>tabRead(loc.evaluate(el=>(!el.form||new URL(el.form.action,location.href).origin===location.origin)&&(!el.hasAttribute('formaction')||new URL(el.getAttribute('formaction'),location.href).origin===location.origin)));
+    const click=async(loc,reason)=>{await one(loc,reason);await checkOrigin();stopUnless(await safeTarget(loc),reason);await loc.click();await checkOrigin();};
+    const heading=text(name+', Manage Your Profile PIN');
+    const challenge=text(/^enter your profile pin$/i);
+        const pickerTile=()=>page.locator('[data-t="profile-name"]').filter({visible:true}).and(text(name));
+    const toggle=async()=>{
+      const named=page.getByRole('switch',{name:/^profile pin$/i}).or(page.getByRole('checkbox',{name:/^profile pin$/i})).filter({visible:true});
+      if(await count(named))return named;
+      // The observed settings card contains one PIN toggle. Accept an unlabeled
+      // semantic switch only inside that exact card, not elsewhere on the page.
+      const card=heading.locator('xpath=ancestor::*[.//*[@role="switch" or @role="checkbox" or (@type="checkbox" and self::input)]][1]');
+      return card.locator('[role="switch"],[role="checkbox"],input[type="checkbox"]').filter({visible:true});
+    };
+    const toggleState=async()=>{const t=await one(await toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');return t.evaluate(el=>el.getAttribute('aria-checked')??(el instanceof HTMLInputElement?String(el.checked):null));};
+    const openPicker=async()=>{
+      await checkOrigin();
+      // Use the established read-only roster navigation to reach the picker; never edit the profile.
+      if(!await count(profilePicker)){await showManage();await done.click();}
+      await one(profilePicker,'PROFILE_PIN_PICKER_UNCONFIRMED');
+      stopUnless(!await count(challenge),'PROFILE_PIN_PICKER_UNCONFIRMED');
+    };
+    const select=async()=>{
+      await openPicker();
+      await click(pickerTile(),'PROFILE_PIN_TARGET_SELECTION_FAILED');
+      // The welcome animation can keep the picker visible briefly; wait for a real destination.
+      for(let i=0;i<60;i++){
+        await checkOrigin();
+        if(await count(challenge)){
+          stopUnless(new URL(page.url()).pathname==='/profiles/pin-access/'+route.split('/').at(-1)&&await count(text(name))===1,'PROFILE_PIN_TARGET_CHANGED');
+          return 'locked';
+        }
+        if(!await count(profilePicker)&&!await count(pinPrompt)){
+          const path=new URL(page.url()).pathname;
+          if(!path.startsWith('/profiles/')){await delay(700);return 'unlocked';}
+        }
+        await delay(250);
+      }
+      throw Error('PROFILE_PIN_TARGET_SELECTION_FAILED');
+    };
+    const passwordStep=async()=>{
+      const title=text(/^enter account password$/i);
+      await one(title,'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
+      const password=page.locator('input[type="password"]').filter({visible:true});
+      const cont=control(/^continue$/i);
+      await one(password,'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
+      await one(cont,'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
+      await checkOrigin();
+      stopUnless(new URL(page.url()).searchParams.get('modal')==='password-required'&&await safeTarget(password)&&await safeTarget(cont),'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
+      const secret=await getPassword();
+      stopUnless(typeof secret==='string'&&secret.length>0,'PROFILE_PIN_ACCOUNT_PASSWORD_UNAVAILABLE');
+      await password.fill(secret);await click(cont,'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
+      await title.waitFor({state:'hidden',timeout:12000});
+    };
+    const pinSettings=async()=>{
+      await checkOrigin();
+      stopUnless(new URL(page.url()).pathname==='/account/pin','PROFILE_PIN_SETTINGS_UNCONFIRMED');
+      await one(heading,'PROFILE_PIN_TARGET_CHANGED');
+    };
+    const verify=async()=>{
+      stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
+      const after=await readTile(name);
+      stopUnless(after.route===route&&after.primary===primary,'PROFILE_PIN_TARGET_CHANGED');
+      const result=await select();
+      if(remove){stopUnless(result==='unlocked','PROFILE_PIN_REMOVAL_NOT_VERIFIED');}
+      else{
+        stopUnless(result==='locked','PROFILE_PIN_UNLOCK_NOT_VERIFIED');
+        stopUnless(await enterProfilePin(pin)==='selected','PROFILE_PIN_UNLOCK_NOT_VERIFIED');
+      }
+      stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
+      await open('/account/pin');await pinSettings();
+      stopUnless(await toggleState()===(remove?'false':'true'),'PROFILE_PIN_FINAL_STATE_NOT_VERIFIED');
+      const final=await readTile(name);
+      stopUnless(final.route===route&&final.primary===primary,'PROFILE_PIN_TARGET_CHANGED');
+      return true;
+    };
     stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
     const verified=await readTile(name);
     stopUnless(verified.primary===primary&&verified.route===route,'PROFILE_PIN_TARGET_CHANGED');
-    await showManage();await done.click();await profilePicker.waitFor({timeout:8000});
-    stopUnless(await selectUnlockedProfile([name]),'PROFILE_PIN_TARGET_SELECTION_FAILED');
-    stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
-    const safeTarget=async control=>tabRead(control.evaluate(el=>
-      (!el.form||new URL(el.form.action,location.href).origin===location.origin)&&
-      (!el.hasAttribute('formaction')||new URL(el.getAttribute('formaction'),location.href).origin===location.origin)));
-    const checkOrigin=async()=>{await guard();stopUnless(new URL(page.url()).origin===origin,'PROFILE_PIN_SETTINGS_ORIGIN_CHANGED');};
-    await checkOrigin();
-    const entry=page.getByRole('link',{name:/^profile pin$/i}).or(page.getByRole('button',{name:/^profile pin$/i})).filter({visible:true});
-    await entry.first().waitFor({timeout:6000});
-    stopUnless(await count(entry)===1&&await safeTarget(entry),'PROFILE_PIN_SETTINGS_UNCONFIRMED');
-    await entry.click();await checkOrigin();
-    const heading=page.getByRole('heading',{name:/^profile pin$/i}).filter({visible:true});
-    await heading.waitFor({timeout:5000});
-    const toggle=page.getByRole('switch',{name:/^(?:enable |use |require )?profile pin$/i}).or(page.getByRole('checkbox',{name:/^(?:enable |use |require )?profile pin$/i})).filter({visible:true});
-    await toggle.waitFor({timeout:5000});
-    stopUnless(await count(toggle)===1,'PROFILE_PIN_TOGGLE_UNCONFIRMED');
-    const state=await toggle.evaluate(el=>el.getAttribute('aria-checked')??(el instanceof HTMLInputElement?String(el.checked):null));
-    stopUnless(state==='false','PROFILE_PIN_NOT_CONFIRMED_OFF');
-    await beforeMutation();await checkOrigin();await toggle.click();await checkOrigin();
-    const auth=page.getByRole('dialog').filter({hasText:/\b(?:account password|primary account password)\b/i,visible:true});
-    await auth.waitFor({timeout:8000});
-    const password=auth.locator('input[type="password"]').filter({visible:true});
-    const cont=auth.getByRole('button',{name:/^continue$/i}).filter({visible:true});
-    stopUnless(await count(auth)===1&&await count(password)===1&&await count(cont)===1&&await safeTarget(password)&&await safeTarget(cont),'PROFILE_PIN_PASSWORD_DIALOG_UNCONFIRMED');
-    const secret=await getPassword();stopUnless(typeof secret==='string'&&secret.length>0,'PROFILE_PIN_ACCOUNT_PASSWORD_UNAVAILABLE');
-    await checkOrigin();await password.fill(secret);await cont.click();await checkOrigin();
-    const form=page.getByRole('dialog').filter({hasText:/\b(?:create|set|new|choose)\b[^\n]{0,55}\b(?:profile )?pin\b/i,visible:true});
-    await form.waitFor({timeout:8000});
-    const inputs=form.locator('input[inputmode="numeric"],input[type="password"][maxlength="4"],input[maxlength="1"],input[maxlength="4"]').filter({visible:true});
+    const selected=await select();
+    if(selected==='locked'){
+      await click(control(/^forgot pin\??$/i),'PROFILE_PIN_FORGOT_UNCONFIRMED');
+      // Password acceptance can remove the old PIN. Persist the mutation fence first.
+      await beforeMutation();
+      await passwordStep();
+      await one(text(/^create a new pin$/i),'PROFILE_PIN_RESET_PROMPT_UNCONFIRMED');
+      stopUnless(new URL(page.url()).searchParams.get('modal')==='create-pin-prompt','PROFILE_PIN_RESET_PROMPT_UNCONFIRMED');
+      if(remove){
+        await click(control(/^no,?\s*thanks!?$/i),'PROFILE_PIN_REMOVE_UNCONFIRMED');
+        await text(/^create a new pin$/i).waitFor({state:'hidden',timeout:12000});
+        return verify();
+      }
+      await click(control(/^yes,?\s*let['’]s go!?$/i),'PROFILE_PIN_RESET_PROMPT_UNCONFIRMED');
+      await heading.waitFor({timeout:12000});
+    }else{
+      if(remove)return verify();
+      // The video confirms this is the destination of Settings > Profile PIN.
+      // Direct navigation is equivalent, and the named heading is mandatory.
+      await open('/account/pin');
+    }
+    await pinSettings();
+    stopUnless(await toggleState()==='false','PROFILE_PIN_NOT_CONFIRMED_OFF');
+    await beforeMutation();
+    await click(await toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');
+    await passwordStep();
+    const formTitle=text(/^create a profile pin$/i);
+    await one(formTitle,'PROFILE_PIN_FORM_UNCONFIRMED');
+    stopUnless(new URL(page.url()).pathname==='/account/pin'&&new URL(page.url()).searchParams.get('modal')==='create-pin'&&await count(text(name))===1,'PROFILE_PIN_TARGET_CHANGED');
+    const inputs=page.locator('input[inputmode="numeric"],input[type="password"][maxlength="4"],input[maxlength="1"],input[maxlength="4"]').filter({visible:true});
     const n=await count(inputs);
-    stopUnless(await count(form)===1&&(n===1||n===4||n===2||n===8),'PROFILE_PIN_FORM_UNCONFIRMED');
+    stopUnless(n===1||n===4,'PROFILE_PIN_FORM_UNCONFIRMED');
     for(let i=0;i<n;i++){
       const input=inputs.nth(i);stopUnless(await safeTarget(input),'PROFILE_PIN_FORM_ORIGIN_CHANGED');
-      await input.fill(n===1||n===2?pin:pin[i%4]);
+      await input.fill(n===1?pin:pin[i]);
     }
-    const submit=form.getByRole('button',{name:/^(?:save(?: pin)?|create pin|set pin|confirm(?: pin)?|continue)$/i}).filter({visible:true});
-    stopUnless(await count(submit)===1&&await safeTarget(submit),'PROFILE_PIN_SAVE_UNCONFIRMED');
-    await checkOrigin();await submit.click();await form.waitFor({state:'hidden',timeout:8000});
-    await checkOrigin();
-    // Do not trust the settings screen alone: reopen the exact profile and
-    // require a PIN challenge which the requested PIN actually unlocks.
-    stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
-    const after=await readTile(name);stopUnless(after.route===route&&after.primary===primary,'PROFILE_PIN_TARGET_CHANGED');
-    await showManage();await done.click();await profilePicker.waitFor({timeout:8000});
-    const tile=text(name);stopUnless(await count(tile)===1&&!await count(pinPrompt),'PROFILE_PIN_TARGET_SELECTION_FAILED');
-    await tile.click();await pinPrompt.first().waitFor({timeout:8000});
-    stopUnless(await enterProfilePin(pin)==='selected','PROFILE_PIN_UNLOCK_NOT_VERIFIED');
-    stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
-    const final=await readTile(name);stopUnless(final.route===route&&final.primary===primary,'PROFILE_PIN_TARGET_CHANGED');
-    return true;
+    await click(control(/^submit$/i),'PROFILE_PIN_SAVE_UNCONFIRMED');
+    await formTitle.waitFor({state:'hidden',timeout:12000});
+    await pinSettings();
+    stopUnless(await toggleState()==='true','PROFILE_PIN_SAVE_UNCONFIRMED');
+    return verify();
   }
   async function replace(job, report = async () => {}, { verifiedEmail, renameProgress = new Map(), progress = createProgress(), getPassword } = {}) {
     const emit = async (code, target, name, checkpoint) => {
@@ -1100,11 +1168,11 @@ function controller(page) {
         stopUnless(job.targets.length>0&&job.targets.length===job.names.length&&job.names.length===job.profilePins?.length,'PROFILE_PIN_REQUEST_INVALID');
         for(const [i,target] of job.targets.entries()){
           const name=job.names[i],pin=job.profilePins[i];
-          stopUnless(name===target.oldName&&/^\d{4}$/.test(pin),'PROFILE_PIN_REQUEST_INVALID');
+          stopUnless(name===target.oldName&&(job.pinRemove===true?pin==='':/^\d{4}$/.test(pin)),'PROFILE_PIN_REQUEST_INVALID');
           const existing=await readTile(name);
           stopUnless(!target.expectedRoute||target.expectedRoute===existing.route,'PROFILE_PIN_TARGET_CHANGED');
           stage='SET_EXISTING_PROFILE_PIN';
-          await setupNewProfilePin(name,existing.route,pin,job.email,getPassword,{primary:existing.primary,beforeMutation:async()=>{
+          await setupNewProfilePin(name,existing.route,pin,job.email,getPassword,{primary:existing.primary,remove:job.pinRemove===true,beforeMutation:async()=>{
             await emit('pinning',target,name);
             sentMutation=true;replaySafe=false;
           }});
