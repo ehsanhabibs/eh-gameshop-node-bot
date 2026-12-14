@@ -644,17 +644,17 @@ test('independent admin invite and cancellation create no sale, order or ledger 
  async function cmd(text,id=1){let result;await commands.get(text.split(' ')[0].slice(1))({from:{id},chat:{id,type:'private'},message:{text},reply:async x=>{result=x}});return result;}
  async function post(route,body={}){let result;await routes.get('/api/youtube-family/'+route)({body:{manager:'manager@example.test',...body},get:()=> 'Bearer '+token},{set(){},json(x){result=x},sendStatus(x){result=x}});return result;}
  await cmd('/invitemanager manager@example.test 0');
- await cmd('/inviteexternal member@example.test',9);assert.equal((data.youtubeFamilyInvites||[]).length,0);
- assert.match(await cmd('/inviteexternal member@example.test'),/No order or charge created/);
- assert.match(await cmd('/inviteexternal member@example.test'),/Existing invitation/);
+ await cmd('/inv member@example.test',9);assert.equal((data.youtubeFamilyInvites||[]).length,0);
+ const queued=await cmd('/inv member@example.test');assert.match(queued,/No order or charge created/);assert.doesNotMatch(queued,/INV-/);
+ assert.match(await cmd('/inv member@example.test'),/Existing invitation/);
  assert.equal(data.youtubeFamilyInvites.length,1);
  assert.equal(data.youtubeFamilyInvites[0].source,'admin_external');
  const {job}=await post('claim');assert.equal(job.email,'member@example.test');
  assert.deepEqual(await post('result',{...job,outcome:'sent'}),{state:'sent'});
  assert.equal(JSON.stringify([data.orders,data.youtubeRequests,data.ledger]),before);
- assert.match(await cmd('/invitecancel member@example.test'),/cancellation queued/);
+ const cancellation=await cmd('/can member@example.test');assert.match(cancellation,/cancellation queued/);assert.doesNotMatch(cancellation,/INV-/);
  const cancel=(await post('claim',{supportsCancel:true})).job;assert.equal(cancel.action,'cancel');
  assert.deepEqual(await post('result',{...cancel,outcome:'cancelled'}),{state:'cancelled'});
  assert.equal(JSON.stringify([data.orders,data.youtubeRequests,data.ledger]),before);
- assert.equal(data.youtubeFamilyInvites[0].state,'cancelled');
+ assert.equal(data.youtubeFamilyInvites[0].state,'cancelled');assert.equal(data.youtubeFamilyInvites[0].adminOnlyCancellation,true);assert.ok(notices.every(x=>!x.includes(data.youtubeFamilyInvites[0].orderId)));
 });
