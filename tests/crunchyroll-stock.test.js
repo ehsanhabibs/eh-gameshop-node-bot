@@ -761,3 +761,41 @@ test('PIN jobs require v11 worker and exact successful PIN verification before s
   assert.equal(account.profiles.length,0);
  }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
 });
+
+test('existing PIN plan selects only exact available unassigned profiles without saved PINs',()=>{
+ const account={...stock(),originalExpiry:'2099-12-31'};
+ account.profiles[0].pin='';account.profiles[1].pin='';account.profiles[1].customerId='active';
+ const plan=buildPlan(account,'Alicia 0123',[],'pin');
+ assert.deepEqual(plan.targets,[{profileId:'p0',oldName:'Alicia',slot:1}]);
+ assert.deepEqual(plan.profilePins,['0123']);
+ assert.throws(()=>buildPlan(account,'Bela 1234',[],'pin'),/available unassigned/);
+ assert.throws(()=>buildPlan(account,'Chris 1234',[],'pin'),/available unassigned/);
+ assert.throws(()=>buildPlan(account,'Missing 1234',[],'pin'),/exact, unique/);
+ assert.throws(()=>buildPlan(account,'Alicia',[],'pin'),/4-digit PIN/);
+});
+test('existing PIN job reserves profile, needs v12 and saves verified PIN without replacing identity',async()=>{
+ const crypto=require('node:crypto'),token='existing-pin-test-token-not-production-123',bridge='existing-pin-test-bridge-not-production-123';
+ const previousToken=process.env.CRUNCHYROLL_WORKER_TOKEN,previousBridge=process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+ process.env.CRUNCHYROLL_WORKER_TOKEN=token;process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=bridge;
+ try{
+  const actions=new Map(),routes=new Map(),flow=new Map(),account={...stock(),originalExpiry:'2099-12-31'},data={},messages=[];
+  account.profiles[0]={...account.profiles[0],pin:'',primary:true,crProfileRoute:'/profiles/manage/primary',crIdentityEmail:account.email,status:'Available'};
+  const record=async(...args)=>{messages.push(args);return {message_id:messages.length};};
+  const handle=mount({bot:{command:()=>{},action:(k,h)=>actions.set(k,h),telegram:{sendMessage:record,editMessageText:record}},app:{post:(k,...f)=>routes.set(k,f)},data,stocks:[account],flow,save:async()=>{},requireAdmin:async()=>true,syncStock:async()=>{}});
+  const ctx={from:{id:1},chat:{id:1,type:'private'},reply:record,answerCbQuery:async()=>{},callbackQuery:{message:{message_id:1}}};
+  const action=async value=>{const [pattern,fn]=[...actions].find(([k])=>k instanceof RegExp&&k.test(value));ctx.match=value.match(pattern);return fn(ctx);};
+  const identity=Buffer.from(account.id+':'+account.email).toString('base64url'),key='cr1.'+identity+'.'+crypto.createHmac('sha256',token).update('cr-worker-v1:'+identity).digest('base64url');
+  const call=async(name,body)=>{const [auth,fn]=routes.get('/api/cr-worker/'+name);const req={body,get:h=>h==='Authorization'?'Bearer '+key:bridge};const out={};const res={set(){},json(v){out.body=v;return res;},sendStatus(v){out.code=v;return res;}};let next=false;await auth(req,res,()=>next=true);if(next)await fn(req,res);return out;};
+  await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 0123');
+  assert.doesNotMatch(messages.at(-1)[0],/0123/);
+  await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+  assert.ok(account.profiles[0].reservedForItemId);
+  assert.equal((await call('claim',{email:account.email,version:11})).body.job,null);
+  const job=(await call('claim',{email:account.email,version:12})).body.job;
+  assert.equal(job.mode,'pin');assert.deepEqual(job.profilePins,['0123']);
+  const result=await call('result',{id:job.id,claimId:job.claimId,outcome:'success',changes:[{profileId:'p0',name:'Alicia',primary:true,profileRoute:'/profiles/manage/primary',pinVerified:true}]});
+  assert.equal(result.body.status,'done');
+  assert.equal(account.profiles.length,5);assert.equal(account.profiles[0].id,'p0');assert.equal(account.profiles[0].pin,'0123');assert.equal(account.profiles[0].reservedForItemId,null);
+  assert.equal(account.profiles[1].pin,'1234');
+ }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
+});
