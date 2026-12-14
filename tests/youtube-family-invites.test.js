@@ -401,7 +401,17 @@ test('dashboard registration defaults to five free slots and Google corrects man
  assert.equal((await post('result',target,{...scan,outcome:'inspected',snapshot:{free:0,members:Array.from({length:5},(_,i)=>({email:'member'+i+'@example.test',state:'joined'}))}})).state,'inspected');
  assert.equal(account.initialUsed,5);
  assert.equal((await post('claim',target,{supportsInspect:true})).job,null);
+ // A logged-out full group must not wake automatically or accept a
+ // partial capacity hint. A targeted admin verification can reopen it.
+ assert.ok(account.verifiedFullAt);
  await post('claim',target,{supportsInspect:true,capacity:{free:3,emails:[]}});
+ assert.equal(account.initialUsed,5);
+ assert.ok(account.verifiedFullAt);
+ await post('manual-verified',target);
+ const recheck=(await post('claim',target,{supportsInspect:true})).job;
+ assert.equal(recheck.action,'inspect');
+ await post('result',target,{...recheck,outcome:'inspected',snapshot:{free:3,members:Array.from({length:2},(_,i)=>({email:'member'+i+'@example.test',state:'joined'}))}});
+ assert.equal(account.verifiedFullAt,undefined);
  assert.equal(account.initialUsed,2);
  await post('claim',other,{supportsInspect:true,capacity:{free:5,emails:[]}});
  assert.equal(data.youtubeFamilyManagers.find(m=>m.email===other).initialUsed,0);
@@ -571,4 +581,33 @@ test('manager verification hold survives restart, blocks claims and routing, and
  assert.equal(job.manager,manager);assert.equal(job.state,'queued');assert.equal(item.status,'Pending Review');
  let reply;await commands.get('ytresume')({from:{id:1},chat:{id:1,type:'private'},message:{text:'/ytresume '+manager+' confirmed'},reply:async s=>{reply=s;}});
  assert.match(reply,/First finish Google verification/);assert.ok(data.youtubeFamilyManagers[0].deliveryHold);
+});
+
+test('verified full group stays dormant after restart, targeted fresh scan can reopen it; verification auto-recovers but restriction remains',async()=>{
+ const token='test-family-worker-token-manager-lifecycle',old=process.env.YOUTUBE_FAMILY_WORKER_TOKEN,manager='full@example.test',other='other@example.test',routes=new Map(),commands=new Map();
+ const account={email:manager,initialUsed:0},data={youtubeFamilyManagers:[account,{email:other,initialUsed:0}],youtubeRequests:[],youtubeFamilyInvites:[]};
+ const setup=()=>{process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;try{mount({data,save:async()=>{},requireAdmin:async()=>true,updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async()=>{}}}});}finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}};
+ const post=async(route,body={})=>{let out;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){out=v},sendStatus(v){out=v}});return out;};
+ const members=Array.from({length:5},(_,i)=>({email:'member'+i+'@example.test',state:'joined'}));
+ setup();
+ assert.equal((await post('claim',{capacity:{free:0,emails:members.map(m=>m.email)}})).job,null);
+ assert.ok(account.verifiedFullAt);
+ setup();
+ let route=await post('routing',{boundManagers:[manager,other]});
+ assert.deepEqual(route.verifiedFullManagers,[manager]);assert.ok(!route.standbyManagers.includes(manager));assert.equal(route.primaryPending,false);
+ assert.equal((await post('claim',{capacity:{free:1,emails:members.slice(0,4).map(m=>m.email)}})).job,null);
+ assert.ok(account.verifiedFullAt);
+ await post('manual-verified');let scan=(await post('claim',{supportsInspect:true})).job;
+ assert.equal(scan.action,'inspect');
+ await post('result',{...scan,outcome:'inspected',snapshot:{free:1,members:members.slice(0,4)}});
+ assert.equal(account.verifiedFullAt,undefined);
+ await post('routing-feedback',{target:manager,reason:'VERIFICATION_REQUIRED'});assert.ok(account.deliveryHold);
+ await post('manual-verified');scan=(await post('claim',{supportsInspect:true})).job;
+ await post('result',{...scan,outcome:'inspected',snapshot:{free:1,members:members.slice(0,4)}});
+ assert.equal(account.deliveryHold,undefined);
+ account.deliveryHold={reason:'GOOGLE_SEND_ELIGIBILITY_OR_CAPACITY',at:Date.now()};
+ await post('manual-verified');scan=(await post('claim',{supportsInspect:true})).job;
+ await post('result',{...scan,outcome:'inspected',snapshot:{free:1,members:members.slice(0,4)}});
+ assert.equal(account.deliveryHold.reason,'GOOGLE_SEND_ELIGIBILITY_OR_CAPACITY');
+ assert.equal((await post('claim')).job,null);
 });
