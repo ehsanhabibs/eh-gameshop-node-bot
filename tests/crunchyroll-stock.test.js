@@ -811,6 +811,17 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   assert.equal(account.profiles[1].reservedForItemId,job.id);
   const fresh=(await call('claim',{email:account.email,version:14})).body.job;
   assert.notEqual(fresh.id,job.id);assert.deepEqual(fresh.profilePins,['9876']);assert.equal(account.profiles[0].reservedForItemId,fresh.id);
+  const checkpoint={id:fresh.id,claimId:fresh.claimId,profileId:'p0',name:'Alicia',pinCheckpoint:true};
+  assert.equal((await call('progress',{...checkpoint,code:'pinning'})).body.pinCheckpointReady,true);
+  const verifiedPin={...checkpoint,code:'pinned',profileRoute:'/profiles/manage/primary',primary:true};
+  assert.equal((await call('progress',{...verifiedPin,claimId:job.claimId})).code,409);
+  assert.equal((await call('progress',{...verifiedPin,profileRoute:'/profiles/manage/wrong'})).code,409);
+  assert.equal(account.profiles[0].pin,'');
+  assert.equal((await call('progress',verifiedPin)).body.pinStored,true);
+  assert.equal((await call('progress',verifiedPin)).body.pinStored,true);
+  assert.equal(account.profiles[0].pin,'9876');
+  assert.equal(account.profiles[0].reservedForItemId,fresh.id);
+  assert.equal(account.profiles[1].pin,'1234');
   const result=await call('result',{id:fresh.id,claimId:fresh.claimId,outcome:'success',changes:[{profileId:'p0',name:'Alicia',primary:true,profileRoute:'/profiles/manage/primary',pinVerified:true}]});
   assert.equal(result.body.status,'done');
   assert.equal(account.profiles.length,5);assert.equal(account.profiles[0].id,'p0');assert.equal(account.profiles[0].pin,'9876');assert.equal(account.profiles[0].reservedForItemId,null);
