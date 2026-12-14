@@ -401,7 +401,17 @@ test('dashboard registration defaults to five free slots and Google corrects man
  assert.equal((await post('result',target,{...scan,outcome:'inspected',snapshot:{free:0,members:Array.from({length:5},(_,i)=>({email:'member'+i+'@example.test',state:'joined'}))}})).state,'inspected');
  assert.equal(account.initialUsed,5);
  assert.equal((await post('claim',target,{supportsInspect:true})).job,null);
+ // A logged-out full group must not wake automatically or accept a
+ // partial capacity hint. A targeted admin verification can reopen it.
+ assert.ok(account.verifiedFullAt);
  await post('claim',target,{supportsInspect:true,capacity:{free:3,emails:[]}});
+ assert.equal(account.initialUsed,5);
+ assert.ok(account.verifiedFullAt);
+ await post('manual-verified',target);
+ const recheck=(await post('claim',target,{supportsInspect:true})).job;
+ assert.equal(recheck.action,'inspect');
+ await post('result',target,{...recheck,outcome:'inspected',snapshot:{free:3,members:Array.from({length:2},(_,i)=>({email:'member'+i+'@example.test',state:'joined'}))}});
+ assert.equal(account.verifiedFullAt,undefined);
  assert.equal(account.initialUsed,2);
  await post('claim',other,{supportsInspect:true,capacity:{free:5,emails:[]}});
  assert.equal(data.youtubeFamilyManagers.find(m=>m.email===other).initialUsed,0);
