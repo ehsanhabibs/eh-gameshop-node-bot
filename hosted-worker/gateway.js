@@ -382,7 +382,14 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     return password;
   }
   async function reportLoginSetup(setup,state){
-    if(!setup?.requestId)return;
+    if(!setup?.requestId){
+      // Only successful explicitly admin-selected dashboard setup reaches
+      // this path; ordinary worker readiness is never a recovery signal.
+      if(state==='verified'&&setup&&setup.automatic!==true){
+        try{await fetch(botUrl+'/api/youtube-family/manual-verified',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:setup.manager})});}catch{}
+      }
+      return;
+    }
     try{await fetch(botUrl+'/api/youtube-family/login-result',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+familyToken,'Content-Type':'application/json'},body:JSON.stringify({manager:setup.manager,id:setup.requestId,state})});}catch{}
   }
   function abortAutomaticSetup(child){
@@ -1416,10 +1423,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       // A security challenge is not active delivery work. Persist the bot's
       // hold first; then yield the idle automation worker without closing a
       // live admin session or touching an in-flight mutation.
-      const heldManagers=new Set(Array.isArray(route.heldManagers)?route.heldManagers:[]);
+      const verifiedFullManagers=new Set(Array.isArray(route.verifiedFullManagers)?route.verifiedFullManagers:[]);
+      const heldManagers=new Set([...(Array.isArray(route.heldManagers)?route.heldManagers:[]),...verifiedFullManagers]);
       const verificationWaiting=/^WAITING_FOR_(GOOGLE_SIGN_IN|MANAGER_VERIFICATION)$/.test(familyStatus);
       const noManualOwner=!familyBusy&&!pendingFamilySetup&&!familyWindowOpen()&&!adminViewerSockets.size&&!scopedViewerSockets.size;
-      if(verificationWaiting&&noManualOwner&&familyManager!==route.testManager&&familyKind(familyManager)!=='TEST ONLY')unreportedFamilyHolds.add(familyManager);
+      if(verificationWaiting&&noManualOwner&&!verifiedFullManagers.has(familyManager)&&familyManager!==route.testManager&&familyKind(familyManager)!=='TEST ONLY')unreportedFamilyHolds.add(familyManager);
       for(const m of unreportedFamilyHolds){
         if(heldManagers.has(m)){unreportedFamilyHolds.delete(m);continue;}
         heldManagers.add(m);
@@ -1427,7 +1435,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       familyDeliveryHolds=heldManagers;
       if(heldManagers.has(familyManager)&&!(route.loginManagers||[]).some(r=>r?.explicit===true)&&!(route.inspectManagers||[]).includes(familyManager)&&noManualOwner){
-        fs.rmSync(priorityFile,{force:true});handoffAt=0;priorityNotice='Google verification required · delivery on hold';
+        fs.rmSync(priorityFile,{force:true});handoffAt=0;priorityNotice=verifiedFullManagers.has(familyManager)?'Family full · automatic work paused':'Google verification required · delivery on hold';
         if(familyWorker){familyMessage('drain');return true;}
         // Allow the independent CR queue below, not automatic account switching
         // or re-login to evade a Google restriction.
@@ -1445,8 +1453,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const manual=familyWindowOpen();
       // Explicit Telegram login requests and missing bindings for historical
       // replacement work use the same verified setup, never a different account.
-      const loginRequest=(route.loginManagers||[]).find(r=>r&&typeof r.email==='string'&&typeof r.id==='string'&&/^[a-f0-9-]{36}$/.test(r.id));
-      const restore=(route.restoreManagers||[]).find(m=>typeof m==='string'&&!boundManagers.includes(m)&&!recentLoginAttempt(m));
+      const loginRequest=(route.loginManagers||[]).find(r=>r&&(!heldManagers.has(r.email)||r.explicit===true)&&typeof r.email==='string'&&typeof r.id==='string'&&/^[a-f0-9-]{36}$/.test(r.id));
+      const restore=(route.restoreManagers||[]).find(m=>typeof m==='string'&&!heldManagers.has(m)&&!boundManagers.includes(m)&&!recentLoginAttempt(m));
       const loginTarget=loginRequest?.email||restore;
       // Explicit admin login may precede queued work, never an active mutation or connected manual viewer.
        const explicitLogin=loginRequest?.explicit===true&&!familyBusy&&!crDisplayJob&&!familyDisplayJob&&!adminViewerSockets.size&&!scopedViewerSockets.size;
@@ -1514,12 +1522,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         console.log('YOUTUBE_FAMILY_PRIORITY_HANDOFF');
       }
       if(priorityActive()&&!real&&!familyBusy){fs.rmSync(priorityFile,{force:true});priorityNotice='Order queue clear · Automatic mode resumed';}
-      const standby=!heldManagers.has(familyManager)&&!manual&&!real&&!requested&&!pendingTest&&Array.isArray(route.fullManagers)&&route.fullManagers.includes(familyManager)?availableManager(route.standbyManagers):null;
-      const actionable=real||requested||pendingTest||standby;
-      // Standby is selected only for a full current production manager; actual orders come first.
+      // Do not open an old/full manager or a standby account just because
+      // the browser is idle. Only actual requested work may wake Family.
+      const actionable=real||requested||pendingTest;
       if(!actionable)return false;
       const next=actionable;
-      if(standby&&!real&&!requested&&!pendingTest&&worker)return false;
       if(worker){
         if(!queueHadJob&&!stoppingWorker){console.log('RUNNER_PRIORITY_YOUTUBE_WAITING');drainChild();}
         return true;
@@ -1571,7 +1578,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         familyManager=next;familyStatus='DISCONNECTED';familyStartedAt=0;familyCheckAt=0;familyTabOpen=false;
         fs.rmSync(familyWindowFile,{force:true});stopGeneration++;
         for(const socket of scopedViewerSockets)socket.destroy();
-        if(standby===next)console.log('YOUTUBE_FAMILY_PROACTIVE_STANDBY');
         console.log(next===primaryFamilyManager?'YOUTUBE_FAMILY_AUTO_SWITCH_PRIMARY':familyKind(next)==='TEST ONLY'?'YOUTUBE_FAMILY_AUTO_SWITCH_TEST':'YOUTUBE_FAMILY_AUTO_SWITCH_PRODUCTION');
       }finally{familySelecting=false;}
       if(binding.stock!==stockId)return switchAccount(binding.stock,binding.key);
@@ -1652,13 +1658,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const generation=stopGeneration;
       const next=await nextQueuedStock(pauseTime);
       if(exclusiveMode||modeChanging||generation!==stopGeneration||familyWindowOpen()||familySelecting||familyBusy||familyRouting||switching||shuttingDown||stoppingWorker)return;
-      if(!next?.key){
-        // Stay warm for the current verified YouTube account when no CR
-        // command is available. Never open a second worker concurrently.
-        const binding=familyBinding();
-        if(!worker&&!familyWorker&&!familyDeliveryHolds.has(familyManager)&&binding?.stock===stockId&&verifiedFamilyBindings().includes(familyManager))startFamilyTab();
-        return;
-      }
+      // No queued work means no automatic login or warm restart.
+      if(!next?.key)return;
       if(stockForKey(next.key)!==next.stockId||worker&&queueHadJob)return;
       if(familyWorker){
         const child=familyWorker;
