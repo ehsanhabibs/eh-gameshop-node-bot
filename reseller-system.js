@@ -646,9 +646,10 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     if(changingStoreDesign)return ctx.reply('Design change in progress.');
     if(resellerStore.activeStorePreset(data)===preset)return showStoreDesigns(ctx);
     changingStoreDesign=true;const previous=data.productStorePreset;
-    try{data.productStorePreset=preset;await saveData({strict:true});await ctx.reply('LIVE PRODUCT STORE · '+storeDesignNames[preset]);}
+    try{data.productStorePreset=preset;await saveData({strict:true});}
     catch(e){if(previous===undefined)delete data.productStorePreset;else data.productStorePreset=previous;return ctx.reply('Design change could not be saved. Check the current design before retrying.');}
     finally{changingStoreDesign=false;}
+    await ctx.reply('LIVE PRODUCT STORE · '+storeDesignNames[preset]);
     return showStoreDesigns(ctx);
   });
   bot.command('storepreview',async ctx=>{
