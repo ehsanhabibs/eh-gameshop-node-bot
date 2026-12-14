@@ -1026,7 +1026,7 @@ function controller(page) {
       // The recorded Forgot PIN modal overlays the four underlying PIN fields.
       // Locate the smallest heading ancestor containing the account password
       // field, rather than counting every password input on the page.
-      const scope=title.locator('xpath=ancestor::*[.//input[@type="password"]][1]');
+      const scope=title.locator('xpath=ancestor::*[.//input[@type="password"] and .//*[self::button or self::a or @role="button"][translate(normalize-space(.),"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")="continue"]][1]');
       await one(scope,'PROFILE_PIN_PASSWORD_SCOPE_MISSING');
       const password=scope.locator('input[type="password"]').filter({visible:true});
       await one(password,'PROFILE_PIN_PASSWORD_FIELD_AMBIGUOUS');
