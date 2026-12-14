@@ -611,3 +611,24 @@ test('verified full group stays dormant after restart, targeted fresh scan can r
  assert.equal(account.deliveryHold.reason,'GOOGLE_SEND_ELIGIBILITY_OR_CAPACITY');
  assert.equal((await post('claim')).job,null);
 });
+
+test('last complete Google member result is durable and failed or partial checks cannot erase it',async()=>{
+ const token='test-family-worker-token-snapshot-persist',old=process.env.YOUTUBE_FAMILY_WORKER_TOKEN,manager='manager@example.test',routes=new Map(),commands=new Map();
+ const account={email:manager,initialUsed:0},data={youtubeFamilyManagers:[account],youtubeRequests:[],youtubeFamilyInvites:[]};
+ let stored;
+ const setup=()=>{process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;try{mount({data,save:async()=>{stored=JSON.parse(JSON.stringify(data));},requireAdmin:async()=>true,updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async()=>{}}}});}finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}};
+ const post=async(route,body={})=>{let out;await routes.get('/api/youtube-family/'+route)({body:{manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){out=v},sendStatus(v){out=v}});return out;};
+ const check=async(snapshot)=>{await post('manual-verified');const scan=(await post('claim',{supportsInspect:true})).job;assert.equal(scan.action,'inspect');return post('result',{...scan,outcome:'inspected',snapshot});};
+ setup();
+ const members=[{email:'member@example.test',state:'invited'}];
+ await check({free:4,members});
+ const original=JSON.parse(JSON.stringify(account.lastVerifiedGroupSnapshot));
+ assert.deepEqual(original.members,members);assert.equal(original.free,4);assert.ok(original.at);
+ assert.deepEqual(stored.youtubeFamilyManagers[0].lastVerifiedGroupSnapshot,original);
+ setup();
+ await check({free:null,members:[]});
+ assert.deepEqual(account.lastVerifiedGroupSnapshot,original);
+ await check({free:4,members:[{email:'member@example.test',state:'joined'}]});
+ assert.equal(account.lastVerifiedGroupSnapshot.members[0].state,'joined');
+ assert.equal(stored.youtubeFamilyManagers[0].lastVerifiedGroupSnapshot.members[0].state,'joined');
+});
