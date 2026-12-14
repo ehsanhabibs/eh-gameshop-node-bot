@@ -22,13 +22,13 @@ test('native checkout validates ownership, price, duplicate tap, and transaction
  const data={resellers:{},orders:[]};let middleware,creates=0,submits=0,log=[];
  let catalogue=[{id:'prime',name:'Amazon Prime',price:100,package:'1 Month',durationDays:30}];
  checkout.register({use:f=>middleware=f},{data,isAdmin:()=>false,getCatalog:()=>catalogue,
-  createOrder:async(u,b)=>{creates++;const p=catalogue[0];assert.equal(b.expectedQuote,checkout.quote(p));const o=domain.createCustomerSubscriptionOrder(data,{customerId:u.id,product:p.name,priceEach:p.price});Object.assign(o,{source:'customer_telegram',nativePaymentMethod:b.method});return {status:201,body:{order:o}};},
-  submitPayment:async(u,id,b)=>{submits++;assert.equal(u.id,'123456');assert.equal(id,data.orders[0].id);assert.equal(b.transactionId,'ABC12345');return {status:202,body:{order:{id,paymentStatus:'Pending Verification'}}};}});
+  createOrder:async(u,b)=>{creates++;const p=catalogue[0];assert.equal(b.expectedQuote,checkout.quote(p));const o=domain.createCustomerSubscriptionOrder(data,{customerId:u.id,product:p.name,priceEach:p.price});Object.assign(o,{source:'customer_telegram',paymentMethodAuto:true});return {status:201,body:{order:o}};},
+  submitPayment:async(u,id,b)=>{submits++;assert.equal(u.id,'123456');assert.equal(id,data.orders[0].id);assert.equal(b.transactionId,'ABC12345');assert.equal(Object.hasOwn(b,'method'),false);return {status:202,body:{order:{id,paymentStatus:'Pending Verification'}}};}});
  const tap=(action,id=123456,text)=>middleware({chat:{id,type:'private'},from:{id},callbackQuery:action?{data:action}:undefined,message:text===undefined?undefined:{text},answerCbQuery:async()=>{},telegram:{callApi:async(_,args)=>log.push(args.rich_message.html)},reply:async(t)=>log.push(t)},async()=>log.push('NEXT'));
  await tap('cc:product:prime');let pick=log.at(-1).match(/data="(cc:pick:[^"]+)"/)[1];await tap(pick,987654);assert.equal(creates,0);await tap(pick);
- let pay=log.at(-1).match(/data="(cc:method:[^"]+:bKash)"/)[1];catalogue=[{...catalogue[0],price:110}];await tap(pay);assert.equal(creates,0);
- await tap('cc:product:prime');pick=log.at(-1).match(/data="(cc:pick:[^"]+)"/)[1];await tap(pick);pay=log.at(-1).match(/data="(cc:method:[^"]+:bKash)"/)[1];
- await Promise.all([tap(pay),tap(pay)]);assert.equal(creates,1);await tap(null,123456,'bad');assert.equal(submits,0);await tap(null,123456,'ABC12345');assert.equal(submits,1);
+ let pay=log.at(-1).match(/data="(cc:confirm:[^"]+)"/)[1];catalogue=[{...catalogue[0],price:110}];await tap(pay);assert.equal(creates,0);
+ await tap('cc:product:prime');pick=log.at(-1).match(/data="(cc:pick:[^"]+)"/)[1];await tap(pick);pay=log.at(-1).match(/data="(cc:confirm:[^"]+)"/)[1];
+ await Promise.all([tap(pay),tap(pay)]);assert.equal(creates,1);assert.ok(log.some(x=>typeof x==='string'&&x.includes('copy_text')&&x.includes('01234567890')));assert.ok(!log.some(x=>typeof x==='string'&&x.includes('cc:method:')));await tap(null,123456,'bad');assert.equal(submits,0);await tap(null,123456,'ABC12345');assert.equal(submits,1);
  await tap('cc:resume:'+data.orders[0].id,987654);assert.match(log.at(-1),/no longer awaiting/);
  }finally{if(previous===undefined)delete process.env.BKASH_NUMBER;else process.env.BKASH_NUMBER=previous;}
 });
@@ -58,7 +58,7 @@ test('generic YouTube checkout requires valid email before payment even with leg
  await tap('cc:product:youtube');await tap(log.at(-1).match(/data="(cc:pick:[^"]+)"/)[1]);assert.match(log.at(-1),/Send the eligible recipient email/);assert.equal(created,0);
  await tap(null,'not-an-email');assert.match(log.at(-1),/valid invitation email/);assert.equal(created,0);
  await tap(null,'buyer@example.test');assert.match(log.at(-1),/buyer@example.test/);
- await tap(log.at(-1).match(/data="(cc:method:[^"]+:bKash)"/)[1]);assert.equal(created,1);
+ await tap(log.at(-1).match(/data="(cc:confirm:[^"]+)"/)[1]);assert.equal(created,1);
  }finally{if(old===undefined)delete process.env.BKASH_NUMBER;else process.env.BKASH_NUMBER=old;}
 });
 
@@ -100,6 +100,6 @@ test('store hides expired checkout and late claim accepts only original transact
  await tap('cc:late:ORDER-2');assert.match(html,/ALREADY PAID/);assert.match(html,/Do not send another payment/);
  await middleware({...ctx(),message:{text:'bad'}},async()=>{});assert.equal(submissions.length,0);
  await middleware({...ctx(),message:{text:'ABC12345'}},async()=>{});assert.equal(submissions.length,1);
- assert.deepEqual(submissions[0].b,{method:'bKash',transactionId:'ABC12345',latePaymentClaim:true});
+ assert.deepEqual(submissions[0].b,{transactionId:'ABC12345',latePaymentClaim:true});
  assert.equal(submissions[0].id,'ORDER-2');
 });
