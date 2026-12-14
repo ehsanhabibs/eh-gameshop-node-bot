@@ -74,11 +74,48 @@ test('WhatsApp payment handler submits exactly to the linked reseller and existi
  const p=createPayment({data,identity:from=>from==='linked'?{id:'12345',membership:'membership'}:null,submit:i=>due.submit(data,i,opts),dueFor:id=>domain.dueForReseller(data,id),env:{BKASH_NUMBER:'01700000000'},now:()=>now,saveData:opts.save});
  assert.equal(await p.handle('pay:start',null,'other'),null);
  assert.equal((await p.handle('pay:start',null,'linked')).header.text,'CLEAR DUE');
- assert.equal((await p.handle(null,'100','linked')).header.text,'PAYMENT METHOD');
- assert.equal((await p.handle('pay:method:bKash',null,'linked')).header.text,'PAYMENT INSTRUCTIONS');
+ assert.equal(p.isInput(null,tx,'linked'),true);
  assert.equal((await p.handle(null,tx,'linked')).header.text,'✓ PAYMENT VERIFIED');
  assert.equal(domain.dueForReseller(data,'12345'),200);
  assert.equal(data.dueClearanceRequests.length,1);
  assert.equal((await p.handle('pay:status',null,'linked')).header.text,'✓ PAYMENT VERIFIED');
  assert.equal(await p.handle('pay:status',null,'other'),null);
+});
+
+test('transaction-only payment clears due, carries advance, and next sales consume it without duplicate credit',async()=>{
+ const data=fixture({amount:350});
+ const result=await due.submit(data,{resellerId:'12345',transactionId:tx,source:'telegram',transactionOnly:true},opts);
+ assert.equal(result.item.status,'Confirmed');
+ assert.equal(result.item.amount,350);assert.equal(result.item.paymentMethod,'bKash');
+ assert.equal(result.item.previousDue,300);assert.equal(result.item.remainingDue,0);assert.equal(result.item.advanceBalance,50);
+ assert.equal(result.item.amountAppliedToDue,300);assert.equal(result.item.advanceAdded,50);
+ assert.deepEqual(domain.resellerBalance(data,'12345'),{balance:-50,due:0,advance:50});
+ const receipt=require('../lib/reseller-payment-receipt');const html=receipt.receipt(data,result.item);
+ assert.match(html,/Advance Balance[\s\S]*৳50.00/);
+ data.ledger.push({resellerId:'12345',type:'SALE_DUE',debit:30,credit:0});
+ assert.deepEqual(domain.resellerBalance(data,'12345'),{balance:-20,due:0,advance:20});
+ assert.equal(receipt.receipt(data,result.item),html);
+ data.ledger.push({resellerId:'12345',type:'SALE_DUE',debit:40,credit:0});
+ assert.deepEqual(domain.resellerBalance(data,'12345'),{balance:20,due:20,advance:0});
+ await assert.rejects(due.submit(data,{resellerId:'12345',transactionId:tx,source:'telegram'},opts),/already been submitted/);
+});
+test('advance-only transaction can wait for actual SMS and never infer amount from user input',async()=>{
+ const data=fixture({method:false});data.ledger=[];
+ const {item}=await due.submit(data,{resellerId:'12345',transactionOnly:true,amount:10000,paymentMethod:'Rocket',transactionId:tx},opts);
+ assert.equal(item.amount,null);assert.equal(item.paymentMethod,null);assert.equal(item.status,'Pending');assert.equal(data.ledger.length,0);
+ const event=fixture({amount:50}).smsActivityEvents[0];
+ assert.equal(sms.classifySms(data,{from:event.from,text:event.text},{sender:'bKash'}).action,'auto_verify');
+ due.verify(data,item,event);
+ assert.equal(item.amount,50);assert.equal(item.paymentMethod,'bKash');assert.equal(item.advanceBalance,50);
+ assert.equal(data.ledger.at(-1).type,'ADVANCE_PAYMENT');
+ assert.equal(require('../lib/reseller-finance').financialSummary(data,'12345').received,50);
+ assert.throws(()=>due.verify(data,item,event));
+});
+test('methodless reseller receipt rejects duplicate claims and ambiguous targets',async()=>{
+ const data=fixture();assert.equal(due.knownReceipt(data,tx,now),true);
+ const {item}=await due.submit(data,{resellerId:'12345',transactionOnly:true,transactionId:tx},opts);
+ assert.equal(item.status,'Confirmed');assert.equal(due.knownReceipt(data,tx,now),false);
+ const other=fixture({method:false});await due.submit(other,{resellerId:'12345',transactionOnly:true,transactionId:tx},opts);
+ other.orders.push({customerId:'123456',orderType:'Subscription',paymentMethodAuto:true,transactionId:tx,paymentStatus:'Pending Verification',price:100});
+ const e=fixture().smsActivityEvents[0];assert.equal(sms.classifySms(other,{from:e.from,text:e.text}).action,'manual_review');
 });
