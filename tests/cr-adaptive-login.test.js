@@ -275,7 +275,7 @@ test('PIN response evidence matches only the requested profile write',()=>{
   [false,'https://www.crunchyroll.com/accounts/v2/me/multiprofile/profile-1','PATCH',{pin}],
  ])assert.equal(isProfilePinSaveRequest(request(url,method,body),'profile-1',pin),expected);
 });
-test('PIN save verification uses the response and fresh settings without a second PIN challenge',()=>{
+test('PIN save observes fresh confirmation without reloading or opening a second PIN challenge',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
  const start=worker.indexOf('async function setupNewProfilePin('),end=worker.indexOf('async function replace(',start);
@@ -286,11 +286,10 @@ test('PIN save verification uses the response and fresh settings without a secon
  assert.ok(pin.includes("await passwordStep('DISABLE')"));
  const observe=pin.indexOf('page.waitForResponse(');
  const submit=pin.indexOf("step('SUBMIT_NEW_PIN')");
- const fresh=pin.indexOf('page.reload(',submit);
- const response=pin.indexOf('await saveResponse',submit);
- assert.ok(observe>=0&&observe<submit&&submit<response&&response<fresh);
+ const response=pin.indexOf('Promise.race([saveResponse,saveNotice])',submit);
+ assert.ok(observe>=0&&observe<submit&&submit<response);
+ assert.ok(!pin.slice(submit).includes('page.reload('));
  assert.ok(!pin.includes('enterProfilePin(pin)'));
- assert.ok(pin.includes("await toggleState()==='true'"));
  assert.ok(pin.includes("step('PIN_SAVE_CONFIRMED')"));
  const persist=worker.indexOf("stage='PERSIST_VERIFIED_PROFILE_PIN'");
  const acknowledged=worker.indexOf('stored?.pinStored===true',persist);
