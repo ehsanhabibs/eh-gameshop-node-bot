@@ -1047,9 +1047,37 @@ function controller(page) {
       // The observed settings card contains one PIN toggle. Accept an unlabeled
       // semantic switch only inside that exact card, not elsewhere on the page.
       const card=heading.locator('xpath=ancestor::*[.//*[@role="switch" or @role="checkbox" or (@type="checkbox" and self::input)]][1]');
-      return card.locator('[role="switch"],[role="checkbox"],input[type="checkbox"]').filter({visible:true});
+      const visible=card.locator('[role="switch"],[role="checkbox"],input[type="checkbox"]').filter({visible:true});
+      return await count(visible) ? visible : card.locator('input[type="checkbox"]');
     };
-    const toggleState=async()=>{const t=await one(await toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');return t.evaluate(el=>el.getAttribute('aria-checked')??(el instanceof HTMLInputElement?String(el.checked):null));};
+    const pinToggle=async reason=>{
+      const toggleControl=await toggle();
+      await at(reason,()=>toggleControl.first().waitFor({state:'attached',timeout:12000}));
+      stopUnless(await count(toggleControl)===1,reason);
+      return toggleControl;
+    };
+    const toggleState=async()=>{
+      const toggleControl=await pinToggle('PROFILE_PIN_TOGGLE_UNCONFIRMED');
+      return tabRead(toggleControl.evaluate(el=>el.getAttribute('aria-checked')??(el instanceof HTMLInputElement?String(el.checked):null)));
+    };
+    const clickToggle=async reason=>{
+      const input=await pinToggle(reason);
+      const labelId=await tabRead(input.evaluate(el=>
+        el instanceof HTMLInputElement&&el.type==='checkbox'&&el.labels?.length===1 ? el.labels[0].htmlFor : null));
+      // Some builds style the native checkbox offscreen and use its label.
+      // Only click the label associated with the verified settings control.
+      if(labelId!==null){
+        const label=labelId&&/^[\w:-]{1,128}$/.test(labelId) ?
+          page.locator('label[for='+JSON.stringify(labelId)+']').filter({visible:true}) :
+          input.locator('xpath=ancestor::label[1]').filter({visible:true});
+        if(await count(label)===1){
+          await checkOrigin();
+          stopUnless(await safeTarget(input),reason);
+          return click(label,reason);
+        }
+      }
+      return click(input,reason);
+    };
     const openPicker=async()=>{
       await checkOrigin();
       // Use the established read-only roster navigation to reach the picker; never edit the profile.
@@ -1150,7 +1178,7 @@ function controller(page) {
       stopUnless(initial==='true','PROFILE_PIN_TOGGLE_STATE_UNKNOWN');
       step('EXISTING_PIN_ON');
       await beforeMutation();
-      await click(await toggle(),'PROFILE_PIN_DISABLE_UNCONFIRMED');
+      await clickToggle('PROFILE_PIN_DISABLE_UNCONFIRMED');
       // The already-selected profile can be accessible even with PIN on.
       // Handle the account-password modal if shown; do not click any unknown
       // confirmation or assume that absence of a PIN challenge means PIN off.
@@ -1211,7 +1239,7 @@ function controller(page) {
     if(remove)return verifyRemoval();
     stopUnless(await toggleState()==='false','PROFILE_PIN_NOT_CONFIRMED_OFF');
     await beforeMutation();
-    await click(await toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');
+    await clickToggle('PROFILE_PIN_TOGGLE_UNCONFIRMED');
     await passwordStep('TOGGLE');
     step('NEW_PIN_FORM');
     const formTitle=text(/^create a profile pin$/i);
@@ -1363,11 +1391,14 @@ function controller(page) {
           const existing=identities[i];
           const pinTarget={profileId:target.profileId,name,profileRoute:existing.route,primary:existing.primary,pinCheckpoint:true};
           stage='SET_EXISTING_PROFILE_PIN';
+          let authorized=false;
           await setupNewProfilePin(name,existing.route,pin,job.email,getPassword,{
             primary:existing.primary,remove:job.pinRemove===true,pickerReady:i>0,
             entryFromPicker:entryFromPicker&&i===0,expectedRoute:target.expectedRoute,beforeMutation:async()=>{
-            const ready=await report({code:'pinning',...pinTarget});
+            if(authorized)return;
+            const ready=await report({code:'pinning',...pinTarget,pinBatch:[...completed.values()]});
             stopUnless(ready?.pinCheckpointReady===true,'PIN_STOCK_CHECKPOINT_UNAVAILABLE');
+            authorized=true;
             sentMutation=true;replaySafe=false;
           }});
           if(entryFromPicker&&i===0){
@@ -1375,9 +1406,6 @@ function controller(page) {
             await emit('account');
           }
           finish(target,{name,primary:existing.primary,profileRoute:existing.route,pinVerified:true});
-          stage='PERSIST_VERIFIED_PROFILE_PIN';
-          const stored=await report({code:'pinned',...pinTarget});
-          stopUnless(stored?.pinStored===true,'PIN_STOCK_UPDATE_UNCONFIRMED');
           if(i+1<job.targets.length){
             stage='SWITCH_PROFILE_AFTER_PIN';
             if(entryFromPicker&&i===0)await open('/account/pin');

@@ -26,7 +26,12 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
     const switchMenu = '<button data-t="profile-menu" onclick="document.querySelector(\'#profile-menu\').hidden=false">Avatar</button>' +
       '<nav id="profile-menu" hidden><a href="/picker">Switch Profile</a> <a href="/account/preferences">Settings</a></nav>';
     const heading = () => `<h1>${active.name}, Manage Your Profile PIN</h1>`;
-    const settings = () => heading() + `<button role="switch" aria-label="Profile PIN" aria-checked="${Boolean(active.pin)}" onclick="location.href='/account/pin?modal=password-required&step=${active.pin ? 'disable' : 'create'}'">Profile PIN</button>`;
+    const settings = () => {
+      const url='/account/pin?modal=password-required&step='+(active.pin?'disable':'create');
+      if(active.id==='remembered')return heading()+
+        `<input id="profile-pin" type="checkbox" hidden ${active.pin?'checked':''}><label for="profile-pin" onclick="location.href='${url}'">Profile PIN</label>`;
+      return heading()+`<button role="switch" aria-label="Profile PIN" aria-checked="${Boolean(active.pin)}" onclick="location.href='${url}'">Profile PIN</button>`;
+    };
 
     await page.route('**/*', async route => {
       if (!route.request().url().startsWith(origin + '/')) return route.abort();
@@ -81,14 +86,16 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
         if (modal === 'create-pin') content += `<section><h2>Create a Profile PIN</h2><p>${active.name}</p>${'<input inputmode="numeric" maxlength="1">'.repeat(4)}
           <button onclick="submitPin()">Submit</button></section>
           <script>async function submitPin(){
-            const pin=Array.from(document.querySelectorAll('input')).map(input=>input.value).join('');
+            const pin=Array.from(document.querySelectorAll('section input')).map(input=>input.value).join('');
             const response=await fetch('${toastOnly ? '/notice-fixture' : '/accounts/v1/fixture-account/pin'}/${active.id}',{
               method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})
             });
             if(response.ok && (response.status===204 || (await response.json()).success)){
               history.replaceState(null,'','/account/pin');
               document.querySelector('section').remove();
-              document.querySelector('[role=switch]').setAttribute('aria-checked','true');
+              const toggle=document.querySelector('[role=switch],input[type=checkbox]');
+              if(toggle.type==='checkbox')toggle.checked=true;
+              else toggle.setAttribute('aria-checked','true');
               if(${toastOnly}) document.body.insertAdjacentHTML('beforeend','<div role="status"><span class="erc-pin-success-checkmark">✓</span> Click, Click! Your profile PIN is saved 🔒.</div>');
             }
           }</script>`;
@@ -112,11 +119,14 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
       profilePins: remove ? [''] : ['0042', '1133', '2244'],
       roster: rows.map(profile => profile.name),
     }, async progress => {
-      if (progress.code === 'pinning') return { pinCheckpointReady: true };
-      if (progress.code === 'pinned') {
-        steps.push('stock:' + progress.profileId);
-        return { pinStored: true };
+      if (progress.code === 'pinning') {
+        steps.push('authorize:' + progress.profileId);
+        assert.ok(Array.isArray(progress.pinBatch));
+        assert.deepEqual(progress.pinBatch.map(change=>change.profileId),
+          targets.slice(0,targets.findIndex(profile=>profile.id===progress.profileId)).map(profile=>profile.id));
+        return { pinCheckpointReady: true };
       }
+      assert.notEqual(progress.code,'pinned','the runner must not write Stock during browser work');
     }, { pinEntry, getPassword: async () => { steps.push('password:' + active.id); return 'fixture-password'; } });
     return { result, steps, rows };
   } finally {
@@ -128,8 +138,8 @@ test('Chromium verifies the save response without a toast after challenge, direc
   const { result, steps, rows } = await runPinJob();
   assert.equal(result.outcome, 'success', result.reason);
   assert.deepEqual(rows.map(row => row.pin), ['0042', '1133', '2244']);
-  assert.ok(steps.indexOf('stock:locked') < steps.indexOf('select:unlocked'));
-  assert.ok(steps.indexOf('stock:unlocked') < steps.indexOf('select:remembered'));
+  assert.ok(steps.indexOf('submit:locked') < steps.indexOf('select:unlocked'));
+  assert.ok(steps.indexOf('submit:unlocked') < steps.indexOf('select:remembered'));
   assert.ok(steps.includes('disable:remembered'));
   assert.ok(steps.includes('settings:unlocked'));
   assert.ok(steps.includes('settings:remembered'));
@@ -142,7 +152,7 @@ test('Chromium retains the first confirmed PIN after the next profile save is re
   assert.equal(result.reason, 'PROFILE_PIN_SAVE_RESPONSE_REJECTED');
   assert.deepEqual(result.changes.map(change => change.profileId), ['locked']);
   assert.ok(!steps.includes('select:remembered'));
-  assert.deepEqual(steps.filter(step => step.startsWith('stock:')), ['stock:locked']);
+  assert.deepEqual(steps.filter(step => step.startsWith('authorize:')), ['authorize:locked','authorize:unlocked']);
 });
 
 test('Chromium verifies locked profile PIN removal without submitting a new PIN', { skip: !executablePath }, async () => {
@@ -157,7 +167,7 @@ test('PIN job leaves a stale primary challenge and resets only its first request
   assert.equal(result.outcome, 'success', result.reason);
   assert.equal(steps.find(step => step.startsWith('select:')), 'select:locked');
   assert.equal(steps.find(step => step.startsWith('password:')), 'password:locked');
-  assert.ok(steps.indexOf('stock:locked') < steps.indexOf('select:unlocked'));
+  assert.ok(steps.indexOf('submit:locked') < steps.indexOf('select:unlocked'));
 });
 
 test('from the picker, an unlocked target can verify the account before enabling its PIN', { skip: !executablePath }, async () => {
@@ -171,7 +181,7 @@ test('from an unverified picker a locked target needs a previously verified rout
   const { result, steps } = await runPinJob({ pinEntry: true, missingRoute: true });
   assert.equal(result.outcome, 'stopped');
   assert.equal(result.reason, 'PROFILE_PIN_ENTRY_IDENTITY_REQUIRED');
-  assert.ok(!steps.some(step => step.startsWith('password:') || step.startsWith('stock:')));
+  assert.ok(!steps.some(step => step.startsWith('password:') || step.startsWith('authorize:')));
 });
 
 test('a fresh success notification saves each target and switches without reloading the settings', { skip: !executablePath }, async () => {
@@ -179,10 +189,10 @@ test('a fresh success notification saves each target and switches without reload
   assert.equal(result.outcome, 'success', result.reason);
   for(const id of ['locked','unlocked','remembered']){
     const submit = steps.indexOf('submit:'+id);
-    const stock = steps.indexOf('stock:'+id);
-    assert.ok(submit>=0&&submit<stock);
-    assert.ok(!steps.slice(submit+1,stock).includes('settings-page:'+id));
+    const next = steps.findIndex((step,index)=>index>submit&&step.startsWith('select:'));
+    assert.ok(submit>=0);
+    assert.ok(!steps.slice(submit+1,next===-1?steps.length:next).includes('settings-page:'+id));
   }
-  assert.ok(steps.indexOf('stock:locked')<steps.indexOf('select:unlocked'));
-  assert.ok(steps.indexOf('stock:unlocked')<steps.indexOf('select:remembered'));
+  assert.ok(steps.indexOf('submit:locked')<steps.indexOf('select:unlocked'));
+  assert.ok(steps.indexOf('submit:unlocked')<steps.indexOf('select:remembered'));
 });
