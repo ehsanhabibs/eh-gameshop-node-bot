@@ -804,10 +804,19 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   const retry=(await call('claim',{email:account.email,version:14})).body.job;
   assert.equal(retry.id,job.id);assert.notEqual(retry.claimId,job.claimId);
   await call('result',{id:retry.id,claimId:retry.claimId,outcome:'review',reason:'PROFILE_PIN_PASSWORD_CONTINUE_MISSING'});
+  await action('crrep:status:'+account.id);
+  assert.ok(messages.at(-1)[1].reply_markup.inline_keyboard.flat().some(b=>b.text==='CANCEL JOB · KEEP PIN HOLD'));
+  await action('crrep:rv-close:'+job.id);
+  assert.equal(data.crunchyrollProfileJobs[job.id].status,'cancelled');
+  assert.equal(data.crunchyrollProfileJobs[job.id].pinReviewRetained,true);
+  assert.equal(account.profiles[0].reservedForItemId,job.id);
+  assert.equal(account.profiles[1].reservedForItemId,job.id);
+  assert.equal((await call('claim',{email:account.email,version:14})).body.job,null);
   await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 9876');
   assert.doesNotMatch(messages.at(-1)[0],/9876/);
   await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
-  assert.equal(data.crunchyrollProfileJobs[job.id].status,'review');
+  assert.equal(data.crunchyrollProfileJobs[job.id].status,'cancelled');
+  assert.equal(data.crunchyrollProfileJobs[job.id].pinReviewRetained,true);
   assert.deepEqual(data.crunchyrollProfileJobs[job.id].names,['Bela']);
   assert.deepEqual(data.crunchyrollProfileJobs[job.id].profilePins,['2345']);
   assert.equal(account.profiles[1].reservedForItemId,job.id);
@@ -817,9 +826,10 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   assert.equal(result.body.status,'done');
   assert.equal(account.profiles.length,5);assert.equal(account.profiles[0].id,'p0');assert.equal(account.profiles[0].pin,'9876');assert.equal(account.profiles[0].reservedForItemId,null);
   assert.equal(account.profiles[1].pin,'1234');
-  await action('crrep:resume-pin:'+job.id);
+  await action('crrep:pin:'+account.id);await handle(ctx,account,'Bela 2345');
+  await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
   const remaining=(await call('claim',{email:account.email,version:14})).body.job;
-  assert.equal(remaining.id,job.id);assert.deepEqual(remaining.names,['Bela']);
+  assert.notEqual(remaining.id,job.id);assert.equal(data.crunchyrollProfileJobs[job.id].pinReviewRetained,false);assert.deepEqual(remaining.names,['Bela']);
   const rest=await call('result',{id:remaining.id,claimId:remaining.claimId,outcome:'success',changes:[{profileId:'p1',name:'Bela',primary:false,profileRoute:'/profiles/manage/secondary',pinVerified:true}]});
   assert.equal(rest.body.status,'done');assert.equal(account.profiles[1].pin,'2345');assert.equal(account.profiles[1].reservedForItemId,null);
  }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
