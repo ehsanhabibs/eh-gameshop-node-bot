@@ -1712,7 +1712,7 @@ async function run() {
     }
   }
   async function confirmAccount(waitForUser = true, {
-    avoidProfile = '', autoSignIn = true, allowPartialRoster = false, loginDeadline = Infinity, pinEntry = false
+    avoidProfile = '', autoSignIn = true, allowPartialRoster = false, loginDeadline = Infinity, queuedPinEntry
   } = {}) {
     let waiting;
     let attemptedProfileOptions;
@@ -1759,8 +1759,9 @@ async function run() {
         if(approval)await publishLoginState('approval');
         else if(!signIn&&reportedLoginState==='approval')await publishLoginState('profile-selection');
         if (signIn && recovery.pending && !attemptedSignIn && !approval) console.log('SIGN_IN_RECOVERY_RETRY_REQUIRED');
-        if(!signIn&&pinEntry){
-          // This is a scoped queue claim, not a verified browser account.
+        if(!signIn&&queuedPinEntry&&await queuedPinEntry()){
+          // Check live queue intent before generic recovery, including when
+          // this worker began with an older standalone login request.
           console.log('CR_PIN_STEP_TARGET_ENTRY');
           return null;
         }
@@ -1915,12 +1916,12 @@ async function run() {
       throw Error('CHROME_RECOVERY_PROFILE_REQUIRED');
     } finally { previous.off('framenavigated', onNavigation); }
   }
-  async function checkAccount(pinEntry = false) {
+  async function checkAccount(queuedPinEntry) {
     let responseTimeout=false;
     for (;;) {
       stopUnless(!draining,'WORKER_DRAINING');
       try {
-        if (!session.hasCrashed()) return await confirmAccount(true,{autoSignIn:!responseTimeout,pinEntry});
+        if (!session.hasCrashed()) return await confirmAccount(true,{autoSignIn:!responseTimeout,queuedPinEntry});
       } catch (error) {
         if(error.message==='CHROME_OPERATION_TIMEOUT'&&!session.hasCrashed()){
           if(once)throw error;
@@ -1934,7 +1935,7 @@ async function run() {
       }
       try {
         await recoverTab();
-        return await confirmAccount(true,{pinEntry});
+        return await confirmAccount(true,{queuedPinEntry});
       } catch (error) {
         if (once || !tabFailure(error)) throw error;
         await waitForManualRecovery();
@@ -2112,7 +2113,18 @@ async function run() {
         continue;
       }
     }
-    const verifiedEmail = await checkAccount(Boolean(pinEntryJobId));
+    const findQueuedPinEntry = hostedQueue ? async () => {
+      if(pinEntryJobId)return true;
+      try {
+        ({pinEntryJobId}=await post('queue',{version:workerVersion,pinEntry:true}));
+      } catch(error) {
+        if(!/^WORKER_(?:NETWORK_FAILED|HTTP_(?:408|429|5\d\d))$/.test(error.message))throw error;
+        // Do not choose the primary while the queue's intent is unknown.
+        throw Error('CHROME_OPERATION_TIMEOUT');
+      }
+      return Boolean(pinEntryJobId);
+    } : undefined;
+    const verifiedEmail = await checkAccount(findQueuedPinEntry);
     const email = verifiedEmail || expectedEmail;
     confirmedEmail = verifiedEmail;
     claimOrJobInProgress = true;

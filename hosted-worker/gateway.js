@@ -663,7 +663,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         if(line==='BROWSER_WORKER_READY'){crLoginStep='ACCOUNT_VERIFIED';crLoginError='';}
       }
       // Forward only fixed diagnostic codes and counts, never page text or URLs.
-      if(/^CR_PIN_STEP_[A-Z0-9_]{1,48}$/.test(line)){console.log(line);return;}
+      if(/^CR_PIN_STEP_[A-Z0-9_]{1,48}$/.test(line)){
+        if(!stoppingWorker&&line==='CR_PIN_STEP_TARGET_ENTRY')status='CRUNCHYROLL_PIN_TARGET_ENTRY';
+        console.log(line);return;
+      }
       if(/^CR_SCAN_RENDERER_RECYCLED [1-9][0-9]? \d{1,8} \d{1,8}$/.test(line)){console.log(line);return;}
       if(/^(?:CR_SCAN_MEMORY_(?:WAIT|RESUME) \d{1,8} \d{1,8}|CR_SCAN_MEMORY_PEAK \d{1,8} \d{1,8} \d{1,8}|CR_PROFILE_SCAN_LINK_FAST_PATH [1-5]|CR_PROFILE_SCAN_LINK_FALLBACK)$/.test(line)){console.log(line);return;}
       if(/^(?:CR_PROFILE_SCAN_(?:STAGE|CRASH_STAGE) (?:OUTSIDE_SCAN|EMAIL_CHECK|MANAGE_OPEN|PICKER_OPEN|IDENTITY_[1-5]|FINAL_LIST|FINAL_EMAIL_CHECK|COMPLETE)|CR_PROFILE_SCAN_EMAIL_VERIFIED|CR_PROFILE_SCAN_PICKER_COUNT [1-5]|CR_PROFILE_SCAN_IDENTITY_READ [1-5] [1-5]|CR_PROFILE_SYNC_(?:STARTED|CRASH_RETRY)|CR_PROFILE_SYNC_ATTEMPT_FAILED [12] [A-Z0-9_]{1,60}|CR_PROFILE_SYNC_FINISHED (?:verified|[A-Z0-9_]{1,60})|CR_CDP_DIAGNOSTICS_(?:READY|UNAVAILABLE)|CR_CDP_TARGET_CRASH [a-zA-Z0-9_-]{1,48} -?\d{1,16})$/.test(line)){console.log(line);return;}
@@ -780,6 +783,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const out=(text,tone='neutral',active=false)=>({text,tone,active});
     if(familyJob)return out('YOUTUBE · '+({invite:'INVITING',inspect:'CHECKING FAMILY',cancel:'CANCELLING'}[familyJob]||'WORKING'),'youtube',true);
     if(crJob)return out('CRUNCHYROLL · WORKING','crunchyroll',true);
+    if(raw==='CRUNCHYROLL_PIN_TARGET_ENTRY')return out('CRUNCHYROLL · PROFILE PIN','crunchyroll',true);
     if(desktopState!=='DESKTOP_RUNNING')return out(desktopState==='STARTING'?'CHROME · STARTING':'CHROME · UNAVAILABLE',desktopState==='STARTING'?'neutral':'warn',desktopState==='STARTING');
     if(changing||/SWITCHING|RESETTING|STOPPING/.test(raw))return out('RUNNER · '+(/STOPPING/.test(raw)?'STOPPING':'SWITCHING'),'neutral',true);
     if(mode==='prime')return out('AMAZON PRIME · MANUAL LOGIN','prime');
@@ -801,6 +805,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       WAITING_FOR_TELEGRAM_JOB: 'Telegram-এ কাজ কিউতে গেলে runner নিজে চালু হবে।',
       SWITCHING_ACCOUNT: 'নতুন অ্যাকাউন্টের Chrome খোলা হচ্ছে।',
       RESETTING_CHROME_TABS: 'পুরোনো ট্যাব বন্ধ করে নতুন Chrome খোলা হচ্ছে।',
+      CRUNCHYROLL_PIN_TARGET_ENTRY: 'PIN কাজের জন্য চাওয়া প্রোফাইলটি খোলা হচ্ছে।',
       WAITING_FOR_CRUNCHYROLL_PROFILE: 'Profile selection যাচাই চলছে। নিরাপদে মিল না পেলে বিস্তারিত status দেখাবে।',
       WAITING_FOR_CRUNCHYROLL_UNLOCKED_PROFILE: 'বটের Stock তালিকায় মেলে এমন PIN-ছাড়া প্রোফাইল খুলতে পারেনি। একটি PIN-ছাড়া প্রোফাইল থাকলে পরেরবার runner নিজেই সেটি খুলতে পারবে।',
       WAITING_FOR_CRUNCHYROLL_MATCHING_PROFILE: 'Crunchyroll-এর প্রোফাইলগুলো Stock-এর নামের সঙ্গে মিলিয়ে দেখা দরকার। runner কোনো PIN দেয়নি।',
