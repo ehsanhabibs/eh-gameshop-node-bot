@@ -785,8 +785,9 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   const actions=new Map(),commands=new Map(),routes=new Map(),flow=new Map(),account={...stock(),originalExpiry:'2099-12-31'},data={},messages=[];
   account.profiles[0]={...account.profiles[0],pin:'',primary:true,crProfileRoute:'/profiles/manage/primary',crIdentityEmail:account.email,status:'Available'};
   let failSave=false;
+  const savedStates=[];
   const record=async(...args)=>{messages.push(args);return {message_id:messages.length};};
-  const handle=mount({bot:{command:(key,handler)=>commands.set(key,handler),action:(k,h)=>actions.set(k,h),telegram:{sendMessage:record,editMessageText:record}},app:{post:(k,...f)=>routes.set(k,f)},data,stocks:[account],flow,save:async()=>{if(failSave)throw Error('fixture save failed');},requireAdmin:async()=>true,syncStock:async()=>{}});
+  const handle=mount({bot:{command:(key,handler)=>commands.set(key,handler),action:(k,h)=>actions.set(k,h),telegram:{sendMessage:record,editMessageText:record}},app:{post:(k,...f)=>routes.set(k,f)},data,stocks:[account],flow,save:async()=>{if(failSave)throw Error('fixture save failed');savedStates.push(account.profiles.slice(0,3).map(profile=>profile.pin));},requireAdmin:async()=>true,syncStock:async()=>{}});
   const ctx={from:{id:1},chat:{id:1,type:'private'},reply:record,answerCbQuery:async()=>{},callbackQuery:{message:{message_id:1}}};
   const action=async value=>{const [pattern,fn]=[...actions].find(([k])=>k instanceof RegExp&&k.test(value));ctx.match=value.match(pattern);return fn(ctx);};
   const identity=Buffer.from(account.id+':'+account.email).toString('base64url'),key='cr1.'+identity+'.'+crypto.createHmac('sha256',token).update('cr-worker-v1:'+identity).digest('base64url');
@@ -872,14 +873,16 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   const batch=(await call('claim',pinClaim)).body.job;
   assert.equal(batch.id,pinQueue.pinEntryJobId);
   const first={...checkpoint,id:batch.id,claimId:batch.claimId};
-  const second={...first,code:'pinning',profileId:'p1',name:'Bela',profileRoute:'/profiles/manage/secondary',primary:false};
-  assert.equal((await call('progress',{...first,code:'pinning'})).body.pinCheckpointReady,true);
-  assert.equal((await call('progress',{...verifiedPin,...first})).body.pinStored,true);
-  assert.equal(account.profiles[0].pin,'1122');
-  assert.equal(account.profiles[0].reservedForItemId,null);
+  const firstChange={profileId:'p0',name:'Alicia',profileRoute:'/profiles/manage/primary',primary:true,pinVerified:true};
+  const secondChange={profileId:'p1',name:'Bela',profileRoute:'/profiles/manage/secondary',primary:false,pinVerified:true};
+  const second={...first,...secondChange,code:'pinning',pinBatch:[firstChange]};
+  assert.equal((await call('progress',{...first,code:'pinning',pinBatch:[]})).body.pinCheckpointReady,true);
+  assert.equal((await call('progress',{...second,pinBatch:[{...firstChange,profileRoute:'/profiles/manage/wrong'}]})).code,409);
+  assert.equal((await call('progress',second)).body.pinCheckpointReady,true);
+  assert.equal(account.profiles[0].pin,'9876');
+  assert.equal(account.profiles[0].reservedForItemId,batch.id);
   assert.equal(account.profiles[1].pin,'2345');
   assert.equal(account.profiles[1].reservedForItemId,batch.id);
-  assert.equal((await call('progress',second)).body.pinCheckpointReady,true);
   const partial=await call('result',{id:batch.id,claimId:batch.claimId,outcome:'review',reason:'PROFILE_PIN_SAVE_RESPONSE_NOT_OBSERVED'});
   assert.equal(partial.body.status,'review');
   assert.equal(data.crunchyrollProfileJobs[batch.id].partialCount,1);
@@ -888,5 +891,25 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   assert.equal(account.profiles[0].reservedForItemId,null);
   assert.equal(account.profiles[1].pin,'2345');
   assert.equal(account.profiles[1].reservedForItemId,batch.id);
+
+  await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 1357\nBela 2468\nChris 3579');
+  await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+  const fullBatch=(await call('claim',{...queueOptions,email:account.email})).body.job;
+  assert.equal(fullBatch.targets.length,3);
+  const allChanges=[firstChange,secondChange,{profileId:'p2',name:'Chris',profileRoute:'/profiles/manage/third',primary:false,pinVerified:true}];
+  const baseline=['1122','2345','1234'];
+  const savedFrom=savedStates.length;
+  for(let index=0;index<allChanges.length;index++){
+    const progress={...allChanges[index],id:fullBatch.id,claimId:fullBatch.claimId,code:'pinning',
+      pinCheckpoint:true,pinBatch:allChanges.slice(0,index)};
+    assert.equal((await call('progress',progress)).body.pinCheckpointReady,true);
+    assert.deepEqual(account.profiles.slice(0,3).map(profile=>profile.pin),baseline);
+  }
+  assert.ok(savedStates.slice(savedFrom).every(pins=>JSON.stringify(pins)===JSON.stringify(baseline)));
+  const completed=await call('result',{id:fullBatch.id,claimId:fullBatch.claimId,outcome:'success',changes:allChanges});
+  assert.equal(completed.body.status,'done');
+  assert.deepEqual(savedStates.at(-1),['1357','2468','3579']);
+  assert.deepEqual(account.profiles.slice(0,3).map(profile=>profile.reservedForItemId),[null,null,null]);
+  assert.match(messages.at(-1).filter(value=>typeof value==='string').join(' '),/PIN সেভ হয়েছে · Alicia, Bela, Chris · Stock আপডেট হয়েছে/);
  }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
 });
