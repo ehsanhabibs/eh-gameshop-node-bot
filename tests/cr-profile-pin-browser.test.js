@@ -13,14 +13,15 @@ const profiles = [
   { id: 'remembered', name: 'Remembered profile', pin: '6789' },
 ];
 
-async function runPinJob({ reject = '', remove = false } = {}) {
+async function runPinJob({ reject = '', remove = false, pinEntry = false, startAfterPrimaryPrompt = false, missingRoute = false, unlockedFirst = false } = {}) {
   const { chromium } = require(process.env.CR_LOGIN_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage();
     const rows = profiles.map(profile => ({ ...profile }));
     const steps = [];
-    let active = rows[0];
+    let active = startAfterPrimaryPrompt ? rows[2] : rows[0];
+    let returnFromPrimary = startAfterPrimaryPrompt;
     const button = (label, url) => `<button onclick="location.href='${url}'">${label}</button>`;
     const switchMenu = '<button data-t="profile-menu" onclick="document.querySelector(\'#profile-menu\').hidden=false">Avatar</button>' +
       '<nav id="profile-menu" hidden><a href="/picker">Switch Profile</a> <a href="/account/preferences">Settings</a></nav>';
@@ -89,6 +90,9 @@ async function runPinJob({ reject = '', remove = false } = {}) {
               document.querySelector('[role=switch]').setAttribute('aria-checked','true');
             }
           }</script>`;
+      } else if (pathname === '/discover' && returnFromPrimary){
+        returnFromPrimary = false;
+        return navigate('/picker');
       } else content = '<h1>Discover</h1>';
       await route.fulfill({ contentType: 'text/html; charset=utf-8', body: switchMenu + content });
     });
@@ -97,11 +101,11 @@ async function runPinJob({ reject = '', remove = false } = {}) {
       return '<section role="dialog"><h2>Enter Account Password</h2><input type="password">' + button('Continue', destination) + '</section>';
     }
 
-    const targets = remove ? rows.slice(0, 1) : rows;
-    await page.goto(origin + '/discover');
+    const targets = remove ? rows.slice(0, 1) : unlockedFirst ? [rows[1], rows[0], rows[2]] : rows;
+    await page.goto(origin + (startAfterPrimaryPrompt ? '/profiles/pin-access/remembered' : pinEntry ? '/picker' : '/discover'));
     const result = await controller(page).replace({
       mode: 'pin', email, pinRemove: remove, claimId: 'fixture',
-      targets: targets.map(profile => ({ profileId: profile.id, oldName: profile.name, expectedRoute: '/profiles/manage/' + profile.id })),
+      targets: targets.map(profile => ({ profileId: profile.id, oldName: profile.name, expectedRoute: missingRoute ? undefined : '/profiles/manage/' + profile.id })),
       names: targets.map(profile => profile.name),
       profilePins: remove ? [''] : ['0042', '1133', '2244'],
       roster: rows.map(profile => profile.name),
@@ -111,7 +115,7 @@ async function runPinJob({ reject = '', remove = false } = {}) {
         steps.push('stock:' + progress.profileId);
         return { pinStored: true };
       }
-    }, { getPassword: async () => 'fixture-password' });
+    }, { pinEntry, getPassword: async () => { steps.push('password:' + active.id); return 'fixture-password'; } });
     return { result, steps, rows };
   } finally {
     await browser.close();
@@ -144,4 +148,26 @@ test('Chromium verifies locked profile PIN removal without submitting a new PIN'
   assert.equal(result.outcome, 'success', result.reason);
   assert.equal(rows[0].pin, '');
   assert.ok(!steps.some(step => step.startsWith('submit:')));
+});
+
+test('PIN job leaves a stale primary challenge and resets only its first requested profile', { skip: !executablePath }, async () => {
+  const { result, steps } = await runPinJob({ pinEntry: true, startAfterPrimaryPrompt: true });
+  assert.equal(result.outcome, 'success', result.reason);
+  assert.equal(steps.find(step => step.startsWith('select:')), 'select:locked');
+  assert.equal(steps.find(step => step.startsWith('password:')), 'password:locked');
+  assert.ok(steps.indexOf('stock:locked') < steps.indexOf('select:unlocked'));
+});
+
+test('from the picker, an unlocked target can verify the account before enabling its PIN', { skip: !executablePath }, async () => {
+  const { result, steps } = await runPinJob({ pinEntry: true, unlockedFirst: true, missingRoute: true });
+  assert.equal(result.outcome, 'success', result.reason);
+  assert.equal(steps.find(step => step.startsWith('select:')), 'select:unlocked');
+  assert.ok(steps.includes('settings:unlocked'));
+});
+
+test('from an unverified picker a locked target needs a previously verified route before the password', { skip: !executablePath }, async () => {
+  const { result, steps } = await runPinJob({ pinEntry: true, missingRoute: true });
+  assert.equal(result.outcome, 'stopped');
+  assert.equal(result.reason, 'PROFILE_PIN_ENTRY_IDENTITY_REQUIRED');
+  assert.ok(!steps.some(step => step.startsWith('password:') || step.startsWith('stock:')));
 });
