@@ -843,7 +843,17 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
 
   await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 1122\nBela 3344');
   await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
-  const batch=(await call('claim',{email:account.email,version:14})).body.job;
+  const queueOptions={hosted:true,version:14};
+  assert.deepEqual((await call('queue',queueOptions)).body,{pending:true});
+  const pinQueue=(await call('queue',{...queueOptions,pinEntry:true})).body;
+  assert.equal(pinQueue.pending,true);
+  assert.match(pinQueue.pinEntryJobId,/^crrep-/);
+  const pinClaim={...queueOptions,email:account.email,pinEntryJobId:pinQueue.pinEntryJobId};
+  assert.equal((await call('claim',{...pinClaim,email:'wrong@example.test'})).code,403);
+  assert.equal((await call('claim',{...pinClaim,pinEntryJobId:'stale'})).body.job,null);
+  assert.equal((await call('claim',{...pinClaim,hosted:false})).code,403);
+  const batch=(await call('claim',pinClaim)).body.job;
+  assert.equal(batch.id,pinQueue.pinEntryJobId);
   const first={...checkpoint,id:batch.id,claimId:batch.claimId};
   const second={...first,code:'pinning',profileId:'p1',name:'Bela',profileRoute:'/profiles/manage/secondary',primary:false};
   assert.equal((await call('progress',{...first,code:'pinning'})).body.pinCheckpointReady,true);
