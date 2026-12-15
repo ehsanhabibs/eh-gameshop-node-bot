@@ -291,10 +291,10 @@ test('PIN save observes fresh confirmation without reloading or opening a second
  assert.ok(!pin.slice(submit).includes('page.reload('));
  assert.ok(!pin.includes('enterProfilePin(pin)'));
  assert.ok(pin.includes("step('PIN_SAVE_CONFIRMED')"));
- const persist=worker.indexOf("stage='PERSIST_VERIFIED_PROFILE_PIN'");
- const acknowledged=worker.indexOf('stored?.pinStored===true',persist);
- const switchProfile=worker.indexOf('await switchPinProfile()',persist);
- assert.ok(persist>=0&&persist<acknowledged&&acknowledged<switchProfile);
+ const pinLoop=worker.slice(worker.indexOf("stage='VERIFY_EXISTING_PIN_TARGET'"),worker.indexOf("stage='VERIFY_EXISTING_PRIMARY'"));
+ assert.ok(pinLoop.includes("pinBatch:[...completed.values()]"));
+ assert.ok(pinLoop.includes("return {outcome:'success',changes:[...completed.values()]}"));
+ assert.ok(!pinLoop.includes("code:'pinned'"));
 });
 
 test('a queued PIN entry takes the target route before generic primary profile recovery',()=>{
