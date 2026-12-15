@@ -840,6 +840,8 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   assert.equal(remaining.id,job.id);assert.deepEqual(remaining.names,['Bela']);
   const rest=await call('result',{id:remaining.id,claimId:remaining.claimId,outcome:'success',changes:[{profileId:'p1',name:'Bela',primary:false,profileRoute:'/profiles/manage/secondary',pinVerified:true}]});
   assert.equal(rest.body.status,'done');assert.equal(account.profiles[1].pin,'2345');assert.equal(account.profiles[1].reservedForItemId,null);
+  assert.match(messages.at(-1).filter(value=>typeof value==='string').join(' '),/PIN সেভ হয়েছে · Bela · Stock আপডেট হয়েছে/);
+  assert.ok(!messages.some(args=>args.some(value=>typeof value==='string'&&value.includes('PIN verified ·'))));
 
   const dispatch=async body=>{
     const [handler]=routes.get('/api/cr-worker/dispatch');
@@ -881,6 +883,7 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   const partial=await call('result',{id:batch.id,claimId:batch.claimId,outcome:'review',reason:'PROFILE_PIN_SAVE_RESPONSE_NOT_OBSERVED'});
   assert.equal(partial.body.status,'review');
   assert.equal(data.crunchyrollProfileJobs[batch.id].partialCount,1);
+  assert.match(messages.at(-1).filter(value=>typeof value==='string').join(' '),/saved to stock · Alicia/);
   assert.equal(account.profiles[0].pin,'1122');
   assert.equal(account.profiles[0].reservedForItemId,null);
   assert.equal(account.profiles[1].pin,'2345');
