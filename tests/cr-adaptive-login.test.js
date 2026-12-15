@@ -255,7 +255,25 @@ test('normal-resource runner preserves complete identity checks without forced r
  assert.ok(gateway.includes('WAITING_FOR_CHROME_STORAGE'));
 });
 
-test('PIN settings use actual toggle state, not cached picker unlock as proof of save',()=>{
+test('PIN response evidence matches only the requested profile write',()=>{
+ const {isProfilePinSaveRequest}=require('../scripts/crunchyroll-worker');
+ const base='https://www.crunchyroll.com/accounts/v1/me/multiprofile/profile-1';
+ const pin='0042';
+ const request=(url,method,body)=>({url:()=>url,method:()=>method,postDataJSON:()=>body});
+ for(const [expected,url,method,body] of [
+  [true,base,'PATCH',{profile_pin:pin}],
+  [true,base+'/pin','PUT',{pin}],
+  [false,base+'/pin/verify','POST',{pin}],
+  [false,base+'-other','PATCH',{pin}],
+  [false,base.replace('www.crunchyroll.com','example.com'),'PATCH',{pin}],
+  [false,base,'GET',{pin}],
+  [false,base,'PATCH',{pin:42}],
+  [false,base,'PATCH',{pin:'7777'}],
+  [false,base,'PATCH',{pin,profile_pin:'7777'}],
+  [false,base,'PATCH',null],
+ ])assert.equal(isProfilePinSaveRequest(request(url,method,body),'profile-1',pin),expected);
+});
+test('PIN save verification uses the response and fresh settings without a second PIN challenge',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
  const start=worker.indexOf('async function setupNewProfilePin('),end=worker.indexOf('async function replace(',start);
@@ -263,21 +281,17 @@ test('PIN settings use actual toggle state, not cached picker unlock as proof of
  const pin=worker.slice(start,end);
  assert.ok(pin.includes("step('DIRECT_PROFILE_ENTRY')"));
  assert.ok(pin.includes('await disableExistingPin()'));
- assert.ok(pin.includes("if(initial==='false')return"));
- assert.ok(pin.includes("step('EXISTING_PIN_ON')"));
  assert.ok(pin.includes("await passwordStep('DISABLE')"));
- assert.ok(pin.includes("PROFILE_PIN_DISABLE_NOT_VERIFIED"));
- assert.ok(pin.includes('PROFILE_PIN_STALE_SAVE_CONFIRMATION'));
- assert.ok(pin.includes('PROFILE_PIN_SAVE_CONFIRMATION_MISSING'));
- const toast=pin.match(/const saved=text\((\/.+?\/i)\);/)?.[1];
- assert.ok(toast);
- const pattern=new RegExp(toast.slice(1,-2),'i');
- assert.ok(pattern.test('Click, Click! Your profile PIN is saved.'));
- assert.ok(pattern.test('Your profile PIN is saved.'));
- assert.ok(!pattern.test('Your profile PIN is not saved.'));
- assert.ok(worker.includes('await switchPinProfile()'));
- assert.ok(worker.includes('pickerReady:i>0'));
- assert.ok(pin.includes("step('PIN_SAVE_CONFIRMED')"));
+ const observe=pin.indexOf('page.waitForResponse(');
+ const submit=pin.indexOf("step('SUBMIT_NEW_PIN')");
+ const fresh=pin.indexOf('page.reload(',submit);
+ const response=pin.indexOf('await saveResponse',submit);
+ assert.ok(observe>=0&&observe<submit&&submit<response&&response<fresh);
  assert.ok(!pin.includes('enterProfilePin(pin)'));
  assert.ok(pin.includes("await toggleState()==='true'"));
+ assert.ok(pin.includes("step('PIN_SAVE_CONFIRMED')"));
+ const persist=worker.indexOf("stage='PERSIST_VERIFIED_PROFILE_PIN'");
+ const acknowledged=worker.indexOf('stored?.pinStored===true',persist);
+ const switchProfile=worker.indexOf('await switchPinProfile()',persist);
+ assert.ok(persist>=0&&persist<acknowledged&&acknowledged<switchProfile);
 });

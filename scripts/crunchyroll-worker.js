@@ -9,6 +9,22 @@ const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const profileEditRoute = /^\/profiles\/manage\/[\w-]{1,128}$/;
 const workerVersion = 14;
+
+function isProfilePinSaveRequest(request, profileId, pin) {
+  try {
+    const url = new URL(request.url());
+    const resource = '/accounts/v1/me/multiprofile/' + profileId;
+    if (!['https://www.crunchyroll.com', 'https://api.crunchyroll.com', 'https://beta-api.crunchyroll.com'].includes(url.origin) ||
+        !['POST', 'PUT', 'PATCH'].includes(request.method()) ||
+        ![resource, resource + '/pin', resource + '/profile-pin'].includes(url.pathname)) return false;
+    const payload = request.postDataJSON();
+    const fields = ['pin', 'profile_pin', 'profilePin'].filter(key => payload && Object.hasOwn(payload, key));
+    return fields.length === 1 && payload[fields[0]] === pin;
+  } catch {
+    return false;
+  }
+}
+
 const isRename = mode => mode === 'rename' || mode === 'rename-live';
 const isAdd = mode => mode === 'add' || mode === 'add-live';
 const isRemove = mode => mode === 'remove' || mode === 'remove-live';
@@ -973,15 +989,15 @@ function controller(page) {
 
   // Only set a PIN on the newly created, uniquely identified profile. Unknown
   // site layouts are stopped for review instead of clicking unrelated settings.
+  const pinProfileMenu=page.locator('[data-t="profile-menu"],[data-t="profile-dropdown"],[data-t="profile-avatar"],button[aria-label*="profile menu" i],button[aria-label*="account menu" i],button[aria-label*="profile avatar" i],button[aria-label*="switch profile" i]').filter({visible:true});
   async function switchPinProfile(){
     await guard();
     stopUnless(new URL(page.url()).origin===origin,'PROFILE_PIN_SETTINGS_ORIGIN_CHANGED');
     const switchLink=text(/^switch profiles?$/i);
     if(!await count(switchLink)){
       // Only known, unique profile menu/avatar controls. No arbitrary header clicks.
-      const menu=page.locator('[data-t="profile-menu"],[data-t="profile-dropdown"],[data-t="profile-avatar"],button[aria-label*="profile menu" i],button[aria-label*="account menu" i],button[aria-label*="profile avatar" i],button[aria-label*="switch profile" i]').filter({visible:true});
-      if(await count(menu)===1){
-        await menu.click({timeout:5000});
+      if(await count(pinProfileMenu)===1){
+        await pinProfileMenu.click({timeout:5000});
         await switchLink.first().waitFor({timeout:5000}).catch(()=>{});
       }
     }
@@ -1001,7 +1017,18 @@ function controller(page) {
   }
   async function setupNewProfilePin(name, route, pin, email, getPassword, {primary=false,beforeMutation=async()=>{},remove=false,pickerReady=false}={}) {
     stopUnless((remove?pin==='':/^\d{4}$/.test(pin))&&typeof getPassword==='function','PROFILE_PIN_REQUEST_INVALID');
-    const checkOrigin=async()=>{await guard();stopUnless(new URL(page.url()).origin===origin,'PROFILE_PIN_SETTINGS_ORIGIN_CHANGED');};
+    const checkOrigin=async()=>{
+      for(let attempt=0;;attempt++){
+        try{await guard();break;}
+        catch(error){
+          // A cross-document transition can briefly replace the DOM context.
+          // Retry this read only. Never repeat a click or a submitted PIN.
+          if(attempt===4||!/execution context was destroyed|cannot find context with specified id/i.test(error.message))throw error;
+          await delay(100);
+        }
+      }
+      stopUnless(new URL(page.url()).origin===origin,'PROFILE_PIN_SETTINGS_ORIGIN_CHANGED');
+    };
     const control=label=>page.getByRole('button',{name:label}).or(page.getByRole('link',{name:label})).filter({visible:true});
     const at=async(reason,work)=>{try{return await work();}catch(error){if(chromeCrash(error)||/^[A-Z][A-Z0-9_]+$/.test(error.message))throw error;throw Error(reason);}};
     const one=async (loc,reason)=>at(reason,async()=>{await loc.first().waitFor({timeout:12000});stopUnless(await count(loc)===1,reason);return loc;});
@@ -1040,7 +1067,11 @@ function controller(page) {
         }
         if(!await count(profilePicker)&&!await count(pinPrompt)){
           const path=new URL(page.url()).pathname;
-          if(!path.startsWith('/profiles/')){await delay(700);return 'unlocked';}
+          if(!path.startsWith('/profiles/')){
+            await delay(700);
+            await checkOrigin();
+            if(new URL(page.url()).pathname===path&&!await count(profileGate))return 'unlocked';
+          }
         }
         await delay(250);
       }
@@ -1087,12 +1118,26 @@ function controller(page) {
       stopUnless(new URL(page.url()).pathname==='/account/pin','PROFILE_PIN_SETTINGS_UNCONFIRMED');
       await one(heading,'PROFILE_PIN_TARGET_CHANGED');
     };
-    // Re-entering a locked profile may not show a PIN prompt in the same
-    // browser session. Never use that cached access as proof of a PIN change.
+    const openPinSettings=async()=>{
+      if(await count(pinProfileMenu)===1){
+        await click(pinProfileMenu,'PROFILE_PIN_PROFILE_MENU_UNCONFIRMED');
+        const settings=control(/^settings$/i);
+        await settings.first().waitFor({timeout:1500}).catch(()=>{});
+        if(await count(settings)===1){
+          await click(settings,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
+          const link=page.getByRole('link',{name:/^profile pin$/i}).filter({visible:true});
+          await link.first().waitFor({timeout:1500}).catch(()=>{});
+          if(await count(link)===1)await click(link,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
+        }
+      }
+      // The normal settings URL also works in layouts with no account menu.
+      await open('/account/pin');
+      await pinSettings();
+    };
     const verifyRemoval=async()=>{
-      const selected=await select();
-      stopUnless(selected==='unlocked','PROFILE_PIN_REMOVAL_NOT_VERIFIED');
-      await open('/account/pin');await pinSettings();
+      await pinSettings();
+      await at('PROFILE_PIN_REMOVAL_NOT_VERIFIED',()=>page.reload({waitUntil:'domcontentloaded',timeout:12000}));
+      await pinSettings();
       stopUnless(await toggleState()==='false','PROFILE_PIN_REMOVAL_NOT_VERIFIED');
       return true;
     };
@@ -1143,6 +1188,8 @@ function controller(page) {
       if(remove){
         await click(control(/^no,?\s*thanks!?$/i),'PROFILE_PIN_REMOVE_UNCONFIRMED');
         await hidden(text(/^create a new pin$/i),'PROFILE_PIN_REMOVE_RESPONSE_UNCONFIRMED');
+        stopUnless(await select()==='unlocked','PROFILE_PIN_REMOVAL_NOT_VERIFIED');
+        await open('/account/pin');
         return verifyRemoval();
       }
       step('YES_LETS_GO');
@@ -1150,12 +1197,12 @@ function controller(page) {
       await one(heading,'PROFILE_PIN_RESET_SETTINGS_NOT_OPENED');
     }else{
       step('DIRECT_PROFILE_ENTRY');
-      await open('/account/pin');
+      await openPinSettings();
     }
     step('TOGGLE');
     await pinSettings();
     await disableExistingPin();
-    if(remove)return true;
+    if(remove)return verifyRemoval();
     stopUnless(await toggleState()==='false','PROFILE_PIN_NOT_CONFIRMED_OFF');
     await beforeMutation();
     await click(await toggle(),'PROFILE_PIN_TOGGLE_UNCONFIRMED');
@@ -1173,18 +1220,43 @@ function controller(page) {
       const input=inputs.nth(i);stopUnless(await safeTarget(input),'PROFILE_PIN_FORM_ORIGIN_CHANGED');
       await at('PROFILE_PIN_DIGIT_FILL_FAILED',()=>input.fill(n===1?pin:pin[i],{timeout:12000}));
     }
-    const saved=text(/^(?:click,\s*click!\s*)?your profile pin is saved[.!]?$/i);
-    stopUnless(!await count(saved),'PROFILE_PIN_STALE_SAVE_CONFIRMATION');
-    step('SUBMIT_NEW_PIN');
     const submit=formScope.locator('xpath=.//*[self::button or self::a or @role="button"][translate(normalize-space(.),"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")="submit"]').filter({visible:true});
-    await click(submit,'PROFILE_PIN_SAVE_UNCONFIRMED');
-    // The service's new success confirmation plus the exact named profile
-    // settings and ON toggle are evidence of this submission. Reopening
-    // the picker cannot prove a PIN in a session that remembers access.
-    await at('PROFILE_PIN_SAVE_CONFIRMATION_MISSING',()=>saved.first().waitFor({state:'visible',timeout:12000}));
+    await one(submit,'PROFILE_PIN_SAVE_UNCONFIRMED');
+    await checkOrigin();
+    stopUnless(await safeTarget(submit),'PROFILE_PIN_SAVE_UNCONFIRMED');
+    await at('PROFILE_PIN_SAVE_UNCONFIRMED',()=>submit.click({trial:true,timeout:12000}));
+    const profileId=route.split('/').at(-1);
+    const saveResponse=page.waitForResponse(response=>isProfilePinSaveRequest(response.request(),profileId,pin),{timeout:12000})
+      .then(async response=>{
+        const status=response.status();
+        step('SAVE_RESPONSE_HTTP_'+status);
+        stopUnless(response.ok()&&status!==202,'PROFILE_PIN_SAVE_RESPONSE_REJECTED');
+        const headers=response.headers();
+        if(status===204||headers['content-length']==='0'){
+          step('SAVE_RESPONSE_EMPTY');
+          return;
+        }
+        stopUnless((headers['content-type']||'').split(';')[0].trim().toLowerCase()==='application/json','PROFILE_PIN_SAVE_RESPONSE_CONTENT_TYPE_UNCONFIRMED');
+        const body=await at('PROFILE_PIN_SAVE_RESPONSE_SCHEMA_UNCONFIRMED',()=>tabRead(response.json()));
+        stopUnless(body&&typeof body==='object'&&!Array.isArray(body)&&body.success!==false&&body.ok!==false&&
+          !body.error&&!(Array.isArray(body.errors)?body.errors.length:body.errors),'PROFILE_PIN_SAVE_RESPONSE_REJECTED');
+        step('SAVE_RESPONSE_JSON');
+      },error=>{
+        if(chromeCrash(error))throw error;
+        step('SAVE_RESPONSE_NOT_OBSERVED');
+        throw Error('PROFILE_PIN_SAVE_RESPONSE_NOT_OBSERVED');
+      }).then(()=>null,error=>error);
+    step('SUBMIT_NEW_PIN');
+    await at('PROFILE_PIN_SAVE_UNCONFIRMED',()=>submit.click({timeout:12000}));
+    const saveError=await saveResponse;
+    if(saveError)throw saveError;
     await hidden(formTitle,'PROFILE_PIN_SAVE_RESPONSE_UNCONFIRMED');
     await pinSettings();
+    // Reload the exact profile settings so an optimistic toggle is insufficient.
+    await at('PROFILE_PIN_SAVE_UNCONFIRMED',()=>page.reload({waitUntil:'domcontentloaded',timeout:12000}));
+    await pinSettings();
     stopUnless(await toggleState()==='true','PROFILE_PIN_SAVE_UNCONFIRMED');
+    step('FRESH_TOGGLE_ON');
     step('PIN_SAVE_CONFIRMED');
     return true;
   }
@@ -1268,13 +1340,17 @@ function controller(page) {
           const name=job.names[i],pin=job.profilePins[i];
           stopUnless(name===target.oldName&&(job.pinRemove===true?pin==='':/^\d{4}$/.test(pin)),'PROFILE_PIN_REQUEST_INVALID');
           const existing=identities[i];
+          const pinTarget={profileId:target.profileId,name,profileRoute:existing.route,primary:existing.primary,pinCheckpoint:true};
           stage='SET_EXISTING_PROFILE_PIN';
           await setupNewProfilePin(name,existing.route,pin,job.email,getPassword,{primary:existing.primary,remove:job.pinRemove===true,pickerReady:i>0,beforeMutation:async()=>{
-            await emit('pinning',target,name);
+            const ready=await report({code:'pinning',...pinTarget});
+            stopUnless(ready?.pinCheckpointReady===true,'PIN_STOCK_CHECKPOINT_UNAVAILABLE');
             sentMutation=true;replaySafe=false;
           }});
           finish(target,{name,primary:existing.primary,profileRoute:existing.route,pinVerified:true});
-          await emit('pinned',target,name);
+          stage='PERSIST_VERIFIED_PROFILE_PIN';
+          const stored=await report({code:'pinned',...pinTarget});
+          stopUnless(stored?.pinStored===true,'PIN_STOCK_UPDATE_UNCONFIRMED');
           if(i+1<job.targets.length){
             stage='SWITCH_PROFILE_AFTER_PIN';
             stopUnless(await accountEmail()===job.email,'ACCOUNT_EMAIL_MISMATCH');
@@ -2144,4 +2220,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { controller, scopedEmail, maskEmail, workerVersion, recoveryGuard, recoveryEntryCandidates, parseMembership };
+module.exports = { controller, scopedEmail, maskEmail, workerVersion, recoveryGuard, recoveryEntryCandidates, parseMembership, isProfilePinSaveRequest };
