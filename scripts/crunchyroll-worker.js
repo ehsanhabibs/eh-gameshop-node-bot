@@ -13,13 +13,13 @@ const workerVersion = 14;
 function isProfilePinSaveRequest(request, profileId, pin) {
   try {
     const url = new URL(request.url());
-    const resource = '/accounts/v1/me/multiprofile/' + profileId;
+    // The site's Account.setPin client uses the account-scoped PIN resource.
+    // The multiprofile endpoints are separate operations.
+    const target = url.pathname.match(/^\/accounts\/v1\/[\w-]{1,128}\/pin\/([\w-]{1,128})$/);
     if (!['https://www.crunchyroll.com', 'https://api.crunchyroll.com', 'https://beta-api.crunchyroll.com'].includes(url.origin) ||
-        !['POST', 'PUT', 'PATCH'].includes(request.method()) ||
-        ![resource, resource + '/pin', resource + '/profile-pin'].includes(url.pathname)) return false;
+        request.method() !== 'PUT' || target?.[1] !== profileId) return false;
     const payload = request.postDataJSON();
-    const fields = ['pin', 'profile_pin', 'profilePin'].filter(key => payload && Object.hasOwn(payload, key));
-    return fields.length === 1 && payload[fields[0]] === pin;
+    return Boolean(payload && Object.hasOwn(payload, 'pin') && payload.pin === pin);
   } catch {
     return false;
   }
@@ -1242,7 +1242,12 @@ function controller(page) {
           step('SAVE_RESPONSE_EMPTY');
           return;
         }
-        stopUnless((headers['content-type']||'').split(';')[0].trim().toLowerCase()==='application/json','PROFILE_PIN_SAVE_RESPONSE_CONTENT_TYPE_UNCONFIRMED');
+        const contentType=(headers['content-type']||'').split(';')[0].trim().toLowerCase();
+        if(!contentType||contentType==='text/plain'){
+          const bytes=await at('PROFILE_PIN_SAVE_RESPONSE_SCHEMA_UNCONFIRMED',()=>tabRead(response.body()));
+          if(bytes.length===0){step('SAVE_RESPONSE_EMPTY');return;}
+        }
+        stopUnless(contentType==='application/json','PROFILE_PIN_SAVE_RESPONSE_CONTENT_TYPE_UNCONFIRMED');
         const body=await at('PROFILE_PIN_SAVE_RESPONSE_SCHEMA_UNCONFIRMED',()=>tabRead(response.json()));
         stopUnless(body&&typeof body==='object'&&!Array.isArray(body)&&body.success!==false&&body.ok!==false&&
           !body.error&&!(Array.isArray(body.errors)?body.errors.length:body.errors),'PROFILE_PIN_SAVE_RESPONSE_REJECTED');

@@ -257,20 +257,22 @@ test('normal-resource runner preserves complete identity checks without forced r
 
 test('PIN response evidence matches only the requested profile write',()=>{
  const {isProfilePinSaveRequest}=require('../scripts/crunchyroll-worker');
- const base='https://www.crunchyroll.com/accounts/v1/me/multiprofile/profile-1';
+ const base='https://www.crunchyroll.com/accounts/v1/account-1/pin/profile-1';
  const pin='0042';
  const request=(url,method,body)=>({url:()=>url,method:()=>method,postDataJSON:()=>body});
  for(const [expected,url,method,body] of [
-  [true,base,'PATCH',{profile_pin:pin}],
-  [true,base+'/pin','PUT',{pin}],
-  [false,base+'/pin/verify','POST',{pin}],
-  [false,base+'-other','PATCH',{pin}],
-  [false,base.replace('www.crunchyroll.com','example.com'),'PATCH',{pin}],
+  [true,base,'PUT',{pin}],
+  [true,base.replace('www.crunchyroll.com','beta-api.crunchyroll.com'),'PUT',{pin}],
+  [false,base+'/verify','POST',{pin}],
+  [false,base+'-other','PUT',{pin}],
+  [false,base.replace('www.crunchyroll.com','example.com'),'PUT',{pin}],
   [false,base,'GET',{pin}],
-  [false,base,'PATCH',{pin:42}],
-  [false,base,'PATCH',{pin:'7777'}],
-  [false,base,'PATCH',{pin,profile_pin:'7777'}],
-  [false,base,'PATCH',null],
+  [false,base,'DELETE',{pin}],
+  [false,base,'PUT',{pin:42}],
+  [false,base,'PUT',{pin:'7777'}],
+  [false,base,'PUT',{profile_pin:pin}],
+  [false,base,'PUT',null],
+  [false,'https://www.crunchyroll.com/accounts/v2/me/multiprofile/profile-1','PATCH',{pin}],
  ])assert.equal(isProfilePinSaveRequest(request(url,method,body),'profile-1',pin),expected);
 });
 test('PIN save verification uses the response and fresh settings without a second PIN challenge',()=>{
