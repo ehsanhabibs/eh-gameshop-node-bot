@@ -1232,42 +1232,40 @@ function controller(page) {
     stopUnless(await safeTarget(submit),'PROFILE_PIN_SAVE_UNCONFIRMED');
     await at('PROFILE_PIN_SAVE_UNCONFIRMED',()=>submit.click({trial:true,timeout:12000}));
     const profileId=route.split('/').at(-1);
-    const saveResponse=page.waitForResponse(response=>isProfilePinSaveRequest(response.request(),profileId,pin),{timeout:12000})
-      .then(async response=>{
-        const status=response.status();
-        step('SAVE_RESPONSE_HTTP_'+status);
-        stopUnless(response.ok()&&status!==202,'PROFILE_PIN_SAVE_RESPONSE_REJECTED');
-        const headers=response.headers();
-        if(status===204||headers['content-length']==='0'){
-          step('SAVE_RESPONSE_EMPTY');
-          return;
-        }
-        const contentType=(headers['content-type']||'').split(';')[0].trim().toLowerCase();
-        if(!contentType||contentType==='text/plain'){
-          const bytes=await at('PROFILE_PIN_SAVE_RESPONSE_SCHEMA_UNCONFIRMED',()=>tabRead(response.body()));
-          if(bytes.length===0){step('SAVE_RESPONSE_EMPTY');return;}
-        }
-        stopUnless(contentType==='application/json','PROFILE_PIN_SAVE_RESPONSE_CONTENT_TYPE_UNCONFIRMED');
-        const body=await at('PROFILE_PIN_SAVE_RESPONSE_SCHEMA_UNCONFIRMED',()=>tabRead(response.json()));
-        stopUnless(body&&typeof body==='object'&&!Array.isArray(body)&&body.success!==false&&body.ok!==false&&
-          !body.error&&!(Array.isArray(body.errors)?body.errors.length:body.errors),'PROFILE_PIN_SAVE_RESPONSE_REJECTED');
-        step('SAVE_RESPONSE_JSON');
-      },error=>{
-        if(chromeCrash(error))throw error;
-        step('SAVE_RESPONSE_NOT_OBSERVED');
-        throw Error('PROFILE_PIN_SAVE_RESPONSE_NOT_OBSERVED');
-      }).then(()=>null,error=>error);
+    // The site's PIN success notification contains this specific checkmark,
+    // rendered only after its save succeeds. A previous notification is not evidence.
+    const successNotice=page.locator('.erc-pin-success-checkmark').filter({visible:true})
+      .locator('xpath=ancestor::*[contains(normalize-space(.),"Your profile PIN is saved")][1]');
+    await hidden(successNotice.first(),'PROFILE_PIN_STALE_SAVE_CONFIRMATION');
+    let matchedResponse=false;
+    const saveResponse=page.waitForResponse(response=>{
+      const matched=isProfilePinSaveRequest(response.request(),profileId,pin);
+      if(matched)matchedResponse=true;
+      return matched;
+    },{timeout:12000}).then(response=>{
+      const status=response.status();
+      step('SAVE_RESPONSE_HTTP_'+status);
+      if(!response.ok()||status===202)return {error:Error('PROFILE_PIN_SAVE_RESPONSE_REJECTED')};
+        // The site's setPin client accepts a successful response, including
+        // an empty 204. The dialog must also close through the normal UI.
+        return {source:'response'};
+    },error=>chromeCrash(error)?{error}:{missing:'response'});
+    const saveNotice=successNotice.first().waitFor({state:'visible',timeout:12000})
+      .then(()=>({source:'notice'}),error=>chromeCrash(error)?{error}:{missing:'notice'});
     step('SUBMIT_NEW_PIN');
     await at('PROFILE_PIN_SAVE_UNCONFIRMED',()=>submit.click({timeout:12000}));
-    const saveError=await saveResponse;
-    if(saveError)throw saveError;
+    let saved=await Promise.race([saveResponse,saveNotice]);
+    if(saved.missing)saved=await (saved.missing==='response'?saveNotice:saveResponse);
+    if(saved.error)throw saved.error;
+    if(saved.source==='notice'&&matchedResponse){
+      const response=await saveResponse;
+      if(response.error)throw response.error;
+    }
+    if(!saved.source)step('SAVE_RESPONSE_NOT_OBSERVED');
+    stopUnless(saved.source,'PROFILE_PIN_SAVE_RESPONSE_NOT_OBSERVED');
+    if(saved.source==='notice')step('SAVE_NOTICE_CONFIRMED');
     await hidden(formTitle,'PROFILE_PIN_SAVE_RESPONSE_UNCONFIRMED');
     await pinSettings();
-    // Reload the exact profile settings so an optimistic toggle is insufficient.
-    await at('PROFILE_PIN_SAVE_UNCONFIRMED',()=>page.reload({waitUntil:'domcontentloaded',timeout:12000}));
-    await pinSettings();
-    stopUnless(await toggleState()==='true','PROFILE_PIN_SAVE_UNCONFIRMED');
-    step('FRESH_TOGGLE_ON');
     step('PIN_SAVE_CONFIRMED');
     return true;
   }
@@ -1382,7 +1380,7 @@ function controller(page) {
           stopUnless(stored?.pinStored===true,'PIN_STOCK_UPDATE_UNCONFIRMED');
           if(i+1<job.targets.length){
             stage='SWITCH_PROFILE_AFTER_PIN';
-            stopUnless(await accountEmail()===job.email,'ACCOUNT_EMAIL_MISMATCH');
+            if(entryFromPicker&&i===0)await open('/account/pin');
             await switchPinProfile();
           }
         }

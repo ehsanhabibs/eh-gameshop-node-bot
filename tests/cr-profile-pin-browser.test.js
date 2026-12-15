@@ -13,7 +13,7 @@ const profiles = [
   { id: 'remembered', name: 'Remembered profile', pin: '6789' },
 ];
 
-async function runPinJob({ reject = '', remove = false, pinEntry = false, startAfterPrimaryPrompt = false, missingRoute = false, unlockedFirst = false } = {}) {
+async function runPinJob({ reject = '', remove = false, pinEntry = false, startAfterPrimaryPrompt = false, missingRoute = false, unlockedFirst = false, toastOnly = false } = {}) {
   const { chromium } = require(process.env.CR_LOGIN_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   try {
@@ -32,7 +32,7 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
       if (!route.request().url().startsWith(origin + '/')) return route.abort();
       const request = route.request();
       const { pathname, searchParams } = new URL(request.url());
-      const [, id] = pathname.match(/^\/accounts\/v1\/fixture-account\/pin\/(\w+)$/) || [];
+      const [, id] = pathname.match(/^(?:\/accounts\/v1\/fixture-account\/pin|\/notice-fixture)\/(\w+)$/) || [];
       if (id && request.method() === 'PUT') {
         assert.equal(id, active.id);
         steps.push('submit:' + id);
@@ -74,6 +74,7 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
         else if (modal === 'create-pin-prompt') content += '<h2>Create a New PIN</h2>' + button("YES, LET\'S GO!", '/reset/' + active.id) + button('NO, THANKS', '/reset/' + active.id + '?remove=1');
         else content += button('FORGOT PIN?', challenge + '?modal=password-required');
       } else if (pathname === '/account/pin') {
+        if(!searchParams.has('modal'))steps.push('settings-page:'+active.id);
         content = settings();
         const modal = searchParams.get('modal');
         if (modal === 'password-required') content += password(searchParams.get('step') === 'disable' ? '/disable' : '/account/pin?modal=create-pin');
@@ -81,13 +82,14 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
           <button onclick="submitPin()">Submit</button></section>
           <script>async function submitPin(){
             const pin=Array.from(document.querySelectorAll('input')).map(input=>input.value).join('');
-            const response=await fetch('/accounts/v1/fixture-account/pin/${active.id}',{
+            const response=await fetch('${toastOnly ? '/notice-fixture' : '/accounts/v1/fixture-account/pin'}/${active.id}',{
               method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})
             });
             if(response.ok && (response.status===204 || (await response.json()).success)){
               history.replaceState(null,'','/account/pin');
               document.querySelector('section').remove();
               document.querySelector('[role=switch]').setAttribute('aria-checked','true');
+              if(${toastOnly}) document.body.insertAdjacentHTML('beforeend','<div role="status"><span class="erc-pin-success-checkmark">✓</span> Click, Click! Your profile PIN is saved 🔒.</div>');
             }
           }</script>`;
       } else if (pathname === '/discover' && returnFromPrimary){
@@ -170,4 +172,17 @@ test('from an unverified picker a locked target needs a previously verified rout
   assert.equal(result.outcome, 'stopped');
   assert.equal(result.reason, 'PROFILE_PIN_ENTRY_IDENTITY_REQUIRED');
   assert.ok(!steps.some(step => step.startsWith('password:') || step.startsWith('stock:')));
+});
+
+test('a fresh success notification saves each target and switches without reloading the settings', { skip: !executablePath }, async () => {
+  const { result, steps } = await runPinJob({ toastOnly: true });
+  assert.equal(result.outcome, 'success', result.reason);
+  for(const id of ['locked','unlocked','remembered']){
+    const submit = steps.indexOf('submit:'+id);
+    const stock = steps.indexOf('stock:'+id);
+    assert.ok(submit>=0&&submit<stock);
+    assert.ok(!steps.slice(submit+1,stock).includes('settings-page:'+id));
+  }
+  assert.ok(steps.indexOf('stock:locked')<steps.indexOf('select:unlocked'));
+  assert.ok(steps.indexOf('stock:unlocked')<steps.indexOf('select:remembered'));
 });
