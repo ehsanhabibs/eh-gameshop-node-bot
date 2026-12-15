@@ -166,7 +166,7 @@ test('operation timeout does not mark a healthy tab crashed and recovery reads w
  assert.ok(read.includes("else reject(Error('CHROME_OPERATION_TIMEOUT'))"));
  assert.ok(!read.includes('tabCrashed = true'));
  assert.ok(worker.includes("page.on('crash', () => { tabCrashed = true;"));
- assert.ok(worker.includes('confirmAccount(true,{autoSignIn:!responseTimeout})'));
+ assert.ok(worker.includes('confirmAccount(true,{autoSignIn:!responseTimeout,pinEntry})'));
  assert.ok(worker.includes("error.message==='CHROME_OPERATION_TIMEOUT'&&!session.hasCrashed()"));
 });
 
@@ -294,4 +294,14 @@ test('PIN save verification uses the response and fresh settings without a secon
  const acknowledged=worker.indexOf('stored?.pinStored===true',persist);
  const switchProfile=worker.indexOf('await switchPinProfile()',persist);
  assert.ok(persist>=0&&persist<acknowledged&&acknowledged<switchProfile);
+});
+
+test('a queued PIN entry takes the target route before generic primary profile recovery',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
+ const gate=worker.indexOf("if(!signIn&&pinEntry)");
+ const primary=worker.indexOf('session.selectLivePrimary(',gate);
+ const claim=worker.indexOf("post('claim', { email, version: workerVersion, ...(pinEntryJobId");
+ assert.ok(gate>=0&&gate<primary&&primary<claim);
+ assert.ok(worker.indexOf("post('queue', { version: workerVersion, ...(hostedQueue ? {pinEntry:true}")<claim);
 });

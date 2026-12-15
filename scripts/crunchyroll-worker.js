@@ -1015,7 +1015,9 @@ function controller(page) {
     console.log('CR_PIN_STEP_SWITCH_PROFILE_FALLBACK');
     return true;
   }
-  async function setupNewProfilePin(name, route, pin, email, getPassword, {primary=false,beforeMutation=async()=>{},remove=false,pickerReady=false}={}) {
+  async function setupNewProfilePin(name, route, pin, email, getPassword, {
+    primary=false,beforeMutation=async()=>{},remove=false,pickerReady=false,entryFromPicker=false,expectedRoute
+  }={}) {
     stopUnless((remove?pin==='':/^\d{4}$/.test(pin))&&typeof getPassword==='function','PROFILE_PIN_REQUEST_INVALID');
     const checkOrigin=async()=>{
       for(let attempt=0;;attempt++){
@@ -1171,7 +1173,7 @@ function controller(page) {
     if(pickerReady){
       await checkOrigin();
       stopUnless(await count(profilePicker)===1,'PROFILE_PIN_PICKER_UNCONFIRMED');
-    }else{
+    }else if(!entryFromPicker){
       stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
       const verified=await readTile(name);
       stopUnless(verified.primary===primary&&verified.route===route,'PROFILE_PIN_TARGET_CHANGED');
@@ -1179,6 +1181,9 @@ function controller(page) {
     step('TARGET_SELECT');
     const selected=await select();
     if(selected==='locked'){
+      // An account-settings read can be blocked by the picker. Before submitting
+      // the account password, require the stored route from a verified Stock scan.
+      if(entryFromPicker)stopUnless(expectedRoute===route,'PROFILE_PIN_ENTRY_IDENTITY_REQUIRED');
       step('FORGOT_PIN');
       await click(control(/^forgot pin\??$/i),'PROFILE_PIN_FORGOT_UNCONFIRMED');
       await beforeMutation();
@@ -1197,6 +1202,7 @@ function controller(page) {
       await one(heading,'PROFILE_PIN_RESET_SETTINGS_NOT_OPENED');
     }else{
       step('DIRECT_PROFILE_ENTRY');
+      if(entryFromPicker)stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
       await openPinSettings();
     }
     step('TOGGLE');
@@ -1260,7 +1266,9 @@ function controller(page) {
     step('PIN_SAVE_CONFIRMED');
     return true;
   }
-  async function replace(job, report = async () => {}, { verifiedEmail, renameProgress = new Map(), progress = createProgress(), getPassword } = {}) {
+  async function replace(job, report = async () => {}, {
+    verifiedEmail, renameProgress = new Map(), progress = createProgress(), getPassword, pinEntry = false
+  } = {}) {
     const emit = async (code, target, name, checkpoint) => {
       try { await report({ code, profileId: target?.profileId, name,
         ...(checkpoint?.route ? { profileRoute: checkpoint.route, primary: checkpoint.primary } : {}),
@@ -1317,9 +1325,19 @@ function controller(page) {
     }
     try {
       await guard();
-      stopUnless(!await needsProfile(), 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
-      stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
-      await emit('account');
+      const entryFromPicker = pinEntry && job.mode === 'pin' && await needsProfile();
+      if(entryFromPicker){
+        if(await count(pinPrompt))await page.goto(origin+'/discover',{waitUntil:'domcontentloaded',timeout:15000});
+        await profilePicker.first().waitFor({timeout:8000});
+        await guard();
+        stopUnless(await count(profilePicker)===1&&!await count(pinPrompt),'PROFILE_PIN_PICKER_UNCONFIRMED');
+        const manageButton=text(/^manage profiles$/i);
+        if(await count(manageButton)===1)await manageButton.click({timeout:5000});
+      }else{
+        stopUnless(!await needsProfile(), 'CRUNCHYROLL_PROFILE_SELECTION_REQUIRED');
+        stopUnless(await accountEmail() === job.email, 'ACCOUNT_EMAIL_MISMATCH');
+        await emit('account');
+      }
       if (isRename(job.mode)) {
         stage = 'RENAME_PROFILES';
         return await renameProfiles(job, emit, renameProgress);
@@ -1342,11 +1360,17 @@ function controller(page) {
           const existing=identities[i];
           const pinTarget={profileId:target.profileId,name,profileRoute:existing.route,primary:existing.primary,pinCheckpoint:true};
           stage='SET_EXISTING_PROFILE_PIN';
-          await setupNewProfilePin(name,existing.route,pin,job.email,getPassword,{primary:existing.primary,remove:job.pinRemove===true,pickerReady:i>0,beforeMutation:async()=>{
+          await setupNewProfilePin(name,existing.route,pin,job.email,getPassword,{
+            primary:existing.primary,remove:job.pinRemove===true,pickerReady:i>0,
+            entryFromPicker:entryFromPicker&&i===0,expectedRoute:target.expectedRoute,beforeMutation:async()=>{
             const ready=await report({code:'pinning',...pinTarget});
             stopUnless(ready?.pinCheckpointReady===true,'PIN_STOCK_CHECKPOINT_UNAVAILABLE');
             sentMutation=true;replaySafe=false;
           }});
+          if(entryFromPicker&&i===0){
+            stopUnless(await accountEmail()===job.email,'ACCOUNT_EMAIL_MISMATCH');
+            await emit('account');
+          }
           finish(target,{name,primary:existing.primary,profileRoute:existing.route,pinVerified:true});
           stage='PERSIST_VERIFIED_PROFILE_PIN';
           const stored=await report({code:'pinned',...pinTarget});
@@ -1688,7 +1712,7 @@ async function run() {
     }
   }
   async function confirmAccount(waitForUser = true, {
-    avoidProfile = '', autoSignIn = true, allowPartialRoster = false, loginDeadline = Infinity
+    avoidProfile = '', autoSignIn = true, allowPartialRoster = false, loginDeadline = Infinity, pinEntry = false
   } = {}) {
     let waiting;
     let attemptedProfileOptions;
@@ -1735,6 +1759,11 @@ async function run() {
         if(approval)await publishLoginState('approval');
         else if(!signIn&&reportedLoginState==='approval')await publishLoginState('profile-selection');
         if (signIn && recovery.pending && !attemptedSignIn && !approval) console.log('SIGN_IN_RECOVERY_RETRY_REQUIRED');
+        if(!signIn&&pinEntry){
+          // This is a scoped queue claim, not a verified browser account.
+          console.log('CR_PIN_STEP_TARGET_ENTRY');
+          return null;
+        }
         if (!signIn && autoSelect && pinBridge && !primaryExpiryAttempted && waitForUser && !Number.isFinite(loginDeadline)) {
           const notice = await session.resubscribeNotice();
           if (notice) {
@@ -1886,12 +1915,12 @@ async function run() {
       throw Error('CHROME_RECOVERY_PROFILE_REQUIRED');
     } finally { previous.off('framenavigated', onNavigation); }
   }
-  async function checkAccount() {
+  async function checkAccount(pinEntry = false) {
     let responseTimeout=false;
     for (;;) {
       stopUnless(!draining,'WORKER_DRAINING');
       try {
-        if (!session.hasCrashed()) return await confirmAccount(true,{autoSignIn:!responseTimeout});
+        if (!session.hasCrashed()) return await confirmAccount(true,{autoSignIn:!responseTimeout,pinEntry});
       } catch (error) {
         if(error.message==='CHROME_OPERATION_TIMEOUT'&&!session.hasCrashed()){
           if(once)throw error;
@@ -1905,7 +1934,7 @@ async function run() {
       }
       try {
         await recoverTab();
-        return await confirmAccount();
+        return await confirmAccount(true,{pinEntry});
       } catch (error) {
         if (once || !tabFailure(error)) throw error;
         await waitForManualRecovery();
@@ -1973,7 +2002,7 @@ async function run() {
     }
   }
 
-  async function runProfileJob(job, verifiedEmail, report) {
+  async function runProfileJob(job, verifiedEmail, report, pinEntry = false) {
     const rename = isRename(job.mode);
     const renameProgress = new Map((job.renameCheckpoints || []).map(checkpoint => [checkpoint.profileId, { ...checkpoint }]));
     const progress = createProgress();
@@ -1988,7 +2017,7 @@ async function run() {
     let recoveryAttempts = 0;
     let completedNames = [...renameProgress.values()].filter(item => item.verified).length;
     const getPassword=async()=>{const credentials=await post('session-login',{email:job.email});stopUnless(credentials.email===job.email,'ACCOUNT_EMAIL_MISMATCH');return credentials.password;};
-    let result = await session.replace(job, report, { verifiedEmail, renameProgress, progress, getPassword });
+    let result = await session.replace(job, report, { verifiedEmail, renameProgress, progress, getPassword, pinEntry });
     for (;;) {
       if (result.reason === 'SITE_DELETE_AUTH_REQUIRED' && result.rejectedDeleteTarget) {
         const target = job.targets.find(item => item.profileId === result.rejectedDeleteProfileId);
@@ -2019,7 +2048,7 @@ async function run() {
           recoveryAttempts = 0;
         }
         const tabCrashed = ['CHROME_TAB_CRASHED', 'CHROME_TAB_RECOVERY_FAILED'].includes(result.reason);
-        if (once || !tabCrashed || (!rename && result.outcome !== 'stopped' && !result.replaySafe) || recoveryAttempts >= 3) {
+        if (once || pinEntry || !tabCrashed || (!rename && result.outcome !== 'stopped' && !result.replaySafe) || recoveryAttempts >= 3) {
           if (lastRejection && result.outcome === 'stopped') return { ...lastRejection, reason: result.reason || 'REAUTH_DELETE_NOT_RETRIED' };
           return result;
         }
@@ -2064,10 +2093,11 @@ async function run() {
       ready = true;
     }
     waitingForStorage = false;
-    if (expectedEmail && confirmedEmail && !once) {
+    let pinEntryJobId;
+    if (hostedQueue || (expectedEmail && confirmedEmail && !once)) {
       let pending;
       try {
-        ({ pending } = await post('queue', { version: workerVersion }));
+        ({ pending,pinEntryJobId } = await post('queue', { version: workerVersion, ...(hostedQueue ? {pinEntry:true} : {}) }));
         queueFailures = 0;
       } catch (error) {
         if (!/^WORKER_(?:NETWORK_FAILED|HTTP_(?:408|429|5\d\d))$/.test(error.message)) throw error;
@@ -2075,19 +2105,20 @@ async function run() {
         if (!draining) await delay(Math.min(15000, ++queueFailures * 2000));
         continue;
       }
-      if (!pending) {
+      if (!pending&&confirmedEmail) {
         console.log('QUEUE_CHECK_OK');
         if(priorityTurn)break;
         if (!draining) await delay(5000);
         continue;
       }
     }
-    const email = await checkAccount();
-    confirmedEmail = email;
+    const verifiedEmail = await checkAccount(Boolean(pinEntryJobId));
+    const email = verifiedEmail || expectedEmail;
+    confirmedEmail = verifiedEmail;
     claimOrJobInProgress = true;
     // New API is optional during staggered rollout. The profile job protocol is unchanged.
     let check=null;
-    if(hostedQueue)try{({check}=await post('membership-claim',{email}));}
+    if(hostedQueue&&!pinEntryJobId)try{({check}=await post('membership-claim',{email}));}
     catch(error){if(error.message!=='WORKER_HTTP_404')throw error;}
     if(check){
       const profileSync=check.kind==='profile-sync';
@@ -2137,8 +2168,8 @@ async function run() {
       if(!draining)await delay(1000);
       continue;
     }
-    const { job } = await post('claim', { email, version: workerVersion });
-    if (!ready) { console.log('BROWSER_WORKER_READY'); ready = true; }
+    const { job } = await post('claim', { email, version: workerVersion, ...(pinEntryJobId ? {pinEntryJobId} : {}) });
+    if (!ready&&verifiedEmail) { console.log('BROWSER_WORKER_READY'); ready = true; }
     console.log(job ? 'QUEUE_JOB_CLAIMED' : 'QUEUE_CHECK_OK');
     if (job) {
       if (job.mode === 'review-check') {
@@ -2162,11 +2193,17 @@ async function run() {
         continue;
       }
       let progressReported = false;
-      const report = step => {
+      const report = async step => {
         progressReported = true;
+        if(step.code==='account'&&pinEntryJobId&&!confirmedEmail){
+          confirmedEmail=email;
+          recovery.verified();
+          if(process.connected)process.send({type:'account',email:maskEmail(email)});
+          if(reportedLoginState==='approval'||reportedLoginState==='profile-selection')await publishLoginState('verified');
+        }
         return post('progress', { id: job.id, claimId: job.claimId, ...step });
       };
-      let result = await runProfileJob(job, email, report);
+      let result = await runProfileJob(job, verifiedEmail, report, Boolean(pinEntryJobId));
       delete result.rejectedDeleteTarget;
       delete result.rejectedDeleteProfileId;
       delete result.replaySafe;
