@@ -1,0 +1,147 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { controller } = require('../scripts/crunchyroll-worker');
+
+const executablePath = process.env.CR_LOGIN_TEST_CHROME;
+const origin = 'https://www.crunchyroll.com';
+const email = 'fixture@example.test';
+const profiles = [
+  { id: 'locked', name: 'Locked profile', pin: '9876', challenge: true },
+  { id: 'unlocked', name: 'Unprotected profile', pin: '' },
+  { id: 'remembered', name: 'Remembered profile', pin: '6789' },
+];
+
+async function runPinJob({ reject = '', remove = false } = {}) {
+  const { chromium } = require(process.env.CR_LOGIN_TEST_PLAYWRIGHT || 'playwright');
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const rows = profiles.map(profile => ({ ...profile }));
+    const steps = [];
+    let active = rows[0];
+    const button = (label, url) => `<button onclick="location.href='${url}'">${label}</button>`;
+    const switchMenu = '<button data-t="profile-menu" onclick="document.querySelector(\'#profile-menu\').hidden=false">Avatar</button>' +
+      '<nav id="profile-menu" hidden><a href="/picker">Switch Profile</a> <a href="/account/preferences">Settings</a></nav>';
+    const heading = () => `<h1>${active.name}, Manage Your Profile PIN</h1>`;
+    const settings = () => heading() + `<button role="switch" aria-label="Profile PIN" aria-checked="${Boolean(active.pin)}" onclick="location.href='/account/pin?modal=password-required&step=${active.pin ? 'disable' : 'create'}'">Profile PIN</button>`;
+
+    await page.route('**/*', async route => {
+      if (!route.request().url().startsWith(origin + '/')) return route.abort();
+      const request = route.request();
+      const { pathname, searchParams } = new URL(request.url());
+      const [, id] = pathname.match(/^\/accounts\/v1\/me\/multiprofile\/(\w+)$/) || [];
+      if (id && request.method() === 'PATCH') {
+        assert.equal(id, active.id);
+        steps.push('submit:' + id);
+        if (id === reject) return route.fulfill({ status: 422, json: { error: true } });
+        active.pin = request.postDataJSON().profile_pin;
+        return route.fulfill({ json: { success: true } });
+      }
+      const navigate = destination => route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(destination)})</script>` });
+      let content;
+      if (pathname === '/account/email') content = `<main>${email}</main>`;
+      else if (pathname === '/account/preferences'){
+        steps.push('settings:' + active.id);
+        content = '<h1>Preferences</h1><a href="/account/pin">Profile PIN</a>';
+      } else if (pathname === '/profiles/manage') content = '<h1>Manage Profiles</h1>' +
+        rows.map(profile => `<a href="/profiles/manage/${profile.id}">${profile.name}</a>`).join(' ') + button('Done', '/picker');
+      else if (pathname.startsWith('/profiles/manage/')) {
+        const profile = rows.find(item => pathname.endsWith('/' + item.id));
+        content = `<h1>Edit Profile</h1><label>Profile Name<input value="${profile.name}"></label><button>Delete Profile</button>`;
+      } else if (pathname === '/picker') {
+        steps.push('picker');
+        content = '<h1>Who\'s going on an adventure?</h1>' +
+          rows.map(profile => `<a data-t="profile-name" href="/select/${profile.id}">${profile.name}</a>`).join(' ');
+      } else if (pathname.startsWith('/select/')) {
+        active = rows.find(profile => pathname.endsWith('/' + profile.id));
+        steps.push('select:' + active.id);
+        return navigate(active.challenge && active.pin ? '/profiles/pin-access/' + active.id : '/discover');
+      } else if (pathname.startsWith('/reset/')) {
+        active.pin = '';
+        return navigate(searchParams.has('remove') ? '/picker' : '/account/pin');
+      } else if (pathname === '/disable') {
+        active.pin = '';
+        steps.push('disable:' + active.id);
+        return navigate('/account/pin');
+      } else if (pathname.startsWith('/profiles/pin-access/')) {
+        content = `<h1>Enter Your Profile PIN</h1><p>${active.name}</p>`;
+        const challenge = '/profiles/pin-access/' + active.id;
+        const modal = searchParams.get('modal');
+        if (modal === 'password-required') content += password(challenge + '?modal=create-pin-prompt');
+        else if (modal === 'create-pin-prompt') content += '<h2>Create a New PIN</h2>' + button("YES, LET\'S GO!", '/reset/' + active.id) + button('NO, THANKS', '/reset/' + active.id + '?remove=1');
+        else content += button('FORGOT PIN?', challenge + '?modal=password-required');
+      } else if (pathname === '/account/pin') {
+        content = settings();
+        const modal = searchParams.get('modal');
+        if (modal === 'password-required') content += password(searchParams.get('step') === 'disable' ? '/disable' : '/account/pin?modal=create-pin');
+        if (modal === 'create-pin') content += `<section><h2>Create a Profile PIN</h2><p>${active.name}</p>${'<input inputmode="numeric" maxlength="1">'.repeat(4)}
+          <button onclick="submitPin()">Submit</button></section>
+          <script>async function submitPin(){
+            const pin=Array.from(document.querySelectorAll('input')).map(input=>input.value).join('');
+            const response=await fetch('/accounts/v1/me/multiprofile/${active.id}',{
+              method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile_pin:pin})
+            });
+            if(response.ok && (await response.json()).success){
+              history.replaceState(null,'','/account/pin');
+              document.querySelector('section').remove();
+              document.querySelector('[role=switch]').setAttribute('aria-checked','true');
+            }
+          }</script>`;
+      } else content = '<h1>Discover</h1>';
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: switchMenu + content });
+    });
+
+    function password(destination) {
+      return '<section role="dialog"><h2>Enter Account Password</h2><input type="password">' + button('Continue', destination) + '</section>';
+    }
+
+    const targets = remove ? rows.slice(0, 1) : rows;
+    await page.goto(origin + '/discover');
+    const result = await controller(page).replace({
+      mode: 'pin', email, pinRemove: remove, claimId: 'fixture',
+      targets: targets.map(profile => ({ profileId: profile.id, oldName: profile.name, expectedRoute: '/profiles/manage/' + profile.id })),
+      names: targets.map(profile => profile.name),
+      profilePins: remove ? [''] : ['0042', '1133', '2244'],
+      roster: rows.map(profile => profile.name),
+    }, async progress => {
+      if (progress.code === 'pinning') return { pinCheckpointReady: true };
+      if (progress.code === 'pinned') {
+        steps.push('stock:' + progress.profileId);
+        return { pinStored: true };
+      }
+    }, { getPassword: async () => 'fixture-password' });
+    return { result, steps, rows };
+  } finally {
+    await browser.close();
+  }
+}
+
+test('Chromium verifies the save response without a toast after challenge, direct entry and remembered unlock', { skip: !executablePath }, async () => {
+  const { result, steps, rows } = await runPinJob();
+  assert.equal(result.outcome, 'success', result.reason);
+  assert.deepEqual(rows.map(row => row.pin), ['0042', '1133', '2244']);
+  assert.ok(steps.indexOf('stock:locked') < steps.indexOf('select:unlocked'));
+  assert.ok(steps.indexOf('stock:unlocked') < steps.indexOf('select:remembered'));
+  assert.ok(steps.includes('disable:remembered'));
+  assert.ok(steps.includes('settings:unlocked'));
+  assert.ok(steps.includes('settings:remembered'));
+  assert.ok(!steps.includes('settings:locked'));
+});
+
+test('Chromium retains the first confirmed PIN after the next profile save is rejected', { skip: !executablePath }, async () => {
+  const { result, steps } = await runPinJob({ reject: 'unlocked' });
+  assert.equal(result.outcome, 'review');
+  assert.equal(result.reason, 'PROFILE_PIN_SAVE_RESPONSE_REJECTED');
+  assert.deepEqual(result.changes.map(change => change.profileId), ['locked']);
+  assert.ok(!steps.includes('select:remembered'));
+  assert.deepEqual(steps.filter(step => step.startsWith('stock:')), ['stock:locked']);
+});
+
+test('Chromium verifies locked profile PIN removal without submitting a new PIN', { skip: !executablePath }, async () => {
+  const { result, steps, rows } = await runPinJob({ remove: true });
+  assert.equal(result.outcome, 'success', result.reason);
+  assert.equal(rows[0].pin, '');
+  assert.ok(!steps.some(step => step.startsWith('submit:')));
+});
