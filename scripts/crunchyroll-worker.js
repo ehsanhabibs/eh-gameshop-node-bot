@@ -13,13 +13,13 @@ const workerVersion = 14;
 function isProfilePinSaveRequest(request, profileId, pin) {
   try {
     const url = new URL(request.url());
-    const resource = '/accounts/v1/me/multiprofile/' + profileId;
+    // The site's Account.setPin client uses the account-scoped PIN resource.
+    // The multiprofile endpoints are separate operations.
+    const target = url.pathname.match(/^\/accounts\/v1\/[\w-]{1,128}\/pin\/([\w-]{1,128})$/);
     if (!['https://www.crunchyroll.com', 'https://api.crunchyroll.com', 'https://beta-api.crunchyroll.com'].includes(url.origin) ||
-        !['POST', 'PUT', 'PATCH'].includes(request.method()) ||
-        ![resource, resource + '/pin', resource + '/profile-pin'].includes(url.pathname)) return false;
+        request.method() !== 'PUT' || target?.[1] !== profileId) return false;
     const payload = request.postDataJSON();
-    const fields = ['pin', 'profile_pin', 'profilePin'].filter(key => payload && Object.hasOwn(payload, key));
-    return fields.length === 1 && payload[fields[0]] === pin;
+    return Boolean(payload && Object.hasOwn(payload, 'pin') && payload.pin === pin);
   } catch {
     return false;
   }
@@ -1242,7 +1242,12 @@ function controller(page) {
           step('SAVE_RESPONSE_EMPTY');
           return;
         }
-        stopUnless((headers['content-type']||'').split(';')[0].trim().toLowerCase()==='application/json','PROFILE_PIN_SAVE_RESPONSE_CONTENT_TYPE_UNCONFIRMED');
+        const contentType=(headers['content-type']||'').split(';')[0].trim().toLowerCase();
+        if(!contentType||contentType==='text/plain'){
+          const bytes=await at('PROFILE_PIN_SAVE_RESPONSE_SCHEMA_UNCONFIRMED',()=>tabRead(response.body()));
+          if(bytes.length===0){step('SAVE_RESPONSE_EMPTY');return;}
+        }
+        stopUnless(contentType==='application/json','PROFILE_PIN_SAVE_RESPONSE_CONTENT_TYPE_UNCONFIRMED');
         const body=await at('PROFILE_PIN_SAVE_RESPONSE_SCHEMA_UNCONFIRMED',()=>tabRead(response.json()));
         stopUnless(body&&typeof body==='object'&&!Array.isArray(body)&&body.success!==false&&body.ok!==false&&
           !body.error&&!(Array.isArray(body.errors)?body.errors.length:body.errors),'PROFILE_PIN_SAVE_RESPONSE_REJECTED');
@@ -1712,7 +1717,7 @@ async function run() {
     }
   }
   async function confirmAccount(waitForUser = true, {
-    avoidProfile = '', autoSignIn = true, allowPartialRoster = false, loginDeadline = Infinity, pinEntry = false
+    avoidProfile = '', autoSignIn = true, allowPartialRoster = false, loginDeadline = Infinity, queuedPinEntry
   } = {}) {
     let waiting;
     let attemptedProfileOptions;
@@ -1759,8 +1764,9 @@ async function run() {
         if(approval)await publishLoginState('approval');
         else if(!signIn&&reportedLoginState==='approval')await publishLoginState('profile-selection');
         if (signIn && recovery.pending && !attemptedSignIn && !approval) console.log('SIGN_IN_RECOVERY_RETRY_REQUIRED');
-        if(!signIn&&pinEntry){
-          // This is a scoped queue claim, not a verified browser account.
+        if(!signIn&&queuedPinEntry&&await queuedPinEntry()){
+          // Check live queue intent before generic recovery, including when
+          // this worker began with an older standalone login request.
           console.log('CR_PIN_STEP_TARGET_ENTRY');
           return null;
         }
@@ -1915,12 +1921,12 @@ async function run() {
       throw Error('CHROME_RECOVERY_PROFILE_REQUIRED');
     } finally { previous.off('framenavigated', onNavigation); }
   }
-  async function checkAccount(pinEntry = false) {
+  async function checkAccount(queuedPinEntry) {
     let responseTimeout=false;
     for (;;) {
       stopUnless(!draining,'WORKER_DRAINING');
       try {
-        if (!session.hasCrashed()) return await confirmAccount(true,{autoSignIn:!responseTimeout,pinEntry});
+        if (!session.hasCrashed()) return await confirmAccount(true,{autoSignIn:!responseTimeout,queuedPinEntry});
       } catch (error) {
         if(error.message==='CHROME_OPERATION_TIMEOUT'&&!session.hasCrashed()){
           if(once)throw error;
@@ -1934,7 +1940,7 @@ async function run() {
       }
       try {
         await recoverTab();
-        return await confirmAccount(true,{pinEntry});
+        return await confirmAccount(true,{queuedPinEntry});
       } catch (error) {
         if (once || !tabFailure(error)) throw error;
         await waitForManualRecovery();
@@ -2112,7 +2118,18 @@ async function run() {
         continue;
       }
     }
-    const verifiedEmail = await checkAccount(Boolean(pinEntryJobId));
+    const findQueuedPinEntry = hostedQueue ? async () => {
+      if(pinEntryJobId)return true;
+      try {
+        ({pinEntryJobId}=await post('queue',{version:workerVersion,pinEntry:true}));
+      } catch(error) {
+        if(!/^WORKER_(?:NETWORK_FAILED|HTTP_(?:408|429|5\d\d))$/.test(error.message))throw error;
+        // Do not choose the primary while the queue's intent is unknown.
+        throw Error('CHROME_OPERATION_TIMEOUT');
+      }
+      return Boolean(pinEntryJobId);
+    } : undefined;
+    const verifiedEmail = await checkAccount(findQueuedPinEntry);
     const email = verifiedEmail || expectedEmail;
     confirmedEmail = verifiedEmail;
     claimOrJobInProgress = true;

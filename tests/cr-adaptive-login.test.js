@@ -166,7 +166,7 @@ test('operation timeout does not mark a healthy tab crashed and recovery reads w
  assert.ok(read.includes("else reject(Error('CHROME_OPERATION_TIMEOUT'))"));
  assert.ok(!read.includes('tabCrashed = true'));
  assert.ok(worker.includes("page.on('crash', () => { tabCrashed = true;"));
- assert.ok(worker.includes('confirmAccount(true,{autoSignIn:!responseTimeout,pinEntry})'));
+ assert.ok(worker.includes('confirmAccount(true,{autoSignIn:!responseTimeout,queuedPinEntry})'));
  assert.ok(worker.includes("error.message==='CHROME_OPERATION_TIMEOUT'&&!session.hasCrashed()"));
 });
 
@@ -257,20 +257,22 @@ test('normal-resource runner preserves complete identity checks without forced r
 
 test('PIN response evidence matches only the requested profile write',()=>{
  const {isProfilePinSaveRequest}=require('../scripts/crunchyroll-worker');
- const base='https://www.crunchyroll.com/accounts/v1/me/multiprofile/profile-1';
+ const base='https://www.crunchyroll.com/accounts/v1/account-1/pin/profile-1';
  const pin='0042';
  const request=(url,method,body)=>({url:()=>url,method:()=>method,postDataJSON:()=>body});
  for(const [expected,url,method,body] of [
-  [true,base,'PATCH',{profile_pin:pin}],
-  [true,base+'/pin','PUT',{pin}],
-  [false,base+'/pin/verify','POST',{pin}],
-  [false,base+'-other','PATCH',{pin}],
-  [false,base.replace('www.crunchyroll.com','example.com'),'PATCH',{pin}],
+  [true,base,'PUT',{pin}],
+  [true,base.replace('www.crunchyroll.com','beta-api.crunchyroll.com'),'PUT',{pin}],
+  [false,base+'/verify','POST',{pin}],
+  [false,base+'-other','PUT',{pin}],
+  [false,base.replace('www.crunchyroll.com','example.com'),'PUT',{pin}],
   [false,base,'GET',{pin}],
-  [false,base,'PATCH',{pin:42}],
-  [false,base,'PATCH',{pin:'7777'}],
-  [false,base,'PATCH',{pin,profile_pin:'7777'}],
-  [false,base,'PATCH',null],
+  [false,base,'DELETE',{pin}],
+  [false,base,'PUT',{pin:42}],
+  [false,base,'PUT',{pin:'7777'}],
+  [false,base,'PUT',{profile_pin:pin}],
+  [false,base,'PUT',null],
+  [false,'https://www.crunchyroll.com/accounts/v2/me/multiprofile/profile-1','PATCH',{pin}],
  ])assert.equal(isProfilePinSaveRequest(request(url,method,body),'profile-1',pin),expected);
 });
 test('PIN save verification uses the response and fresh settings without a second PIN challenge',()=>{
@@ -299,9 +301,11 @@ test('PIN save verification uses the response and fresh settings without a secon
 test('a queued PIN entry takes the target route before generic primary profile recovery',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const worker=fs.readFileSync(path.join(__dirname,'../scripts/crunchyroll-worker.js'),'utf8');
- const gate=worker.indexOf("if(!signIn&&pinEntry)");
+ const gate=worker.indexOf("if(!signIn&&queuedPinEntry&&await queuedPinEntry())");
  const primary=worker.indexOf('session.selectLivePrimary(',gate);
  const claim=worker.indexOf("post('claim', { email, version: workerVersion, ...(pinEntryJobId");
  assert.ok(gate>=0&&gate<primary&&primary<claim);
- assert.ok(worker.indexOf("post('queue', { version: workerVersion, ...(hostedQueue ? {pinEntry:true}")<claim);
+ const liveProbe=worker.indexOf("({pinEntryJobId}=await post('queue',{version:workerVersion,pinEntry:true}));");
+ const wait=worker.indexOf('await checkAccount(findQueuedPinEntry)',liveProbe);
+ assert.ok(liveProbe>=0&&liveProbe<wait&&wait<claim);
 });

@@ -32,13 +32,13 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
       if (!route.request().url().startsWith(origin + '/')) return route.abort();
       const request = route.request();
       const { pathname, searchParams } = new URL(request.url());
-      const [, id] = pathname.match(/^\/accounts\/v1\/me\/multiprofile\/(\w+)$/) || [];
-      if (id && request.method() === 'PATCH') {
+      const [, id] = pathname.match(/^\/accounts\/v1\/fixture-account\/pin\/(\w+)$/) || [];
+      if (id && request.method() === 'PUT') {
         assert.equal(id, active.id);
         steps.push('submit:' + id);
         if (id === reject) return route.fulfill({ status: 422, json: { error: true } });
-        active.pin = request.postDataJSON().profile_pin;
-        return route.fulfill({ json: { success: true } });
+        active.pin = request.postDataJSON().pin;
+        return id === 'unlocked' ? route.fulfill({ json: { success: true } }) : route.fulfill({ status: 204 });
       }
       const navigate = destination => route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(destination)})</script>` });
       let content;
@@ -81,10 +81,10 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
           <button onclick="submitPin()">Submit</button></section>
           <script>async function submitPin(){
             const pin=Array.from(document.querySelectorAll('input')).map(input=>input.value).join('');
-            const response=await fetch('/accounts/v1/me/multiprofile/${active.id}',{
-              method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile_pin:pin})
+            const response=await fetch('/accounts/v1/fixture-account/pin/${active.id}',{
+              method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})
             });
-            if(response.ok && (await response.json()).success){
+            if(response.ok && (response.status===204 || (await response.json()).success)){
               history.replaceState(null,'','/account/pin');
               document.querySelector('section').remove();
               document.querySelector('[role=switch]').setAttribute('aria-checked','true');
