@@ -735,16 +735,31 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html:heading+card.html.replace(/<h2>EH Gameshop<\/h2><h3>[^<]*<\/h3>/,'')+'<p>Send money, then paste the Transaction ID only. Extra payment becomes advance.</p>'}});}
     catch{return ctx.reply('Due: '+money(balance.due)+' · Advance: '+money(balance.advance)+'\n'+card.fallback+'\nReply with Transaction ID only.',{parse_mode:'HTML',reply_markup:{inline_keyboard:card.keyboard}});}
   }
+  const dueTrxInFlight=new Set();
   async function submitTrx(ctx,input){
     if(!submitDuePayment)return ctx.reply('Payment service unavailable.');
     if(!/^[A-Z0-9]{4,100}$/i.test(input))return ctx.reply('Enter the Transaction ID only.');
+    const owner=String(ctx.from.id);
+    if(/^EHTEST0[123]$/i.test(input))return ctx.reply('This ID is reserved for the admin payment preview.');
+    if(dueTrxInFlight.has(owner))return;
+    dueTrxInFlight.add(owner);
+    let progress=null;
     try{
-      const result=await submitDuePayment({resellerId:String(ctx.from.id),transactionOnly:true,transactionId:input,source:'telegram'});
+      // UI only: the actual payment service remains authoritative.
+      try{progress=await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,...(ctx.message?.message_thread_id?{message_thread_id:ctx.message.message_thread_id}:{}),rich_message:{html:'<table bordered compact><tr><td><b>VERIFYING PAYMENT</b><br><sup>'+safe(input.toUpperCase())+'</sup><br><br>⠙ Checking payment receipt…<br><sup>Please wait</sup></td></tr></table>'}});}catch{}
+      const result=await submitDuePayment({resellerId:owner,transactionOnly:true,transactionId:input,source:'telegram'});
       flows.delete(ctx.from.id);
       if(result.item.status==='Confirmed'&&(result.item.telegramMessages||[]).some(ref=>ref.kind==='reseller_due_confirmed'||ref.kind==='reseller_due_status'))return;
-      if(result.item.status==='Confirmed')return sendResellerRich(ctx,paymentReceipt.receipt(data,result.item),'Payment verified. Check Account Statement.');
-      return ctx.reply('◷ VERIFYING PAYMENT\nTransaction ID: '+result.item.transactionId+'\nChecking SMS receipt. No need to submit again.');
-    }catch(e){if(e.persistenceUncertain)flows.delete(ctx.from.id);return ctx.reply('❌ '+e.message);}
+      if(result.item.status==='Confirmed')return await sendResellerRich(ctx,paymentReceipt.receipt(data,result.item),'Payment verified. Check Account Statement.');
+      return await ctx.reply('◷ VERIFYING PAYMENT\nTransaction ID: '+result.item.transactionId+'\nChecking SMS receipt. No need to submit again.');
+    }catch(e){if(e.persistenceUncertain)flows.delete(ctx.from.id);return await ctx.reply('❌ '+e.message);}
+    finally{
+      dueTrxInFlight.delete(owner);
+      if(Number.isInteger(progress?.message_id)){
+        try{await ctx.telegram.callApi('deleteMessage',{chat_id:ctx.chat.id,message_id:progress.message_id});}
+        catch{try{await ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:progress.message_id,rich_message:{html:'<p>See the latest payment status.</p>'}});}catch{}}
+      }
+    }
   }
   bot.command('due', ctx => ctx.chat?.type === 'private' ? beginDueClearance(ctx) :
     ctx.reply('Open a private chat with EH Gameshop and send /due.'));
