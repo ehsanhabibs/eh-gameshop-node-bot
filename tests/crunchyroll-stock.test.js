@@ -782,11 +782,11 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
  const previousToken=process.env.CRUNCHYROLL_WORKER_TOKEN,previousBridge=process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
  process.env.CRUNCHYROLL_WORKER_TOKEN=token;process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=bridge;
  try{
-  const actions=new Map(),routes=new Map(),flow=new Map(),account={...stock(),originalExpiry:'2099-12-31'},data={},messages=[];
+  const actions=new Map(),commands=new Map(),routes=new Map(),flow=new Map(),account={...stock(),originalExpiry:'2099-12-31'},data={},messages=[];
   account.profiles[0]={...account.profiles[0],pin:'',primary:true,crProfileRoute:'/profiles/manage/primary',crIdentityEmail:account.email,status:'Available'};
   let failSave=false;
   const record=async(...args)=>{messages.push(args);return {message_id:messages.length};};
-  const handle=mount({bot:{command:()=>{},action:(k,h)=>actions.set(k,h),telegram:{sendMessage:record,editMessageText:record}},app:{post:(k,...f)=>routes.set(k,f)},data,stocks:[account],flow,save:async()=>{if(failSave)throw Error('fixture save failed');},requireAdmin:async()=>true,syncStock:async()=>{}});
+  const handle=mount({bot:{command:(key,handler)=>commands.set(key,handler),action:(k,h)=>actions.set(k,h),telegram:{sendMessage:record,editMessageText:record}},app:{post:(k,...f)=>routes.set(k,f)},data,stocks:[account],flow,save:async()=>{if(failSave)throw Error('fixture save failed');},requireAdmin:async()=>true,syncStock:async()=>{}});
   const ctx={from:{id:1},chat:{id:1,type:'private'},reply:record,answerCbQuery:async()=>{},callbackQuery:{message:{message_id:1}}};
   const action=async value=>{const [pattern,fn]=[...actions].find(([k])=>k instanceof RegExp&&k.test(value));ctx.match=value.match(pattern);return fn(ctx);};
   const identity=Buffer.from(account.id+':'+account.email).toString('base64url'),key='cr1.'+identity+'.'+crypto.createHmac('sha256',token).update('cr-worker-v1:'+identity).digest('base64url');
@@ -841,9 +841,24 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   const rest=await call('result',{id:remaining.id,claimId:remaining.claimId,outcome:'success',changes:[{profileId:'p1',name:'Bela',primary:false,profileRoute:'/profiles/manage/secondary',pinVerified:true}]});
   assert.equal(rest.body.status,'done');assert.equal(account.profiles[1].pin,'2345');assert.equal(account.profiles[1].reservedForItemId,null);
 
+  const dispatch=async body=>{
+    const [handler]=routes.get('/api/cr-worker/dispatch');
+    const req={body,get:()=>bridge};
+    let response;
+    await handler(req,{set(){},json(value){response=value;},sendStatus(status){response=status;}});
+    return response;
+  };
+  ctx.message={text:'/crlink '+account.email};
+  await commands.get('crlink')(ctx);
+  const olderLogin=await dispatch({version:14,activeStockId:account.id,workerPresent:true,waitingForProfile:true});
+  assert.equal(olderLogin.login.action,'prepare');
+
   await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 1122\nBela 3344');
   await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
   const queueOptions={hosted:true,version:14};
+  const next=await dispatch({version:14,activeStockId:account.id,workerPresent:true,waitingForProfile:true});
+  assert.equal(next.stockId,account.id);
+  assert.equal(next.login,undefined);
   assert.deepEqual((await call('queue',queueOptions)).body,{pending:true});
   const pinQueue=(await call('queue',{...queueOptions,pinEntry:true})).body;
   assert.equal(pinQueue.pending,true);
