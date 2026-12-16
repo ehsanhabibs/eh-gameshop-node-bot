@@ -746,7 +746,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     let progress=null;
     try{
       // UI only: the actual payment service remains authoritative.
-      try{progress=await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,...(ctx.message?.message_thread_id?{message_thread_id:ctx.message.message_thread_id}:{}),rich_message:{html:'<table bordered compact><tr><td align="center">⠙ Checking payment receipt…</td></tr></table>'}});}catch{}
+      try{progress=await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,...(ctx.message?.message_thread_id?{message_thread_id:ctx.message.message_thread_id}:{}),rich_message:{html:'<table bordered compact><tr><td align="center">⌕ Searching payment receipt…</td></tr></table>'}});}catch{}
       const result=await submitDuePayment({resellerId:owner,transactionOnly:true,transactionId:input,source:'telegram'});
       flows.delete(ctx.from.id);
       if(result.item.status==='Confirmed'&&(result.item.telegramMessages||[]).some(ref=>ref.kind==='reseller_due_confirmed'||ref.kind==='reseller_due_status'))return;
