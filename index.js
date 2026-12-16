@@ -2201,6 +2201,32 @@ async function runUnpaidCheckoutExpiry(){
  }finally{unpaidExpirySweepRunning=false;}
 }
 
+let telegramStopping=false;
+async function runTelegramPolling(bot,{isStopping,sleep,log,now=Date.now}){
+ let delay=5000;
+ while(!isStopping()){
+  const started=now();
+  log('info','TELEGRAM_POLLING_START_ATTEMPT');
+  try{
+   await bot.launch();
+   if(isStopping())return;
+   log('warn','TELEGRAM_POLLING_ENDED');
+  }catch(error){
+   if(isStopping())return;
+   const code=Number(error?.response?.error_code||error?.code||0);
+   // Never dump a Telegram request payload or credentials.
+   log('warn',`TELEGRAM_POLLING_INTERRUPTED code=${code||'unknown'}`);
+   if(code===409)log('warn','TELEGRAM_POLLING_CONFLICT: retrying after deployment handoff');
+   if(code===401||code===403)delay=60000;
+  }
+  if(now()-started>=120000)delay=5000;
+  if(isStopping())return;
+  log('info',`TELEGRAM_POLLING_RETRY delay_ms=${delay}`);
+  await sleep(delay);
+  delay=Math.min(delay*2,60000);
+ }
+}
+
 async function startApplication() {
   await connectMongoAndLoad();
   const spotifyBackfill=stocks.filter(st=>spotifyStock.ensureSlot(st,data,dhakaToday()));
@@ -2222,7 +2248,11 @@ async function startApplication() {
   await youtubeFamilyInvites.initialize().catch(() => console.error('YOUTUBE_FAMILY_MANAGER_NOT_SAVED'));
   if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));
-  bot.launch().catch(e => console.error("Telegram bot launch failed:", e.message));
+  void runTelegramPolling(bot,{
+    isStopping:()=>telegramStopping,
+    sleep:ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+    log:(level,message)=>console[level](message)
+  }).catch(e=>console.error('Telegram polling supervisor failed:',String(e?.message||'unknown error').slice(0,160)));
   if(process.env.WEB_APP_URL){try{const miniAppUrl=new URL(process.env.WEB_APP_URL);miniAppUrl.searchParams.set("v",process.env.RAILWAY_GIT_COMMIT_SHA||'customer-topup-4');await bot.telegram.setChatMenuButton({menu_button:{type:"web_app",text:"Open EH Gameshop",web_app:{url:miniAppUrl.toString()}}});console.log("Telegram Mini App menu button configured:",miniAppUrl.toString());}catch(e){console.error("Mini App menu button setup failed:",e.message);}}
   void syncCommandMenus(bot.telegram, ADMIN_IDS, data.resellers, logCommandMenuError).catch(logCommandMenuError);
   console.log("EH Gameshop Bot running with MongoDB storage.");
@@ -2251,9 +2281,12 @@ startApplication().catch(error => {
 });
 
 async function shutdown(signal) {
+  if(telegramStopping)return;
+  telegramStopping=true;
+  // Stop long polling immediately; only then wait for in-flight database writes.
+  try { bot.stop(signal); } catch {}
   console.log(`${signal} received; waiting for MongoDB writes...`);
   try { await mongoWriteChain; } catch {}
-  try { bot.stop(signal); } catch {}
   try { await mongoClient?.close(); } catch {}
   process.exit(0);
 }
