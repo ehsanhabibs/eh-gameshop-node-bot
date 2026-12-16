@@ -174,8 +174,63 @@ function applyResetNonce(volume,nonce){
   return true;
 }
 
+
+// Explicit, one-shot Google/YouTube session reset. Run only before Chrome starts.
+// Other services' cookies, Chrome profile folders, passwords and business records remain intact.
+function googleSessionHost(value){
+  return /(?:^|\.)(?:google\.(?:com|[a-z]{2}|(?:com|co)\.[a-z]{2})|youtube\.com|youtu\.be|googleusercontent\.com)$/i.test(String(value||'').replace(/^\./,''));
+}
+function applyGoogleSessionReset(volume,nonce,{DatabaseSync}={}){
+  if(!/^google-reset-[a-z0-9-]{12,80}$/.test(nonce||''))return false;
+  const state=join(volume,'runner');
+  if(!directoryExists(state))throw Error('GOOGLE_RESET_STATE_MISSING');
+  const done=join(state,'google-session-reset-completed-nonce');
+  try{if(lstatSync(done).isFile()&&readFileSync(done,'utf8')===nonce+'\n')return false;}catch(e){if(e.code!=='ENOENT')throw e;}
+  const setState=(name,value)=>{
+    const target=join(state,name),temp=target+'.google-reset-tmp';
+    rmSync(temp,{force:true});writeFileSync(temp,value,{mode:0o600,flag:'wx'});renameSync(temp,target);
+  };
+  // Hold dispatch until the administrator selects and verifies a fresh manager.
+  setState('browser-reset-hold','1\n');
+  const roots=[volume],accounts=join(volume,'accounts');
+  if(directoryExists(accounts))for(const entry of readdirSync(accounts,{withFileTypes:true})){
+    if(entry.isDirectory()&&/^STK-\d{4}(?:-[a-f0-9]{16})?$/.test(entry.name))roots.push(join(accounts,entry.name));
+  }
+  const SQLite=DatabaseSync||require('node:sqlite').DatabaseSync;
+  let databases=0,removed=0;
+  for(const root of roots){
+    const chrome=join(root,'chrome');if(!directoryExists(chrome))continue;
+    const profiles=[chrome,...readdirSync(chrome,{withFileTypes:true}).filter(e=>e.isDirectory()&&/^(?:Default|Profile \d+|Guest Profile|System Profile)$/.test(e.name)).map(e=>join(chrome,e.name))];
+    for(const profile of profiles){
+      const parents=[profile],network=join(profile,'Network');if(directoryExists(network))parents.push(network);
+      for(const parent of parents){
+        const cookieFile=join(parent,'Cookies');
+        try{if(!lstatSync(cookieFile).isFile())continue;}catch(e){if(e.code==='ENOENT')continue;throw e;}
+        const db=new SQLite(cookieFile);
+        try{
+          db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE;');
+          const hosts=db.prepare('SELECT DISTINCT host_key FROM cookies').all();
+          const del=db.prepare('DELETE FROM cookies WHERE host_key = ?');
+          for(const {host_key} of hosts)if(googleSessionHost(host_key))removed+=Number(del.run(host_key).changes);
+          db.exec('COMMIT;');databases++;
+        }catch(e){try{db.exec('ROLLBACK;');}catch{}throw e;}
+        finally{db.close();}
+      }
+    }
+  }
+  // Clear local manager bindings/proofs, not the registered managers or orders in MongoDB.
+  for(const entry of readdirSync(state,{withFileTypes:true})){
+    if(entry.isFile()&&/^youtube-family-(?:chrome(?:-[a-f0-9]{24})?|last-verified(?:-[a-f0-9]{24})?|overview-url(?:-[a-f0-9]{24})?|login-attempt(?:-[a-f0-9]{24})?|selected-manager|active-manager|manual-until)(?:\.tmp)?$/.test(entry.name))rmSync(join(state,entry.name),{force:true});
+  }
+  setState('google-session-reset-completed-nonce',nonce+'\n');
+  console.log('GOOGLE_SESSIONS_RESET_COMPLETE','databases='+databases,'cookies='+removed);
+  return true;
+}
+
 if (require.main === module) {
   const volume = process.argv[2];
+  try { applyGoogleSessionReset(volume,process.env.EH_GOOGLE_SESSION_RESET_NONCE); }
+  catch(error){ console.error('GOOGLE_SESSION_RESET_FAILED',error.code||error.name);process.exit(1); }
   try {
     const before = browserStorage(volume);
     if(!applyResetNonce(volume,process.env.EH_BROWSER_RESET_NONCE))resetRequestedProfiles(volume);
@@ -190,4 +245,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches, profileStorageUsage, resetRequestedProfiles, applyResetNonce };
+module.exports = { browserStorage, clearBrowserCaches, redirectBrowserCaches, profileStorageUsage, resetRequestedProfiles, applyResetNonce, applyGoogleSessionReset, googleSessionHost };
