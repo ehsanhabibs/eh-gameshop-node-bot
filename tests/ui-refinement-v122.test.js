@@ -63,10 +63,24 @@ test('Reseller menu, quantity controls, grouped history and purchase report matc
   assert.match(reseller, /PURCHASE REPORT/);
   assert.match(reseller, /&nbsp;&nbsp;−&nbsp;&nbsp;/);
   assert.match(reseller, /&nbsp;&nbsp;＋&nbsp;&nbsp;/);
-  assert.match(reseller, /PURCHASE ORDER HISTORY/);
-  assert.match(reseller, /groups=new Map\(\)/);
-  assert.match(reseller, /TODAY'S PRODUCT BREAKDOWN/);
-  assert.match(reseller, /MONTHLY PRODUCT BREAKDOWN/);
+  // The new shared rich views replace the old uppercase headings, not the features.
+  const start=reseller.indexOf('  const resellerReportFooter=');
+  const end=reseller.indexOf('  bot.action(/^rs:orderpage:',start);
+  assert.ok(start>=0&&end>start);
+  const reports=require('../lib/reports');
+  const finance=require('../lib/reseller-finance');
+  const rid='123456789',at='2026-12-17T03:00:00Z';
+  const data={resellers:{[rid]:{name:'Demo Store',active:true}},orders:Array.from({length:7},(_,i)=>({id:'EHG-'+i,resellerId:rid,product:'Amazon Prime',price:50,status:'Completed',createdAt:i===6?'2026-12-16T03:00:00Z':at,items:[{product:'Amazon Prime',packageName:'1 Month',price:50}]})),ledger:[]};
+  const views=new Function('data','finance','sandbox','domain','safe','money','TZ','dateKey','resellerOrders','productLabel',reseller.slice(start,end)+'return {resellerOrdersHtml,resellerPurchaseReportHtml};')(data,finance,{preview:d=>d,isOwner:()=>false},{dueForReseller:()=>0},v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;'),v=>'৳'+v,'Asia/Dhaka',reports.dateKey,(d,id)=>d.orders.filter(o=>o.resellerId===id),v=>v);
+  const history=views.resellerOrdersHtml(rid),last=views.resellerOrdersHtml(rid,1),report=views.resellerPurchaseReportHtml(rid);
+  assert.ok(history.includes('𝗣ᴜʀᴄʜᴀꜱᴇ 𝗛ɪꜱᴛᴏʀʏ'));
+  assert.ok(history.includes('17 Dec 2026')&&history.includes('Amazon Prime')&&history.includes('1 Month'));
+  assert.ok(history.includes('rs:order:EHG-0')&&history.includes('01 / 02')&&history.includes('rs:orderpage:1'));
+  assert.ok(last.includes('16 Dec 2026')&&last.includes('rs:order:EHG-6')&&last.includes('02 / 02'));
+  assert.equal((report.match(/<blockquote expandable>/g)||[]).length,2);
+  assert.ok(report.includes('TODAY')&&report.includes('THIS MONTH')&&report.includes('PRODUCT')&&report.includes('QTY')&&report.includes('TOTAL'));
+  assert.ok(report.includes('href="#purchase-today"')&&report.includes('href="#purchase-month"'));
+  assert.ok(report.includes('🖥️ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT'));
   assert.match(portal, /Purchase Order History/);
   assert.match(portal, /Today's Product Breakdown/);
   assert.doesNotMatch(portal.slice(portal.indexOf('async function salesReport'), portal.indexOf('async function myProfile')), /Lifetime Sales|Lifetime Orders/);
