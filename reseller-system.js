@@ -447,10 +447,9 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   }
   async function richFinanceScreen(ctx,html,kb,fallbackHtml){
     const message=ctx.callbackQuery?.message;
-    const reply_markup={inline_keyboard:kb};
-    const payload={chat_id:ctx.chat.id,rich_message:{html},reply_markup};
+    const payload={chat_id:ctx.chat.id,rich_message:{html}};
     if(message?.message_id){
-      try{return await ctx.telegram.callApi('editMessageText',{...payload,message_id:message.message_id});}
+      try{return await ctx.telegram.callApi('editMessageText',{...payload,message_id:message.message_id,reply_markup:{inline_keyboard:[]}});}
       catch(e){if(/message is not modified/i.test(e.message||''))return;}
     }
     try{
@@ -462,7 +461,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     }
   }
   async function showResellerFinance(ctx,page=0){
-    const rows=finance.financialRows(data),view=financeView.renderRichPage(rows,formatDhakaDateTime(dateKey()),page),kb=[];
+    const rows=finance.financialRows(data),date=formatDhakaDateTime(dateKey()),view=financeView.pageOf(rows,page),kb=[],actionsById=new Map();
     for(const r of view.list){
       const buttons=[];
       buttons.push(styledCallback('Ledger · '+shortLabel(r.name,18),'al:view:'+r.id+':all:0','primary'));
@@ -470,12 +469,20 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
       if(r.daily.products.length>5)buttons.push(styledCallback('Products · '+shortLabel(r.name,18),'rf:products:'+r.id+':0:'+view.page,'primary'));
       if(finance.reminderRecipients(data,r.id).length)buttons.push(styledCallback('Remind · '+shortLabel(r.name,20),'rf:remind:'+r.id,'primary'));
       if(buttons.length)kb.push(buttons);
+      const names=['⌕ ʟᴇᴅɢᴇʀ','ᴏʀᴅᴇʀꜱ','ᴘʀᴏᴅᴜᴄᴛꜱ','ʀᴇᴍɪɴᴅ'];
+      const prefixes=['al:view:','rf:orders:','rf:products:','rf:remind:'];
+      actionsById.set(String(r.id),buttons.map(btn=>({label:names[prefixes.findIndex(prefix=>btn.callback_data.startsWith(prefix))]||btn.text,data:btn.callback_data,style:'link'})));
     }
     const nav=[];if(view.page>0)nav.push(styledCallback('‹ Previous','rf:list:'+(view.page-1),'primary'));
     nav.push(styledCallback('Refresh','rf:list:'+view.page,'primary'));
     if(view.page+1<view.pages)nav.push(styledCallback('Next ›','rf:list:'+(view.page+1),'primary'));kb.push(nav);
     kb.push([styledCallback('← Management','rs:manage','primary'),styledCallback('REMIND ALL WITH DUE','rf:remind:all','danger')]);
-    return richFinanceScreen(ctx,view.html,kb,financeView.renderPage(rows,formatDhakaDateTime(dateKey()),view.page).html);
+    const footer=[
+      nav.map(btn=>({label:btn.text==='Refresh'?'↻ ʀᴇꜰʀᴇꜱʜ':btn.text==='‹ Previous'?'‹ ᴘʀᴇᴠ':'ɴᴇxᴛ ›',data:btn.callback_data,style:'link'})),
+      [{label:'‹ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ',data:'rs:manage',style:'link'},{label:'ʀᴇᴍɪɴᴅ ᴀʟʟ',data:'rf:remind:all',style:'danger'}]
+    ];
+    const rich=financeView.renderRichPage(rows,date,view.page,{actionsById,footer});
+    return richFinanceScreen(ctx,rich.html,kb,financeView.renderPage(rows,date,view.page).html);
   }
   function ledgerDate(value){try{return value?safe(formatDhaka(value)):'Date unavailable';}catch{return 'Date unavailable';}}
   function ledgerRow(row){
