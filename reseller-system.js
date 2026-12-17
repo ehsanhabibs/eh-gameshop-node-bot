@@ -464,29 +464,34 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
       return financeScreen(ctx,fallbackHtml,kb);
     }
   }
-  async function showResellerFinance(ctx,page=0){
-    const rows=finance.financialRows(data),date=formatDhakaDateTime(dateKey()),view=financeView.pageOf(rows,page),kb=[],actionsById=new Map();
+  function shiftFinanceDay(day,delta){const d=new Date(day+'T12:00:00+06:00');d.setUTCDate(d.getUTCDate()+delta);return dateKey(d);}
+  async function showResellerFinance(ctx,page=0,selected=dateKey()){
+    const today=dateKey(),day=dateKey(selected);if(!day||day!==selected||day>today)return ctx.reply('Invalid report date.');
+    const historical=day!==today,suffix=':'+day,listRoute=p=>'rf:list:'+p+suffix;
+    const rows=finance.financialRows(data,day),date=formatDhakaDateTime(day),view=financeView.pageOf(rows,page),kb=[],actionsById=new Map();
     for(const r of view.list){
       const buttons=[];
       buttons.push(styledCallback('Ledger · '+shortLabel(r.name,18),'al:view:'+r.id+':all:0','primary'));
-      if(r.daily.orders)buttons.push(styledCallback('Orders · '+shortLabel(r.name,18),'rf:orders:'+r.id+':0:'+view.page,'primary'));
-      if(r.daily.products.length>5)buttons.push(styledCallback('Products · '+shortLabel(r.name,18),'rf:products:'+r.id+':0:'+view.page,'primary'));
-      if(finance.reminderRecipients(data,r.id).length)buttons.push(styledCallback('Remind · '+shortLabel(r.name,20),'rf:remind:'+r.id,'primary'));
+      if(r.daily.orders)buttons.push(styledCallback('Orders · '+shortLabel(r.name,18),'rf:orders:'+r.id+':0:'+view.page+suffix,'primary'));
+      if(r.daily.products.length>5)buttons.push(styledCallback('Products · '+shortLabel(r.name,18),'rf:products:'+r.id+':0:'+view.page+suffix,'primary'));
+      if(!historical&&finance.reminderRecipients(data,r.id).length)buttons.push(styledCallback('Remind · '+shortLabel(r.name,20),'rf:remind:'+r.id,'primary'));
       if(buttons.length)kb.push(buttons);
       const names=['⌕ ʟᴇᴅɢᴇʀ','ᴏʀᴅᴇʀꜱ','ᴘʀᴏᴅᴜᴄᴛꜱ','ʀᴇᴍɪɴᴅ'];
       const prefixes=['al:view:','rf:orders:','rf:products:','rf:remind:'];
       actionsById.set(String(r.id),buttons.map(btn=>({label:names[prefixes.findIndex(prefix=>btn.callback_data.startsWith(prefix))]||btn.text,data:btn.callback_data,style:'link'})));
     }
-    const nav=[];if(view.page>0)nav.push(styledCallback('‹ Previous','rf:list:'+(view.page-1),'primary'));
-    nav.push(styledCallback('Refresh','rf:list:'+view.page,'primary'));
-    if(view.page+1<view.pages)nav.push(styledCallback('Next ›','rf:list:'+(view.page+1),'primary'));kb.push(nav);
-    kb.push([styledCallback('← Management','rs:manage','primary'),styledCallback('REMIND ALL WITH DUE','rf:remind:all','danger')]);
+    const nav=[];if(view.page>0)nav.push(styledCallback('‹ Previous',listRoute(view.page-1),'primary'));
+    nav.push(styledCallback('Refresh',listRoute(view.page),'primary'));
+    if(view.page+1<view.pages)nav.push(styledCallback('Next ›',listRoute(view.page+1),'primary'));kb.push(nav);
+    const dayNav=[styledCallback('‹ Previous Day','rf:list:0:'+shiftFinanceDay(day,-1),'primary')];if(historical)dayNav.push(styledCallback('Today','rf:list:0:'+today,'primary'),styledCallback('Next Day ›','rf:list:0:'+shiftFinanceDay(day,1),'primary'));kb.push(dayNav);
+    kb.push([styledCallback('← Management','rs:manage','primary'),...(!historical?[styledCallback('REMIND ALL WITH DUE','rf:remind:all','danger')]:[])]);
     const footer=[
       nav.map(btn=>({label:btn.text==='Refresh'?'↻ ʀᴇꜰʀᴇꜱʜ':btn.text==='‹ Previous'?'‹ ᴘʀᴇᴠ':'ɴᴇxᴛ ›',data:btn.callback_data,style:'link'})),
-      [{label:'‹ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ',data:'rs:manage',style:'link'},{label:'ʀᴇᴍɪɴᴅ ᴀʟʟ',data:'rf:remind:all',style:'danger'}]
+      dayNav.map(btn=>({label:btn.text,data:btn.callback_data,style:'link'})),
+      [{label:'‹ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ',data:'rs:manage',style:'link'},...(!historical?[{label:'ʀᴇᴍɪɴᴅ ᴀʟʟ',data:'rf:remind:all',style:'danger'}]:[])]
     ];
-    const rich=financeView.renderRichPage(rows,date,view.page,{actionsById,footer});
-    return richFinanceScreen(ctx,rich.html,kb,financeView.renderPage(rows,date,view.page).html);
+    const rich=financeView.renderRichPage(rows,date,view.page,{actionsById,footer,historical});
+    return richFinanceScreen(ctx,rich.html,kb,financeView.renderPage(rows,date,view.page,{historical}).html);
   }
   function ledgerDate(value){try{return value?safe(formatDhaka(value)):'Date unavailable';}catch{return 'Date unavailable';}}
   function ledgerRow(row){
@@ -565,27 +570,27 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     const kb=/^\d+$/.test(v.rid)?[[styledCallback('ACCOUNT STATEMENT','al:view:'+v.rid+':all:0','primary')]]:[];
     return financeScreen(ctx,html,kb);
   });
-  bot.action(/^rf:orders:(\d+|WA-[a-f0-9]{12}):(\d+):(\d+)$/,async ctx=>{
+  bot.action(/^rf:orders:(\d+|WA-[a-f0-9]{12}):(\d+):(\d+)(?::(\d{4}-\d{2}-\d{2}))?$/,async ctx=>{
     await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
-    const [,id,p,back]=ctx.match,r=finance.financialSummary(data,id);
+    const [,id,p,back,selected]=ctx.match,day=selected||dateKey(),r=finance.financialSummary(data,id,day);
     if(!data.resellers?.[id])return ctx.reply('Reseller not found.');
     const details=r.daily.details,size=6,pages=Math.max(1,Math.ceil(details.length/size)),page=Math.min(Number(p),pages-1);
     const lines=details.slice(page*size,(page+1)*size).map(o=>'<blockquote><code>'+safe(o.id)+'</code> · <b>'+money(o.amount)+'</b>\n'+safe(o.product)+' ×'+o.quantity+'\n'+(o.charged?'Credit purchase':'No linked due entry')+' · '+safe(o.status)+'</blockquote>');
-    const html='<b>'+safe(r.name)+' · TODAY’S ORDERS</b>\n'+safe(r.today)+'\n\n'+(lines.join('\n\n')||'No orders today.')+'\n\nNew due: <b>'+money(r.daily.newDue)+'</b>\nReceived: '+money(r.daily.received)+'\nTotal outstanding: <b>'+money(r.due)+'</b>\n<small>Payments apply to the reseller balance; not necessarily to an individual order.</small>\nPage '+(page+1)+' / '+pages;
-    const nav=[];if(page)nav.push(styledCallback('‹ Previous','rf:orders:'+id+':'+(page-1)+':'+back,'primary'));if(page+1<pages)nav.push(styledCallback('Next ›','rf:orders:'+id+':'+(page+1)+':'+back,'primary'));
-    return financeScreen(ctx,html.replace(/<\/?small>/g,''),[...(nav.length?[nav]:[]),[styledCallback('← Purchase & Due','rf:list:'+back,'primary')]]);
+    const html='<b>'+safe(r.name)+' · DAILY ORDERS</b>\n'+safe(r.today)+'\n\n'+(lines.join('\n\n')||'No orders on this date.')+'\n\nNew due: <b>'+money(r.daily.newDue)+'</b>\nReceived: '+money(r.daily.received)+'\nTotal outstanding: <b>'+money(r.due)+'</b>\n<small>Payments apply to the reseller balance; not necessarily to an individual order.</small>\nPage '+(page+1)+' / '+pages;
+    const nav=[];if(page)nav.push(styledCallback('‹ Previous','rf:orders:'+id+':'+(page-1)+':'+back+':'+day,'primary'));if(page+1<pages)nav.push(styledCallback('Next ›','rf:orders:'+id+':'+(page+1)+':'+back+':'+day,'primary'));
+    return financeScreen(ctx,html.replace(/<\/?small>/g,''),[...(nav.length?[nav]:[]),[styledCallback('← Purchase & Due','rf:list:'+back+':'+day,'primary')]]);
   });
-  bot.action(/^rf:products:(\d+|WA-[a-f0-9]{12}):(\d+):(\d+)$/,async ctx=>{
+  bot.action(/^rf:products:(\d+|WA-[a-f0-9]{12}):(\d+):(\d+)(?::(\d{4}-\d{2}-\d{2}))?$/,async ctx=>{
     await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
-    const [,id,p,back]=ctx.match,r=finance.financialRows(data).find(r=>r.id===id);
+    const [,id,p,back,selected]=ctx.match,day=selected||dateKey(),r=finance.financialRows(data,day).find(r=>r.id===id);
     if(!r)return ctx.reply('Reseller not found.');
     const size=12,pages=Math.max(1,Math.ceil(r.daily.products.length/size)),page=Math.min(Number(p),pages-1);
-    const html='<b>'+safe(shortLabel(r.name,64))+'</b>\n'+safe(formatDhakaDateTime(r.today))+'\n\n<blockquote>'+financeView.productLines(r.daily.products,page*size,size).join('\n')+'\n\n<b>Today: '+money(r.daily.sales)+'</b></blockquote>\nPage '+(page+1)+' / '+pages;
-    const nav=[];if(page>0)nav.push(styledCallback('‹ Previous','rf:products:'+id+':'+(page-1)+':'+back,'primary'));if(page+1<pages)nav.push(styledCallback('Next ›','rf:products:'+id+':'+(page+1)+':'+back,'primary'));
-    return financeScreen(ctx,html,[...(nav.length?[nav]:[]),[styledCallback('← Purchase & Due','rf:list:'+back,'primary')]]);
+    const html='<b>'+safe(shortLabel(r.name,64))+'</b>\n'+safe(formatDhakaDateTime(r.today))+'\n\n<blockquote>'+financeView.productLines(r.daily.products,page*size,size).join('\n')+'\n\n<b>Purchase: '+money(r.daily.sales)+'</b></blockquote>\nPage '+(page+1)+' / '+pages;
+    const nav=[];if(page>0)nav.push(styledCallback('‹ Previous','rf:products:'+id+':'+(page-1)+':'+back+':'+day,'primary'));if(page+1<pages)nav.push(styledCallback('Next ›','rf:products:'+id+':'+(page+1)+':'+back+':'+day,'primary'));
+    return financeScreen(ctx,html,[...(nav.length?[nav]:[]),[styledCallback('← Purchase & Due','rf:list:'+back+':'+day,'primary')]]);
   });
   bot.hears('📊 PURCHASE & DUE',async ctx=>{if(!await financeAdmin(ctx))return;return showResellerFinance(ctx,0);});
-  bot.action(/^rf:list:(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;return showResellerFinance(ctx,Number(ctx.match[1]));});
+  bot.action(/^rf:list:(\d+)(?::(\d{4}-\d{2}-\d{2}))?$/,async ctx=>{await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;return showResellerFinance(ctx,Number(ctx.match[1]),ctx.match[2]||dateKey());});
   bot.action(/^rf:remind:(all|\d+|WA-[a-f0-9]{12})$/,async ctx=>{
     await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
     const target=ctx.match[1],rows=finance.reminderRecipients(data,target==='all'?null:target);
