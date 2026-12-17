@@ -19,7 +19,7 @@ public class Setup extends Activity {
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private final SharedPreferences.OnSharedPreferenceChangeListener changes=(prefs,name)->refresh();
     private EditText key;
-    private Button test,start,stop;
+    private Button health,test,start,stop;
     private TextView status,result;
     private String checkedKey;
     private boolean checking;
@@ -58,25 +58,27 @@ public class Setup extends Activity {
         form.setPadding(dp(22),dp(42),dp(22),dp(44));
         scroll.addView(form);
         setContentView(scroll);
-        label(form,"EH GAMESHOP    /    SMS BRIDGE",14).setTypeface(Typeface.DEFAULT_BOLD);
+        label(form,"EH GAMESHOP    /    SMS BRIDGE  1.1",14).setTypeface(Typeface.DEFAULT_BOLD);
         status=label(form,"",19);
         status.setTypeface(Typeface.DEFAULT_BOLD);
         label(form,"সার্ভার\n"+BridgeApi.HOST,15);
-        label(form,"সংযোগ পরীক্ষায় শুধু তিনটি কৃত্রিম রসিদ যাবে। ইনবক্স পড়া হবে না। নিজের পেমেন্ট ফোনে ওয়েবহুকের গোপন মান দিন। Bearer অংশটি বাদ দিন।",16);
+        health=button(form,"১. সার্ভার পরীক্ষা • গোপন মান লাগবে না");
+        result=label(form,"",16);
+        result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        label(form,"দ্বিতীয় ধাপে শুধু তিনটি কৃত্রিম রসিদ যাবে। ইনবক্স পড়া হবে না। নিজের ফোনে ওয়েবহুকের গোপন মান দিন।",16);
         key=new EditText(this);
         key.setHint("SMS_WEBHOOK_SECRET");
         key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setSaveEnabled(false);
         key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         form.addView(key);
-        test=button(form,"সংযোগ পরীক্ষা");
-        result=label(form,"",16);
-        result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        test=button(form,"২. সংযোগ পরীক্ষা");
         start=button(form,"রসিদ পাঠানো চালু করুন");
         stop=button(form,"রসিদ পাঠানো বন্ধ করুন");
         stop.setBackgroundColor(0xff903325);
         label(form,"চালু করলে গত ৭ দিন ও পরের নতুন bKash, Nagad ও Rocket রসিদের মূল বার্তা, প্রেরক এবং সময় এই সার্ভারে যাবে। পেমেন্ট স্বয়ংক্রিয়ভাবে যাচাই হতে পারে।",15);
-        test.setOnClickListener(v->probe());
+        health.setOnClickListener(v->probe(false));
+        test.setOnClickListener(v->probe(true));
         start.setOnClickListener(v->new AlertDialog.Builder(this)
             .setTitle("আসল রসিদ পাঠাবেন?")
             .setMessage("এই ফোনের ইনবক্স থেকে পেমেন্টের SMS পাঠালে অর্ডার বা বকেয়ার হিসাব বদলাতে পারে। পেমেন্ট ফোনের মালিকের অনুমতি থাকলেই চালু করুন।")
@@ -101,6 +103,8 @@ public class Setup extends Activity {
         boolean live=Sync.enabled(this);
         key.setVisibility(live?View.GONE:View.VISIBLE);
         test.setVisibility(live?View.GONE:View.VISIBLE);
+        health.setVisibility(live?View.GONE:View.VISIBLE);
+        health.setEnabled(!checking);
         test.setEnabled(!checking);
         key.setEnabled(!checking);
         start.setVisibility(!live && checkedKey!=null && !checking?View.VISIBLE:View.GONE);
@@ -121,23 +125,33 @@ public class Setup extends Activity {
             (at==0?"":"\nশেষ সফল সংযোগ  "+java.text.DateFormat.getDateTimeInstance().format(new Date(at))));
     }
 
-    private void probe(){
-        String token=key.getText().toString().trim();
-        if(!token.matches("[!-~]{16,256}")){
-            result.setText("১৬–২৫৬ অক্ষরের গোপন মান দিন।");return;
+    private void probe(boolean authenticate){
+        String token=authenticate?key.getText().toString().trim().replaceFirst("(?i)^Bearer\\s+",""):"";
+        checkedKey=null;
+        if(authenticate && !token.matches("[!-~]{16,256}")){
+            refresh();
+            result.setText("KEY-FORMAT\n১৬–২৫৬ অক্ষরের গোপন মান দিন।");return;
         }
         key.setText("");
-        checkedKey=null;
         checking=true;
         refresh();
-        result.setText("তিনটি পরীক্ষার রসিদ যাচাই হচ্ছে…");
+        result.setText("সার্ভারের নিরাপদ সংযোগ যাচাই হচ্ছে…");
         executor.execute(()->{
+            String[] stage={"SERVER"};
             try{
-                boolean ready=BridgeApi.probe(new BridgeApi(token)::send);
-                complete(ready?token:null,ready?"৩/৩ সফল। সার্ভার প্রস্তুত। রসিদ পাঠানো এখনো বন্ধ।":
-                    "৩/৩ সফল। সার্ভারে ব্রিজের আপডেট বাকি। রসিদ পাঠানো বন্ধ।");
-            }catch(BridgeApi.Rejected denied){complete(null,"অনুমতি মেলেনি। গোপন মান যাচাই করুন।");}
-            catch(Exception failed){complete(null,"পরীক্ষা সম্পূর্ণ হয়নি। নেটওয়ার্ক ও সার্ভার যাচাই করুন।");}
+                BridgeApi api=new BridgeApi(token);
+                api.health();
+                if(!authenticate){
+                    complete(null,"SERVER-OK\nসার্ভার সংযুক্ত। এবার গোপন মান দিয়ে ২ নম্বর বোতাম চাপুন।");
+                    return;
+                }
+                boolean ready=BridgeApi.probe(api::send,name->{
+                    stage[0]=name;
+                    runOnUiThread(()->result.setText(name+" • পরীক্ষার রসিদ যাচাই হচ্ছে…"));
+                });
+                complete(ready?token:null,ready?"TEST-OK\n৩/৩ সফল। সার্ভার প্রস্তুত। রসিদ পাঠানো এখনো বন্ধ।":
+                    "TEST-UPDATE\n৩/৩ সফল। সার্ভারে ব্রিজের আপডেট বাকি। রসিদ পাঠানো বন্ধ।");
+            }catch(Exception failed){complete(null,ConnectionReport.explain(stage[0],failed));}
         });
     }
 

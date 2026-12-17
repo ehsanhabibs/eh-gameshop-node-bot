@@ -9,11 +9,22 @@ import org.json.JSONObject;
 final class BridgeApi {
     static final String HOST="eh-gameshop-node-bot-production.up.railway.app";
     static final String PROTOCOL="eh-inbox-v1";
-    static final class Rejected extends IOException {}
+    static final class Rejected extends IOException {
+        final int status;
+        Rejected(int status){this.status=status;}
+    }
+    static final class Failure extends IOException {
+        final String code;
+        Failure(String code){this.code=code;}
+    }
+    interface Transport { HttpsURLConnection open(URL url) throws IOException; }
     interface Endpoint { JSONObject send(String route,JSONObject body,String id) throws Exception; }
 
     // No access to Context, provider, or outbox. The only data source is this synthetic fixture.
     static boolean probe(Endpoint server) throws Exception {
+        return probe(server,stage->{});
+    }
+    static boolean probe(Endpoint server,java.util.function.Consumer<String> progress) throws Exception {
         String[][] fixtures={
             {"bKash","You have received Tk 45.00. TrxID EHTESTBK01.","EHTESTBK01","45"},
             {"Nagad","Money Received.\nAmount: Tk 310.00\nSender: 01700000000\nTxnID: EHTESTNG01","EHTESTNG01","310"},
@@ -21,46 +32,66 @@ final class BridgeApi {
         };
         boolean ready=true;
         for(String[] f:fixtures){
-            if(Receipt.read(f[0],f[1],1,0)==null)throw new IOException();
+            progress.accept("16216".equals(f[0])?"ROCKET":f[0].toUpperCase(java.util.Locale.ROOT));
+            if(Receipt.read(f[0],f[1],1,0)==null)throw new Failure("LOCAL");
             JSONObject body=new JSONObject().put("testMode",true).put("from",f[0])
                 .put("text","[SANDBOX] "+f[1]).put("expectedTransactionId",f[2]).put("expectedAmount",f[3]);
             JSONObject reply=server.send("test",body,null);
-            if(!Boolean.TRUE.equals(reply.opt("ok")) || !Boolean.TRUE.equals(reply.opt("simulation")) ||
-                !Boolean.FALSE.equals(reply.opt("livePaymentChanged")) ||
-                !"test_auto_verified".equals(reply.opt("action")))throw new IOException();
+            if(!Boolean.TRUE.equals(reply.opt("simulation")) || !Boolean.FALSE.equals(reply.opt("livePaymentChanged")))
+                throw new Failure("UNSAFE");
+            if(!Boolean.TRUE.equals(reply.opt("ok")) || !"test_auto_verified".equals(reply.opt("action")))
+                throw new Failure("MATCH");
             ready &= PROTOCOL.equals(reply.opt("bridgeProtocol"));
         }
         return ready;
     }
 
     private final String secret;
-    BridgeApi(String secret){this.secret=secret;}
+    private final Transport transport;
+    BridgeApi(String secret){this(secret,url->(HttpsURLConnection)url.openConnection());}
+    BridgeApi(String secret,Transport transport){this.secret=secret;this.transport=transport;}
+
+    void health() throws Exception {
+        JSONObject reply=request("/health",null,null);
+        if(!Boolean.TRUE.equals(reply.opt("ok")) || !"EH Gameshop".equals(reply.opt("service")))
+            throw new Failure("IDENTITY");
+    }
 
     JSONObject send(String route,JSONObject body,String receipt) throws Exception {
         if(!route.equals("test") && !route.equals("heartbeat") && !route.equals("receipt"))throw new IOException();
-        URL endpoint=new URL("https://"+HOST+"/webhook/sms-activity/"+route);
-        HttpsURLConnection conn=(HttpsURLConnection)endpoint.openConnection();
+        if(body==null || secret==null || secret.isEmpty())throw new Failure("LOCAL");
+        return request("/webhook/sms-activity/"+route,body,receipt);
+    }
+
+    private JSONObject request(String path,JSONObject body,String receipt) throws Exception {
+        HttpsURLConnection conn=transport.open(new URL("https://"+HOST+path));
         try {
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(7000);
-            conn.setReadTimeout(10000);
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("Authorization","Bearer "+secret);
-            conn.setRequestProperty("Content-Type","application/json");
-            conn.setDoOutput(true);
-            try(OutputStream out=conn.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}
+            conn.setUseCaches(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(15000);
+            conn.setRequestProperty("Accept","application/json");
+            if(body!=null){
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Authorization","Bearer "+secret);
+                conn.setRequestProperty("Content-Type","application/json; charset=UTF-8");
+                conn.setDoOutput(true);
+                byte[] payload=body.toString().getBytes(StandardCharsets.UTF_8);
+                conn.setFixedLengthStreamingMode(payload.length);
+                try(OutputStream out=conn.getOutputStream()){out.write(payload);}
+            }
             int status=conn.getResponseCode();
-            if(status==401 || status==403)throw new Rejected();
-            if(status<200 || status>=300)throw new IOException();
+            if(status==401 || status==403)throw new Rejected(status);
+            if(status<200 || status>=300)throw new Failure("HTTP"+status);
             try(InputStream in=conn.getInputStream()) {
                 ByteArrayOutputStream buffer=new ByteArrayOutputStream();
                 byte[] block=new byte[1024];
                 for(int n;(n=in.read(block))!=-1;) {
-                    if(buffer.size()+n>8192)throw new IOException();
+                    if(buffer.size()+n>8192)throw new Failure("PROTOCOL");
                     buffer.write(block,0,n);
                 }
                 JSONObject reply=new JSONObject(buffer.toString("UTF-8"));
-                if(!route.equals("test") && !Sync.acknowledged(status,receipt,conn.getHeaderField("X-Receipt-Id"),reply))
+                if(body!=null && !path.endsWith("/test") && !Sync.acknowledged(status,receipt,conn.getHeaderField("X-Receipt-Id"),reply))
                     throw new IOException();
                 return reply;
             }
