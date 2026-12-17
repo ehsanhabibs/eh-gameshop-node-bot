@@ -35,16 +35,16 @@ public final class Check extends Activity {
         panel.setPadding(dp(24),dp(48),dp(24),dp(44));
         scroll.addView(panel);
         setContentView(scroll);
-        label(panel,"EH GAMESHOP    /    SMS CHECK",14).setTypeface(Typeface.DEFAULT_BOLD);
-        label(panel,"পেমেন্ট রসিদ পরীক্ষা",26).setTypeface(Typeface.DEFAULT_BOLD);
-        label(panel,"অনুমতি দিলে গত ৭ দিনের ইনবক্সে bKash, Nagad ও 16216 (Rocket) থেকে আসা রসিদ গুনবে। শুধু নিজের অনুমোদিত পেমেন্ট ফোনে ব্যবহার করুন।",17);
-        label(panel,"এই অ্যাপে ইন্টারনেটের অনুমতি নেই। কোনো SMS সংরক্ষণ বা পাঠানো হবে না। পেমেন্টেও কোনো পরিবর্তন হবে না।",16);
+        label(panel,"EH GAMESHOP    /    SMS CHECK  2",14).setTypeface(Typeface.DEFAULT_BOLD);
+        label(panel,"Rocket রসিদ পরীক্ষা",26).setTypeface(Typeface.DEFAULT_BOLD);
+        label(panel,"তিন সেবার গত ৭ দিনের রসিদ গুনবে। Rocket যাচাইয়ের জন্য 16216, +8816216, 8816216, Rocket ও DBBL থেকে আসা ৩০ দিনের বার্তা ফোনেই পরীক্ষা করবে।",17);
+        label(panel,"ইন্টারনেটের অনুমতি নেই। কোনো SMS রাখা বা পাঠানো হবে না। পেমেন্টে কোনো পরিবর্তন হবে না।",16);
         scan=new Button(this);
-        scan.setText("ফোনে রসিদ পরীক্ষা করুন");
+        scan.setText("রসিদ পরীক্ষা করুন");
         scan.setBackgroundColor(0xff00685e);
         scan.setTextColor(0xffffffff);
         panel.addView(scan);
-        result=label(panel,"",18);
+        result=label(panel,"",16);
         result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         scan.setOnClickListener(v->{
             if(checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED)runScan();
@@ -57,8 +57,7 @@ public final class Check extends Activity {
         else result.setText("SMS পড়ার অনুমতি পাওয়া যায়নি। কোনো বার্তা পড়া হয়নি।");
     }
     static String counts(int[] values){
-        return "গত ৭ দিনে শনাক্ত রসিদ\n\nbKash     "+values[0]+"\nNagad     "+values[1]+"\nRocket    "+values[2]+
-            "\n\nইনবক্সের আসল রসিদের সংখ্যার সঙ্গে মিলিয়ে দেখুন। অমিল থাকলে শুধু সেবার নাম ও সংখ্যা জানান।";
+        return "গত ৭ দিনে শনাক্ত রসিদ\n\nbKash     "+values[0]+"\nNagad     "+values[1]+"\nRocket    "+values[2];
     }
     private void runScan(){
         scan.setEnabled(false);
@@ -66,9 +65,12 @@ public final class Check extends Activity {
         executor.execute(()->{
             int[] values=new int[3];
             try{
-                Inbox.scan(this,System.currentTimeMillis(),r->values["16216".equals(r.from)?2:
+                long now=System.currentTimeMillis();
+                Inbox.scan(this,now,r->values["16216".equals(r.from)?2:
                     "nagad".equalsIgnoreCase(r.from)?1:0]++);
-                finishScan(counts(values));
+                RocketReport report=new RocketReport(now);
+                report.scan(this);
+                finishScan(counts(values)+"\n\n"+report.report());
             }catch(RuntimeException failure){finishScan("ইনবক্স পরীক্ষা করা যায়নি। ফোনের SMS অনুমতি যাচাই করুন।");}
         });
     }

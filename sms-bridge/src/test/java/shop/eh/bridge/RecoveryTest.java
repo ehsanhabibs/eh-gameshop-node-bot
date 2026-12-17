@@ -34,6 +34,16 @@ public class RecoveryTest {
             Receipt.read("16216",ROCKET,1700000000000L,0).id);
     }
 
+    @Test public void rocketFieldSeparatorsDoNotChangeTheOriginalMessage() {
+        String variant="Tk2,150.00 received from A/C:***111 Fee: Tk0.00, Your A/C Balance : Tk 2,300.00, TxnId : 1234567890. Date: 17-DEC-26, 05:10:10PM";
+        assertEquals(variant,Receipt.read("16216",variant,1,0).text);
+        assertNull(Receipt.read("16216",variant.replace("TxnId","PIN"),1,0));
+        assertNull(Receipt.read("16216",variant.replace("Date","extra words Date"),1,0));
+        assertNull(Receipt.read("16216",variant+" TxnId:123123",1,0));
+        assertNull(Receipt.read("16216",variant.replace("1234567890","AA123456"),1,0));
+        assertNull(Receipt.read("16216",variant.replace("received from","sent to"),1,0));
+    }
+
     @Test public void missedTriggerOfflineRestartLostAckReplay() {
         MatrixCursor inbox=new MatrixCursor(new String[]{"address","body","date","date_sent"});
         long now=System.currentTimeMillis();

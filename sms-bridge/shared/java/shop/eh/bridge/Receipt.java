@@ -22,9 +22,13 @@ final class Receipt {
         "Money Received\\. Amount: Tk ?"+MONEY+" Sender: "+PHONE+
         "(?: Ref: (?:N/A|[a-z0-9-]{1,20}))? TxnID: [a-z0-9]{6,24}"+
         "(?: Balance: Tk ?"+MONEY+")?(?: "+DATE+" "+TIME+")?\\.?", 2);
+    // Permit punctuation between specific fields only. Preserve the exact SMS for the server.
+    private static final String FIELD = "(?:[.,;] ?| )";
     private static final Pattern ROCKET = Pattern.compile(
-        "Tk ?"+MONEY+" received from A/C ?: ?[0-9*]{1,20} Fee ?: ?Tk\\.? ?"+MONEY+
-        ",? (?:Your A/C Balance: ?Tk\\.? ?"+MONEY+" )?TxnId: ?\\d{6,24}(?: Date: ?"+DATE+" "+TIME+")?\\.?", 2);
+        "Tk ?"+MONEY+" received from A/C ?: ?[0-9*]{1,20} Fee ?: ?Tk\\.? ?"+MONEY+FIELD+
+        "(?:Your A/C Balance ?: ?Tk\\.? ?"+MONEY+FIELD+")?"+
+        "TxnId ?: ?\\d{6,24}(?:"+FIELD+"Date ?: ?"+DATE+"[,]? ?"+
+        "\\d{1,2}:\\d{2}(?::\\d{2})?(?: ?[ap]m)?)?\\.?", Pattern.CASE_INSENSITIVE);
     private static final Pattern PRIVATE = Pattern.compile(
         "otp|pin|password|passcode|verificationcode|securitycode|onetime|refund|reversal|failed|cancel|cashout", 2);
 
