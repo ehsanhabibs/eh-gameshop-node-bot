@@ -180,8 +180,8 @@ test('financial reports preserve anchors, live statement pagination and authoriz
  assert.ok(source.includes('resellerOrdersHtml(id,Number(ctx.match[1]))'));
  assert.ok(source.includes('<blockquote expandable><table compact>'));
  assert.ok(source.includes('resellerPurchaseReportHtml(id)'));
- assert.ok(source.includes('🖥️ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT'));
- assert.ok(html.includes('🖥️ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT'));
+ assert.ok(source.includes('모 ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT'));
+ assert.ok(html.includes('모 ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT'));
  assert.match(view.rows[2].reference,/^PAY-[A-F0-9]{8}$/);
  const receipt=statement.detail(view,view.rows[2].key);
  for(const label of ['Previous Due','Payment Received','Remaining Due','Advance Balance'])assert.ok(receipt.includes(label));
