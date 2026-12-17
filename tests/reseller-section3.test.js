@@ -165,7 +165,7 @@ test('financial reports preserve anchors, live statement pagination and authoriz
  assert.ok(html.includes('Advance Balance'));
  assert.ok(html.includes('Amazon Prime'));
  assert.ok(html.includes('Crunchyroll'));
- assert.ok(html.includes('<sup><b>TODAY · 17 Dec 2026</b></sup>'));
+ assert.ok(html.includes('<sup><b>TODAY · 17 Dᴇᴄ 2026</b></sup>'));
  assert.ok(html.includes('align="center" valign="middle"><sup>2 ᴏʀᴅᴇʀꜱ</sup>'));
  assert.ok(html.includes('<sup>01 / 01</sup>'));
  assert.ok(html.includes('style="success"'));
@@ -177,7 +177,18 @@ test('financial reports preserve anchors, live statement pagination and authoriz
  assert.ok(!statement.detail(view,view.rows[1].key).includes('NOT-DELIVERED'));
  assert.equal(JSON.stringify(data),before);
 
- assert.match(source,/long=list.length>=8&&groups.size>1/);
+ assert.ok(source.includes('resellerOrdersHtml(id,Number(ctx.match[1]))'));
+ assert.ok(source.includes('<blockquote expandable><table compact>'));
+ assert.ok(source.includes('resellerPurchaseReportHtml(id)'));
+ assert.ok(source.includes('🖥️ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT'));
+ assert.ok(html.includes('🖥️ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT'));
+ assert.match(view.rows[2].reference,/^PAY-[A-F0-9]{8}$/);
+ const receipt=statement.detail(view,view.rows[2].key);
+ for(const label of ['Previous Due','Payment Received','Remaining Due','Advance Balance'])assert.ok(receipt.includes(label));
+ assert.ok(!html.includes('Due settlement'));
+ const oldPayment={...data.ledger[2],createdAt:'2026-12-16T03:00:00Z'};
+ const historic=statement.render(statement.view({...data,ledger:[oldPayment]},rid,'a',0,'',new Date(at)),'DemoBot');
+ assert.ok(!historic.includes('0 ᴏʀᴅᴇʀꜱ'));
  assert.match(source,/data="rs:sales">↻ Refresh/);
  const block=server.slice(server.indexOf('function stockCompactPreviewHtml'),server.indexOf('async function editStockRichScreen'));
  assert.ok(block.includes('data="stock_jump:'));
