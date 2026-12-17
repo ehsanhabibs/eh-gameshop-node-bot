@@ -80,7 +80,7 @@ test('Reseller menu, quantity controls, grouped history and purchase report matc
   assert.equal((report.match(/<blockquote expandable>/g)||[]).length,2);
   assert.ok(report.includes('TODAY')&&report.includes('THIS MONTH')&&report.includes('PRODUCT')&&report.includes('QTY')&&report.includes('TOTAL'));
   assert.ok(report.includes('href="#purchase-today"')&&report.includes('href="#purchase-month"'));
-  assert.ok(report.includes('🖥️ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT'));
+  assert.ok(report.includes('모 ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT'));
   assert.match(portal, /Purchase Order History/);
   assert.match(portal, /Today's Product Breakdown/);
   assert.doesNotMatch(portal.slice(portal.indexOf('async function salesReport'), portal.indexOf('async function myProfile')), /Lifetime Sales|Lifetime Orders/);
