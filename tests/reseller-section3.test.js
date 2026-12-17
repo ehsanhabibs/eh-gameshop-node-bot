@@ -143,10 +143,40 @@ test('YouTube request list and details offer compact refresh using existing auth
  assert.match(source,/data="rs:ytrequests" style="link">← Back<\/tg-button>/);
 });
 
-test('financial reports keep native anchors and stock uses authorized clickable navigation',()=>{
+test('financial reports preserve anchors, live statement pagination and authorized stock navigation',()=>{
  const source=require('node:fs').readFileSync(require.resolve('../reseller-system'),'utf8');
  const server=require('node:fs').readFileSync(require.resolve('../index'),'utf8');
- for(const name of ['purchase-top','purchase-today','purchase-month','orders-top','statement-top','statement-entries']){assert.ok(source.includes('name="'+name+'"'));assert.ok(source.includes('href="#'+name+'"'));}
+ // Purchase report and order history still use native anchors.
+ for(const name of ['purchase-top','purchase-today','purchase-month','orders-top']){assert.ok(source.includes('name="'+name+'"'));assert.ok(source.includes('href="#'+name+'"'));}
+ // Account statement now uses authorized, paginated Rich Message navigation.
+ const statementSource=require('node:fs').readFileSync(require.resolve('../lib/live-account-statement'),'utf8');
+ assert.ok(source.includes("return showLiveStatement(ctx,rid);"));
+ assert.ok(source.includes("if(!statementAllowed(ctx,rid))"));
+ assert.ok(source.includes("liveStatement.render(view"));
+ assert.ok(statementSource.includes("st:v:"));
+ assert.ok(statementSource.includes("action('noop')"));
+ const statement=require('../lib/live-account-statement');
+ const rid='123456789', other='987654321', at='2026-12-17T03:00:00Z';
+ const data={resellers:{[rid]:{name:'Test Store',active:true}},orders:[{id:'EHG-TEST1',resellerId:rid,product:'Amazon Prime',price:80,status:'Completed',createdAt:at,items:[{product:'Amazon Prime',packageName:'1 Month',status:'Completed',deliveredAt:at,deliverySnapshot:{accountEmail:'demo@example.test',accountPassword:'DEMO-ONLY'}}]},{id:'EHG-TEST2',resellerId:rid,product:'Crunchyroll',price:50,status:'Processing',createdAt:at,items:[{product:'Crunchyroll',status:'Processing',accountPassword:'NOT-DELIVERED'}]}],ledger:[{id:'L1',resellerId:rid,orderId:'EHG-TEST1',type:'SALE_DUE',debit:80,createdAt:at},{id:'L2',resellerId:rid,orderId:'EHG-TEST2',type:'SALE_DUE',debit:50,createdAt:at},{id:'L3',resellerId:rid,type:'FULL_SETTLEMENT',credit:150,createdAt:at},{id:'L4',resellerId:other,type:'SALE_DUE',debit:999,createdAt:at}]};
+ const before=JSON.stringify(data), view=statement.view(data,rid,'a',0,'',new Date(at)), html=statement.render(view,'DemoBot');
+ assert.equal(view.due,-20);
+ assert.equal(view.rows.length,3);
+ assert.equal(view.summary.daily.sales,130);
+ assert.ok(html.includes('Advance Balance'));
+ assert.ok(html.includes('Amazon Prime'));
+ assert.ok(html.includes('Crunchyroll'));
+ assert.ok(html.includes('<sup><b>TODAY · 17 Dec 2026</b></sup>'));
+ assert.ok(html.includes('align="center" valign="middle"><sup>2 ᴏʀᴅᴇʀꜱ</sup>'));
+ assert.ok(html.includes('<sup>01 / 01</sup>'));
+ assert.ok(html.includes('style="success"'));
+ assert.ok(html.includes('st:noop:'));
+ assert.equal(statement.view(data,rid,'p',0,'',new Date(at)).count,2);
+ assert.equal(statement.view(data,rid,'m',0,'',new Date(at)).count,1);
+ assert.equal(statement.view(data,rid,'a',0,'EHG-TEST2',new Date(at)).count,1);
+ assert.ok(statement.detail(view,view.rows[0].key).includes('DEMO-ONLY'));
+ assert.ok(!statement.detail(view,view.rows[1].key).includes('NOT-DELIVERED'));
+ assert.equal(JSON.stringify(data),before);
+
  assert.match(source,/long=list.length>=8&&groups.size>1/);
  assert.match(source,/data="rs:sales">↻ Refresh/);
  const block=server.slice(server.indexOf('function stockCompactPreviewHtml'),server.indexOf('async function editStockRichScreen'));
