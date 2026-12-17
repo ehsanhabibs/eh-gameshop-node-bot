@@ -113,12 +113,44 @@ public class RecoveryTest {
         assertFalse(Sync.acknowledged(200,"a","a",reply.put("stored",false)));
     }
 
+    @Test public void probeOnlySendsSandboxFixturesAndChecksAllThree() throws Exception {
+        java.util.List<String> names=new java.util.ArrayList<>();
+        assertTrue(BridgeApi.probe((route,body,id)->{
+            assertEquals("test",route);
+            assertTrue(body.getBoolean("testMode"));
+            assertTrue(body.getString("text").startsWith("[SANDBOX] "));
+            assertFalse(body.has("receiptId"));
+            assertNull(id);
+            names.add(body.getString("from"));
+            return new JSONObject().put("ok",true).put("simulation",true).put("livePaymentChanged",false)
+                .put("action","test_auto_verified").put("bridgeProtocol","eh-inbox-v1");
+        }));
+        assertEquals(java.util.Arrays.asList("bKash","Nagad","16216"),names);
+        assertFalse(Sync.enabled(app));
+    }
+
+    @Test public void closedByDefaultAndIncompatibleServersNeverEnableForwarding() throws Exception {
+        Setup setup=Robolectric.buildActivity(Setup.class).setup().get();
+        assertFalse(Sync.enabled(setup));
+        assertFalse(BridgeApi.probe((route,body,id)->new JSONObject().put("ok",true)
+            .put("simulation",true).put("livePaymentChanged",false).put("action","test_auto_verified")));
+        assertThrows(IOException.class,()->BridgeApi.probe((route,body,id)->
+            new JSONObject().put("ok",true).put("simulation",true).put("livePaymentChanged",true)
+                .put("action","test_auto_verified").put("bridgeProtocol","eh-inbox-v1")));
+        assertFalse(Sync.enabled(setup));
+        assertFalse(Setup.config(setup).contains("sealed"));
+    }
+
     @Test public void rebootReinstallsPeriodicAndImmediateWork() throws Exception {
         WorkManagerTestInitHelper.initializeTestWorkManager(app);
-        Setup.config(app).edit().putString("host","https://test.invalid").commit();
+        Setup.config(app).edit().putBoolean("enabled",true).putString("sealed","test-only").commit();
         new Boot().onReceive(app,new Intent(Intent.ACTION_BOOT_COMPLETED));
         WorkManager wm=WorkManager.getInstance(app);
         for(String name:new String[]{"launch","sweep","watch","upload"})
             assertFalse(name,wm.getWorkInfosForUniqueWork(name).get().isEmpty());
+        Sync.stop(app);
+        assertFalse(Sync.enabled(app));
+        new Boot().onReceive(app,new Intent(Intent.ACTION_BOOT_COMPLETED));
+        for(WorkInfo work:wm.getWorkInfosForUniqueWork("sweep").get())assertTrue(work.getState().isFinished());
     }
 }

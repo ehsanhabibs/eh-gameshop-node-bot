@@ -68,6 +68,24 @@ test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive
     const p={from,text,receivedStamp:stamp,sentStamp:stamp-1000};
     return {...p,receiptId:recovery.identity(p)};
   });
+  // A phone's connection check must not enroll monitoring or consume a pending claim,
+  // even for an identical transaction and amount.
+  for(const [i,p] of messages.entries()){
+    const testBody={testMode:true,from:p.from,text:'[SANDBOX] '+p.text,
+      expectedTransactionId:pending[i].transactionId,expectedAmount:[45,310,2150][i]};
+    assert.equal((await api.post(testBody,'/test','wrong')).status,401);
+    const answer=await api.post(testBody,'/test');
+    assert.equal(answer.simulation,true);
+    assert.equal(answer.livePaymentChanged,false);
+    assert.equal(answer.action,'test_auto_verified');
+    assert.equal(answer.bridgeProtocol,'eh-inbox-v1');
+    assert.equal((await api.post(testBody,'/receipt')).status,400);
+  }
+  assert.equal(await db.collection('app_state').countDocuments(),0);
+  assert.equal(data.smsBridge,undefined);
+  assert.equal(data.ledger.length,0);
+  assert.equal(data.smsActivityEvents.length,0);
+  assert.ok(pending.every(r=>r.status==='Pending'));
   assert.equal((await api.post(messages[0],'','wrong')).status,401);
   assert.equal((await api.post({from:'16216',text:messages[2].text})).status,400);
   const beat=await api.post({state:'ok',pending:0},'/heartbeat');

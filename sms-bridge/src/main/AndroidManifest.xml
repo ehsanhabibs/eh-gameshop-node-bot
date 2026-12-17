@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-    <application android:icon="@drawable/bridge" android:dataExtractionRules="@xml/extraction_rules" android:name=".Bridge" android:fullBackupContent="false" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="EH SMS Bridge">
+    <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:icon="@drawable/bridge" android:dataExtractionRules="@xml/extraction_rules" android:name=".Bridge" android:fullBackupContent="false" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="EH SMS Bridge">
         <activity android:name=".Setup" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

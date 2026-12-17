@@ -4,11 +4,7 @@ import android.Manifest;
 import android.content.*;
 import android.provider.Telephony.Sms;
 import androidx.work.*;
-import java.io.*;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
-import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 
 public class Sync extends Worker {
@@ -17,8 +13,17 @@ public class Sync extends Worker {
     private final Context context;
     public Sync(Context c,WorkerParameters params) { super(c,params); context=c; }
 
+    static boolean enabled(Context c) {
+        SharedPreferences prefs=Setup.config(c);
+        return prefs.getBoolean("enabled",false) && prefs.contains("sealed");
+    }
+    static void stop(Context c) {
+        Setup.config(c).edit().putBoolean("enabled",false).apply();
+        WorkManager wm=WorkManager.getInstance(c);
+        for(String name:new String[]{"launch","watch","sweep","upload","retry"})wm.cancelUniqueWork(name);
+    }
     static void start(Context c) {
-        if(!Setup.config(c).contains("host"))return;
+        if(!enabled(c))return;
         WorkManager wm=WorkManager.getInstance(c);
         wm.enqueueUniquePeriodicWork("sweep",ExistingPeriodicWorkPolicy.KEEP,
             new PeriodicWorkRequest.Builder(Sync.class,15,TimeUnit.MINUTES).build());
@@ -43,15 +48,18 @@ public class Sync extends Worker {
         return Result.success();
     }
     @Override public Result doWork() {
+        if(!enabled(context))return Result.success();
         WorkManager wm=WorkManager.getInstance(context);
         if(getTags().contains("inbox"))watch(wm,ExistingWorkPolicy.APPEND_OR_REPLACE);
         synchronized(LOCK) {
+            if(!enabled(context) || isStopped())return Result.success();
             boolean online=getTags().contains("online");
             try(Outbox queue=new Outbox(context)) {
                 String state="ok";
                 int formatMask=0;
                 if(context.checkSelfPermission(Manifest.permission.READ_SMS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)state="permission_denied";
                 else try { formatMask=queue.scan(context); } catch(RuntimeException failure) { state="scan_failed"; }
+                status(state.equals("ok")?"queued":state,queue.count());
                 if(!online) {
                     watch(wm,ExistingWorkPolicy.KEEP);
                     upload("upload",ExistingWorkPolicy.KEEP);
@@ -64,42 +72,34 @@ public class Sync extends Worker {
                     .put("receivedStamp",r.received).put("sentStamp",r.sent),r.id)))state="send_failed";
                 int pending=queue.count();
                 boolean sent=post(new JSONObject().put("state",state).put("formatMask",formatMask).put("pending",pending),null);
+                status(sent?state:"connect_failed",pending);
                 if(!sent || !state.equals("ok"))return later();
                 if(pending>0)upload("upload",ExistingWorkPolicy.APPEND_OR_REPLACE);
                 return Result.success();
-            } catch(Exception failed) { return later(); }
+            } catch(BridgeApi.Rejected denied) {
+                status("denied",-1);
+                return later();
+            } catch(Exception failed) {
+                status("connect_failed",-1);
+                return later();
+            }
         }
     }
 
     static boolean acknowledged(int status,String expected,String actual,JSONObject reply) {
         return status>=200 && status<300 && Boolean.TRUE.equals(reply.opt("ok")) &&
-            Boolean.TRUE.equals(reply.opt("stored")) && (expected==null ? "eh-inbox-v1".equals(reply.opt("protocol")) : expected.equals(actual));
+            Boolean.TRUE.equals(reply.opt("stored")) && (expected==null ? BridgeApi.PROTOCOL.equals(reply.opt("protocol")) : expected.equals(actual));
+    }
+    private void status(String state,int pending){
+        SharedPreferences.Editor editor=Setup.config(context).edit().putString("status",state);
+        if(pending>=0)editor.putInt("pending",pending);
+        if(state.equals("ok"))editor.putLong("lastSuccess",System.currentTimeMillis());
+        editor.apply();
     }
     private boolean post(JSONObject json,String receipt) throws Exception {
-        SharedPreferences prefs=Setup.config(context);
-        URL endpoint=new URL(prefs.getString("host","")+"/webhook/sms-activity"+(receipt==null?"/heartbeat":"/receipt"));
-        HttpsURLConnection conn=(HttpsURLConnection)endpoint.openConnection();
-        try {
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(7000);
-            conn.setReadTimeout(10000);
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("Authorization","Bearer "+prefs.getString("key",""));
-            conn.setRequestProperty("Content-Type","application/json");
-            conn.setDoOutput(true);
-            try(OutputStream out=conn.getOutputStream()) { out.write(json.toString().getBytes(StandardCharsets.UTF_8)); }
-            int status=conn.getResponseCode();
-            if(status<200 || status>=300)return false;
-            try(InputStream in=conn.getInputStream()) {
-                ByteArrayOutputStream buffer=new ByteArrayOutputStream();
-                byte[] block=new byte[1024];
-                for(int n;(n=in.read(block))!=-1;) {
-                    if(buffer.size()+n>8192)return false;
-                    buffer.write(block,0,n);
-                }
-                return acknowledged(status,receipt,conn.getHeaderField("X-Receipt-Id"),
-                    new JSONObject(buffer.toString("UTF-8")));
-            }
-        } finally { conn.disconnect(); }
+        if(!enabled(context) || isStopped())return false;
+        BridgeApi api=new BridgeApi(Credential.read(Setup.config(context)));
+        api.send(receipt==null?"heartbeat":"receipt",json,receipt);
+        return true;
     }
 }

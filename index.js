@@ -1390,7 +1390,7 @@ app.post('/webhook/sms-activity/test',(req,res)=>{
   const report=smsActivity.inspectSandboxRequest(req.body,{sender:process.env.BKASH_SMS_SENDER||''});
   latestSandboxSmsReport={...report,at:new Date().toISOString()};
   console.info('Sandbox SMS test:',report.action);
-  return res.status(report.ok?200:202).json({...latestSandboxSmsReport,simulation:true,livePaymentChanged:false});
+  return res.status(report.ok?200:202).json({...latestSandboxSmsReport,simulation:true,livePaymentChanged:false,bridgeProtocol:"eh-inbox-v1"});
  }catch(e){return res.status(400).json({ok:false,error:e.message});}
 });
 async function acknowledgeManualReview(event,res){
