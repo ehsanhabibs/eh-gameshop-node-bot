@@ -445,8 +445,24 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     }
     return ctx.reply(html,options);
   }
+  async function richFinanceScreen(ctx,html,kb,fallbackHtml){
+    const message=ctx.callbackQuery?.message;
+    const reply_markup={inline_keyboard:kb};
+    const payload={chat_id:ctx.chat.id,rich_message:{html},reply_markup};
+    if(message?.message_id){
+      try{return await ctx.telegram.callApi('editMessageText',{...payload,message_id:message.message_id});}
+      catch(e){if(/message is not modified/i.test(e.message||''))return;}
+    }
+    try{
+      const thread=message?.message_thread_id||ctx.message?.message_thread_id;
+      return await ctx.telegram.callApi('sendRichMessage',{...payload,...(thread?{message_thread_id:thread}:{})});
+    }catch(e){
+      console.warn('PURCHASE_DUE_RICH_FALLBACK',e?.response?.error_code||'TRANSPORT');
+      return financeScreen(ctx,fallbackHtml,kb);
+    }
+  }
   async function showResellerFinance(ctx,page=0){
-    const rows=finance.financialRows(data),view=financeView.renderPage(rows,formatDhakaDateTime(dateKey()),page),kb=[];
+    const rows=finance.financialRows(data),view=financeView.renderRichPage(rows,formatDhakaDateTime(dateKey()),page),kb=[];
     for(const r of view.list){
       const buttons=[];
       buttons.push(styledCallback('Ledger · '+shortLabel(r.name,18),'al:view:'+r.id+':all:0','primary'));
@@ -459,7 +475,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     nav.push(styledCallback('Refresh','rf:list:'+view.page,'primary'));
     if(view.page+1<view.pages)nav.push(styledCallback('Next ›','rf:list:'+(view.page+1),'primary'));kb.push(nav);
     kb.push([styledCallback('← Management','rs:manage','primary'),styledCallback('REMIND ALL WITH DUE','rf:remind:all','danger')]);
-    return financeScreen(ctx,view.html,kb);
+    return richFinanceScreen(ctx,view.html,kb,financeView.renderPage(rows,formatDhakaDateTime(dateKey()),view.page).html);
   }
   function ledgerDate(value){try{return value?safe(formatDhaka(value)):'Date unavailable';}catch{return 'Date unavailable';}}
   function ledgerRow(row){
