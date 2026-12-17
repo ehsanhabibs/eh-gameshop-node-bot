@@ -56,6 +56,8 @@ public class Sync extends Worker {
                     upload("upload",ExistingWorkPolicy.KEEP);
                     return Result.success();
                 }
+                if(state.equals("ok") && queue.count()>0 &&
+                    !post(new JSONObject().put("state",state).put("pending",queue.count()),null))return later();
                 if(state.equals("ok") && !queue.drain(r->!isStopped() && post(new JSONObject()
                     .put("receiptId",r.id).put("from",r.from).put("text",r.text)
                     .put("receivedStamp",r.received).put("sentStamp",r.sent),r.id)))state="send_failed";
@@ -70,11 +72,11 @@ public class Sync extends Worker {
 
     static boolean acknowledged(int status,String expected,String actual,JSONObject reply) {
         return status>=200 && status<300 && Boolean.TRUE.equals(reply.opt("ok")) &&
-            Boolean.TRUE.equals(reply.opt("stored")) && (expected==null || expected.equals(actual));
+            Boolean.TRUE.equals(reply.opt("stored")) && (expected==null ? "eh-inbox-v1".equals(reply.opt("protocol")) : expected.equals(actual));
     }
     private boolean post(JSONObject json,String receipt) throws Exception {
         SharedPreferences prefs=Setup.config(context);
-        URL endpoint=new URL(prefs.getString("host","")+"/webhook/sms-activity"+(receipt==null?"/heartbeat":""));
+        URL endpoint=new URL(prefs.getString("host","")+"/webhook/sms-activity"+(receipt==null?"/heartbeat":"/receipt"));
         HttpsURLConnection conn=(HttpsURLConnection)endpoint.openConnection();
         try {
             conn.setInstanceFollowRedirects(false);

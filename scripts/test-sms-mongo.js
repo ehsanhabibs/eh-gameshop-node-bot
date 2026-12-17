@@ -1,0 +1,92 @@
+'use strict';
+// Standalone integration test. No production environment, Telegram or external hosts.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const express = require('express');
+const { MongoClient } = require('mongodb');
+const recovery = require('../lib/sms-recovery');
+const source = fs.readFileSync(require.resolve('../index'), 'utf8');
+const extract = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+
+async function handlers(db, data, secret) {
+  const app = express();
+  app.use(express.json());
+  const history = db.collection('sms_history');
+  await recovery.loadArchive(data,history);
+  const context = {
+    app, data, express, crypto, Buffer, recovery,
+    process: {env:{SMS_WEBHOOK_SECRET:secret}},
+    mongoCollection:db.collection('app_state'), mongoWriteChain:Promise.resolve(),
+    smsActivity:require('../lib/sms-activity'), duePayment:require('../lib/reseller-due-payment'),
+    sendDueClearanceMessages:async()=>{throw Error('Telegram unavailable');}
+  };
+  vm.runInNewContext(extract('function saveData(', 'function migrateYoutubeRequests(') +
+    extract('function webhookTokenMatches(req)', "app.get('/api/admin/sms-activity/events'"),context);
+  const server = app.listen(0,'127.0.0.1');
+  await require('node:events').once(server,'listening');
+  async function post(body, suffix='/receipt', token=secret){
+    const response = await fetch('http://127.0.0.1:'+server.address().port+'/webhook/sms-activity'+suffix,{
+      method:'POST',headers:{'Content-Type':'application/json', Authorization:'Bearer '+token},
+      body:JSON.stringify(body)
+    });
+    if(response.ok && body.receiptId)assert.equal(response.headers.get('x-receipt-id'),body.receiptId);
+    return {status:response.status,...await response.json()};
+  }
+  return {post, close:()=>new Promise(resolve=>server.close(resolve)),
+    archive:()=>recovery.archive(data,history,context.saveData)};
+}
+
+test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive and restart',async t=>{
+  const port=Number(process.argv[2]);
+  assert.ok(Number.isInteger(port) && port>=1024 && port<=65535,'Supply isolated local mongod port');
+  const client = new MongoClient('mongodb://127.0.0.1:'+port+'/?directConnection=true',{serverSelectionTimeoutMS:3000});
+  await client.connect();
+  const db=client.db('isolated_sms_'+crypto.randomBytes(12).toString('hex'));
+  const secret=crypto.randomBytes(32).toString('hex');
+  let api;
+  t.after(async()=>{
+    if(api)await api.close();
+    await db.dropDatabase();
+    await client.close();
+  });
+  const stamp=Date.now()-172800000;
+  const receipts=[
+    ['bKash','You have received Tk 45.00. TrxID TEST001.','TEST001'],
+    ['NAGAD','Money Received.\nAmount: Tk 310.00\nSender: 01700000000\nTxnID: TEST002','TEST002'],
+    ['16216','Tk2,150.00 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:17-DEC-26 05:10:00 pm.','1234567890']
+  ];
+  const pending=receipts.map(([, ,transactionId],i)=>({
+    id:'D'+i,status:'Pending',transactionOnly:true,resellerId:'R'+i,transactionId,
+    createdAt:new Date(stamp+12000).toISOString()
+  }));
+  const data={orders:[],smsActivityEvents:[],dueClearanceRequests:pending,ledger:[]};
+  api=await handlers(db,data,secret);
+  const messages=receipts.map(([from,text])=>{
+    const p={from,text,receivedStamp:stamp,sentStamp:stamp-1000};
+    return {...p,receiptId:recovery.identity(p)};
+  });
+  assert.equal((await api.post(messages[0],'','wrong')).status,401);
+  assert.equal((await api.post({from:'16216',text:messages[2].text})).status,400);
+  const beat=await api.post({state:'ok',pending:0},'/heartbeat');
+  assert.equal(beat.stored,true);
+  assert.equal(beat.protocol,'eh-inbox-v1');
+  const replies=await Promise.all([...messages,...messages].map(p=>api.post(p)));
+  assert.ok(replies.every(r=>r.stored && r.status===200));
+  assert.equal(replies.filter(r=>r.action==='auto_verified').length,3);
+  const read=async()=> (await db.collection('app_state').findOne({_id:'main'})).payload;
+  const stored=await read();
+  assert.equal(stored.smsBridge.state,'ok');
+  assert.deepEqual(stored.ledger.map(row=>row.credit).sort((a,b)=>a-b),[45,310,2150]);
+  data.smsActivityEvents.push(...Array.from({length:501},(_,i)=>({id:'M'+i,status:'Manual Review'})));
+  await api.archive();
+  assert.equal(await db.collection('sms_history').countDocuments(),3);
+  const snapshot=await read();
+  assert.equal(snapshot.smsActivityEvents.length,501);
+  await api.close();
+  api=await handlers(db,snapshot,secret);
+  for(const p of messages)assert.equal((await api.post(p)).action,'duplicate_payload');
+  assert.equal((await read()).ledger.length,3);
+});

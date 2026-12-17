@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk=35)
+@Config(sdk={35,36})
 public class RecoveryTest {
     static final String ROCKET="Tk2,150.00 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:17-DEC-26 05:10:00 pm.";
     static final String BKASH="You have received Tk 45.00 from 01712345678. TrxID ABCD123456. Thank you.";
@@ -65,6 +65,8 @@ public class RecoveryTest {
 
     @Test public void requiresBoundDurableAck() throws Exception {
         JSONObject reply=new JSONObject().put("ok",true).put("stored",true);
+        assertFalse(Sync.acknowledged(200,null,null,reply));
+        assertTrue(Sync.acknowledged(200,null,null,reply.put("protocol","eh-inbox-v1")));
         assertTrue(Sync.acknowledged(202,"a","a",reply));
         assertFalse(Sync.acknowledged(503,"a","a",reply));
         assertFalse(Sync.acknowledged(200,"a","b",reply));

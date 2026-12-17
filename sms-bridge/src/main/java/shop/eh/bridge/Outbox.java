@@ -4,8 +4,6 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.DatabaseUtils;
 import android.database.sqlite.*;
-import android.provider.Telephony.Sms;
-import java.util.concurrent.TimeUnit;
 
 final class Outbox extends SQLiteOpenHelper {
     Outbox(Context context) { super(context,"receipts.db",null,1); }
@@ -19,17 +17,7 @@ final class Outbox extends SQLiteOpenHelper {
 
     void scan(Context context) {
         long now=System.currentTimeMillis();
-        long since=Math.min(now,Setup.config(context).getLong("lastScan",now))-TimeUnit.DAYS.toMillis(7);
-        String[] columns={Sms.ADDRESS,Sms.BODY,Sms.DATE,Sms.DATE_SENT};
-        try(Cursor rows=context.getContentResolver().query(Sms.Inbox.CONTENT_URI,columns,
-                "date>=? AND address COLLATE NOCASE IN (?,?,?)",
-                new String[]{Long.toString(since),"bkash","nagad","16216"},"date ASC")) {
-            if(rows==null)throw new IllegalStateException();
-            while(rows.moveToNext()) {
-                Receipt r=Receipt.read(rows.getString(0),rows.getString(1),rows.getLong(2),rows.getLong(3));
-                if(r!=null) put(r);
-            }
-        }
+        Inbox.scan(context,Math.min(now,Setup.config(context).getLong("lastScan",now)),this::put);
         Setup.config(context).edit().putLong("lastScan",now).apply();
     }
 

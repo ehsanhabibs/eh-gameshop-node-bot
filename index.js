@@ -1421,7 +1421,7 @@ app.post('/webhook/sms-activity/heartbeat',async(req,res)=>{
  const beat=recovery.heartbeat(req.body);
  if(!beat)return res.sendStatus(400);
  Object.assign(data.smsBridge ||= {},beat);
- try{await saveData({strict:true});return res.json({ok:true,stored:true});}
+ try{await saveData({strict:true});return res.json({ok:true,stored:true,protocol:'eh-inbox-v1'});}
  catch{return res.status(503).json({ok:false,stored:false});}
 });
 
@@ -1449,9 +1449,15 @@ function startSmsMaintenance(){
  void tick();
  setInterval(tick,5*60000).unref();
 }
-app.post('/webhook/sms-activity',express.text({type:'text/plain',limit:'8kb'}),async(req,res)=>{
+app.post('/webhook/sms-activity',express.text({type:'text/plain',limit:'8kb'}),(req,res)=>receivePaymentSms(req,res));
+// A pre-bridge server must never process a historical receipt as a fresh legacy SMS.
+app.post('/webhook/sms-activity/receipt',(req,res)=>receivePaymentSms(req,res,true));
+async function receivePaymentSms(req,res,bridgeOnly=false){
  if(!process.env.SMS_WEBHOOK_SECRET)return res.status(503).json({ok:false,error:'SMS webhook secret is not configured'});
  if(!webhookTokenMatches(req))return res.status(401).json({ok:false,error:'Unauthorized'});
+ if(bridgeOnly && typeof req.body?.receiptId!=='string'){
+  return res.status(400).json({ok:false,stored:false,error:'Receipt identity required'});
+ }
  let payload;try{payload=smsActivity.decodeSmsPayload(req.body||{});}catch(e){return res.status(400).json({ok:false,stored:false,error:e.message});}if(typeof payload.text!=='string'||typeof payload.from!=='string')return res.status(400).json({ok:false,stored:false,error:'Expected JSON fields: from and text, or plain SMS envelope'});
  if(payload.testMode===true||payload.text.trimStart().startsWith('[SANDBOX]'))return res.status(400).json({ok:false,error:'Sandbox payload cannot enter live payment processing'});
  const classified=smsActivity.classifySms(data,payload,{sender:process.env.BKASH_SMS_SENDER||''});
@@ -1490,7 +1496,7 @@ app.post('/webhook/sms-activity',express.text({type:'text/plain',limit:'8kb'}),a
   return res;
  }
  return acknowledgeManualReview(event,res);
-});
+}
 app.get('/api/admin/sms-activity/events',(req,res)=>{if(!adminAuth(req,res))return;const items=(data.smsActivityEvents||[]).slice().reverse().map(x=>({...x}));res.json({ok:true,items});});
 app.post('/api/admin/sms-activity/events/:id/resolve',async(req,res)=>{if(!adminAuth(req,res))return;const event=(data.smsActivityEvents||[]).find(x=>x.id===req.params.id);if(!event)return res.status(404).json({ok:false,error:'SMS Activity event not found'});if(event.status!=='Manual Review')return res.status(409).json({ok:false,error:`Event is already ${event.status}`});try{const targetType=String(req.body?.targetType||''),targetId=String(req.body?.targetId||'');if(!event.transactionId||event.amountMinor===null)throw Error('This SMS does not contain a reliably parsed Transaction ID and amount');if(targetType==='customer_order'){const order=(data.orders||[]).find(x=>x.id===targetId);if(!order)throw Error('Customer order not found');verifyOrderFromSms(order,event);event.linkedType=targetType;event.linkedId=order.id;}
  else if(targetType==='reseller_due'){const request=(data.dueClearanceRequests||[]).find(x=>x.id===targetId);if(!request)throw Error('Reseller due request not found');verifyDueFromSms(request,event);event.linkedType=targetType;event.linkedId=request.id;}
