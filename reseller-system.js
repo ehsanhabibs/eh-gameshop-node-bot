@@ -18,6 +18,7 @@ const resellerAdmin = require('./lib/reseller-admin-tools');
 const finance=require('./lib/reseller-finance');
 const financeView=require('./lib/reseller-finance-view');
 const adminLedger=require('./lib/admin-ledger-view');
+const liveStatement=require('./lib/live-account-statement');
 const sandbox=require('./lib/sandbox-reseller');
 const { syncTrackedMessages } = require('./lib/telegram-message-sync');
 const youtubeRequests = require('./lib/youtube-requests');
@@ -203,6 +204,9 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   // text flow. Never wait for command-menu API updates before replacing the keyboard.
   bot.command('start',async(ctx,next)=>{
     if(ctx.chat?.type!=='private'||!ctx.from)return next();
+    const statementPayload=String(ctx.message?.text||'').trim().match(/^\/start(?:@\w+)?\s+stl_(\d{5,20}|WA-[a-f0-9]{12})_([apm])_(\d{1,6})_([a-f0-9]{16})$/);
+    if(statementPayload){const [,rid,filter,page,key]=statementPayload;return showLiveStatementDetail(ctx,rid,filter,Number(page),key);}
+
     const id=String(ctx.from.id),r=data.resellers?.[id],role=access.role(data,id,isAdmin(ctx));
     console.info('START_ROLE_RESOLVED',JSON.stringify({role,registeredReseller:!!r,active:r?.active===true,credit:r?.creditAuthorized===true}));
     flows.delete(ctx.from.id);
@@ -494,13 +498,55 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     const nav=[];if(page>0)nav.push(styledCallback('‹ Previous',cb(filter,page-1),'primary'));nav.push(styledCallback('Refresh',cb(filter,page),'primary'));if(page+1<pages)nav.push(styledCallback('Next ›',cb(filter,page+1),'primary'));
     return [filters,nav,[styledCallback('← Reseller details','rs:detail:'+rid,'primary'),styledCallback('Purchase & Due','rf:list:0','primary')]];
   }
+  const statementQueries=new Map();
+  const statementKey=(ctx,rid)=>String(ctx.from.id)+':'+rid;
+  function statementAllowed(ctx,rid){
+    return ctx.chat?.type==='private'&&String(ctx.chat.id)===String(ctx.from?.id)&&(isAdmin(ctx)||String(ctx.from.id)===String(rid)&&data.resellers?.[rid]?.active===true);
+  }
+  async function showLiveStatement(ctx,rid,filter='a',page=0){
+    if(!statementAllowed(ctx,rid))return ctx.reply('Account Statement access denied.');
+    if(!data.resellers?.[rid]&&!adminLedger.resellerLedger(data,rid).rows.length)return ctx.reply('Reseller not found.');
+    const query=statementQueries.get(statementKey(ctx,rid))||'';
+    const view=liveStatement.view(data,rid,filter,page,query);
+    const admin=isAdmin(ctx),html=liveStatement.render(view,ctx.botInfo?.username||'',{admin});
+    const fallback='<b>ACCOUNT STATEMENT</b>\n'+safe(view.name)+'\n'+(view.due<0?'Advance: ':'Current due: ')+money(Math.abs(view.due))+'\n\n'+(view.visible.map(ledgerRow).join('\n\n')||'No matching transactions.')+'\nPage '+(view.page+1)+' / '+view.pages;
+    const nav=[...(view.page>0?[styledCallback('‹ Prev','st:v:'+rid+':'+filter+':'+(view.page-1))]:[]),styledCallback('Refresh','st:v:'+rid+':'+filter+':'+view.page),...(view.page+1<view.pages?[styledCallback('Next ›','st:v:'+rid+':'+filter+':'+(view.page+1))]:[])];
+    const kb=[['a','p','m'].map((x,i)=>styledCallback(['All','Purchases','Payments'][i],'st:v:'+rid+':'+x+':0')),nav,[styledCallback('Back',admin?'rs:detail:'+rid:'rs:menu')]];
+    return richFinanceScreen(ctx,html,kb,fallback);
+  }
+  async function showLiveStatementDetail(ctx,rid,filter,page,key){
+    if(!statementAllowed(ctx,rid))return ctx.reply('Account Statement access denied.');
+    const v=liveStatement.view(data,rid,filter,page,statementQueries.get(statementKey(ctx,rid))||'');
+    const html=liveStatement.detail(v,key);
+    if(!html)return ctx.reply('Transaction not found. Refresh the Account Statement.');
+    // Credentials are shown only in an authorized private chat and never in a plain-text fallback.
+    try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,protect_content:true,rich_message:{html}});}
+    catch(e){console.warn('STATEMENT_DETAIL_SEND_FAILED',e?.response?.error_code||'TRANSPORT');return ctx.reply('Transaction details could not be opened. Try again from the statement.');}
+  }
+  bot.action(/^st:(v|d|noop|search|more|clear):(\d{5,20}|WA-[a-f0-9]{12}):([apm]):(\d{1,6})(?::([a-f0-9]{16}))?$/,async ctx=>{
+    const [,action,rid,filter,p,key]=ctx.match;
+    if(!statementAllowed(ctx,rid))return ctx.answerCbQuery('Access denied.',{show_alert:true});
+    if(action==='noop')return ctx.answerCbQuery('No more pages.');
+    await ctx.answerCbQuery();
+    if(action==='d')return showLiveStatementDetail(ctx,rid,filter,Number(p),key);
+    if(action==='search')return ctx.reply('Search by Order ID, transaction ID or product name:\n/statementsearch R-'+rid+' your search\n\nClear with /statementsearch R-'+rid);
+    if(action==='clear'){statementQueries.delete(statementKey(ctx,rid));return showLiveStatement(ctx,rid,filter,0);}
+    if(action==='more'){
+      const admin=isAdmin(ctx),html='<p><b>ꜱᴛᴀᴛᴇᴍᴇɴᴛ · ᴍᴏʀᴇ</b></p><p><tg-button type="callback_data" style="link" data="st:clear:'+safe(rid)+':'+filter+':0">Clear search</tg-button></p><p><tg-button type="callback_data" style="link" data="'+(admin?'rf:list:0':'rs:sales')+'">'+(admin?'Purchase &amp; Due':'Purchase report')+'</tg-button></p>'+(admin?'':'<p><tg-button type="callback_data" style="success" data="rs:request">Pay / Add advance</tg-button></p>')+'<p><tg-button type="callback_data" style="link" data="st:v:'+safe(rid)+':'+filter+':'+p+'">‹ Statement</tg-button></p>';
+      return richFinanceScreen(ctx,html,[[styledCallback('Statement','st:v:'+rid+':'+filter+':'+p)]],'Statement options');
+    }
+    return showLiveStatement(ctx,rid,filter,Number(p));
+  });
+  bot.command('statementsearch',async ctx=>{
+    const match=String(ctx.message?.text||'').trim().match(/^\/statementsearch(?:@\w+)?\s+R-(\d{5,20}|WA-[a-f0-9]{12})(?:\s+([\s\S]{1,100}))?$/);
+    if(!match)return ctx.reply('Usage: /statementsearch R-RESELLER_ID search text');
+    const [,rid,q]=match;if(!statementAllowed(ctx,rid))return ctx.reply('Access denied.');
+    if(q)statementQueries.set(statementKey(ctx,rid),q.trim());else statementQueries.delete(statementKey(ctx,rid));
+    return showLiveStatement(ctx,rid,'a',0);
+  });
   async function showAdminLedger(ctx,rid,filter='all',page=0){
-    const account=adminLedger.resellerLedger(data,rid),r=data.resellers?.[rid];
-    if(!r&&!account.rows.length)return ctx.reply('Reseller not found.');
-    const view=adminLedger.statementPage(account.rows,filter,page);
-    const name=safe(shortLabel(r?.name||data.customers?.[rid]?.name||rid,64));
-    const html='<b>💳 ACCOUNT STATEMENT</b>\n<code>R-'+safe(rid)+'</code> · '+name+'\n\n<blockquote>OUTSTANDING DUE\n<b>'+money(account.due)+'</b>\nTotal debit: '+money(account.debit)+'\nTotal credit: '+money(account.credit)+'</blockquote>\n<b>'+({all:'ALL TRANSACTIONS',debit:'DEBIT ENTRIES',credit:'CREDIT ENTRIES'}[filter])+'</b>\n\n'+(view.rows.map(ledgerRow).join('\n\n')||'No matching ledger entries.')+'\n\nPage '+(view.page+1)+' / '+view.pages+' · '+view.count+' entries\nOrder search: <code>/ledger ORDER_ID</code>\nRead-only · Balance follows stored ledger order.';
-    return financeScreen(ctx,html,statementButtons(rid,filter,view.page,view.pages));
+    statementQueries.delete(statementKey(ctx,rid));
+    return showLiveStatement(ctx,rid,filter==='debit'?'p':filter==='credit'?'m':'a',page);
   }
   bot.action(/^al:view:(\d+|WA-[a-f0-9]{12}):(all|debit|credit):(\d+)$/,async ctx=>{
     await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
@@ -637,10 +683,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     return sendResellerRich(ctx,html);
   });
   bot.hears('💳 ACCOUNT STATEMENT',async ctx=>{
-    const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');
-    const due=domain.dueForReseller(data,ctx.from.id),ledger=(data.ledger||[]).filter(x=>String(x.resellerId)===String(ctx.from.id)&&!x.isTest).slice().reverse().slice(0,12);
-    const rows=ledger.map(x=>`<tr><td>${safe(x.type||'Entry')}</td><td>${money(x.debit||0)}</td><td>${money(x.credit||0)}</td><td>${safe(dateKey(x.createdAt||new Date()))}</td></tr>`).join('');
-    return sendResellerRich(ctx,`<h2>💳 ACCOUNT STATEMENT</h2><table bordered compact><tr><th>OUTSTANDING DUE</th><td><b>${money(due)}</b></td></tr><tr><th>LEDGER ENTRIES</th><td>${ledger.length}</td></tr></table><table bordered compact><tr><th>TYPE</th><th>DEBIT</th><th>CREDIT</th><th>DATE</th></tr>${rows||'<tr><td colspan="4">No ledger entries.</td></tr>'}</table><tg-button-row><tg-button type="callback_data" data="rs:request" style="success">PAY / ADD ADVANCE</tg-button><tg-button type="callback_data" data="rs:menu" style="link">OPEN MENU</tg-button></tg-button-row>`);
+    const rid=String(ctx.from.id);statementQueries.delete(statementKey(ctx,rid));return showLiveStatement(ctx,rid);
   });
   bot.hears('🆘 SUPPORT',async ctx=>{
     const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.reply('For support, contact EH Gameshop Admin.');
@@ -975,7 +1018,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
       const html=`<h2>📊 MY PURCHASE REPORT</h2><h3>TODAY · ${todayKey}</h3>${quote('ORDERS',dailyTotal.orders)}${quote('PURCHASE AMOUNT',money(dailyTotal.sales))}${quote('RECEIVED',money(dailyTotal.received))}${quote('CURRENT TOTAL DUE',money(sandbox.isOwner(ctx.from.id)?sandbox.due(data,ctx.from.id):domain.dueForReseller(data,ctx.from.id)))}<h3>TODAY'S PRODUCT BREAKDOWN</h3>${dailyRows}<h3>THIS MONTH · ${monthKey}</h3>${quote('ORDERS',monthlyTotal.orders)}${quote('PURCHASE AMOUNT',money(monthlyTotal.sales))}${quote('RECEIVED',money(monthlyTotal.received))}<h3>MONTHLY PRODUCT BREAKDOWN</h3>${monthlyRows}<p align="right"><i>🕒 Last Updated: ${safe(formatDhakaReportStamp())}</i></p><p><tg-button type="callback_data" data="rs:orders" style="link">Purchase history ›</tg-button> · <tg-button type="callback_data" data="rs:menu" style="link">← Back</tg-button></p>`;
       return editResellerRich(ctx,html);
     }
-    if(action==='statement'){const r=data.resellers?.[String(ctx.from.id)];if(!r?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});const due=domain.dueForReseller(data,ctx.from.id),ledger=(data.ledger||[]).filter(x=>String(x.resellerId)===String(ctx.from.id)&&!x.isTest).slice().reverse().slice(0,12);const rows=ledger.map(x=>`<tr><td>${safe(x.type||'Entry')}</td><td>${money(x.debit||0)}</td><td>${money(x.credit||0)}</td><td>${safe(dateKey(x.createdAt||new Date()))}</td></tr>`).join('');return editResellerRich(ctx,`<a name="statement-top"></a><h2>💳 ACCOUNT STATEMENT</h2>${ledger.length>=6?'<p><a href="#statement-entries">Ledger entries ↓</a></p>':''}<table bordered compact><tr><th>OUTSTANDING DUE</th><td><b>${money(due)}</b></td></tr><tr><th>LEDGER ENTRIES</th><td>${ledger.length}</td></tr></table><a name="statement-entries"></a><table bordered compact><tr><th>TYPE</th><th>DEBIT</th><th>CREDIT</th><th>DATE</th></tr>${rows||'<tr><td colspan="4">No ledger entries.</td></tr>'}</table>${ledger.length>=6?'<p><a href="#statement-top">↑ Back to top</a> · <tg-button type="callback_data" data="rs:statement" style="link">↻ Refresh</tg-button></p>':''}<tg-button-row>${due>0?'<tg-button type="callback_data" data="rs:request" style="success">REQUEST DUE CLEARANCE</tg-button>':''}<tg-button type="callback_data" data="rs:menu" style="link">← MENU</tg-button></tg-button-row>`);}
+    if(action==='statement'){const rid=String(ctx.from.id);statementQueries.delete(statementKey(ctx,rid));return showLiveStatement(ctx,rid);}
     if(action==='support'){const r=data.resellers[String(ctx.from.id)];if(!r?.active)return ctx.reply('Active reseller access required.');flows.set(ctx.from.id,{mode:'ticket',step:'order'});return ctx.reply('🛟 SUPPORT TICKET\nযে Order ID নিয়ে সমস্যা, সেটি পাঠাও। Rich Message-এ সরাসরি free-text input নেওয়া যায় না, তাই এই উত্তরটি আলাদা Telegram message হিসেবে পাঠাতে হবে।');}
     if (action === 'list') {
       directoryModes.set(String(ctx.from.id),'recent');return editRichDirectory(ctx,resellerDirectoryHtml(0,'recent'),`RESELLER DIRECTORY\n${resellerRows().length} registered resellers. Rich Message view is unavailable.`);
