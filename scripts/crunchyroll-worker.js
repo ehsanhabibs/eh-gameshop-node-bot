@@ -464,30 +464,50 @@ function controller(page) {
     return 'form';
   }
 
-  async function selectUnlockedProfile(names) {
-    await guard();
-    if (await pinPrompt.count() || !await profilePicker.count()) return false;
-    for (const name of names) {
-      const label = text(name);
-      if (await label.count() !== 1) continue;
-      const locked = await label.evaluate(element => {
-        const tile = element.closest('button, a, [role="button"], [tabindex]') || element.parentElement;
-        if (!tile) return true;
-        const lock = '[aria-label*="locked" i], [aria-label*="profile pin" i], [title*="locked" i], [data-testid*="lock-icon" i]';
-        return tile.matches(lock) || Boolean(tile.querySelector(lock));
+  async function selectUnlockedProfile(names, {allowLivePicker=false, avoidProfiles=[], authorizeClick=()=>true}={}) {
+    const returnToPicker=async()=>{
+      await guard();
+      if(await pinPrompt.count()){
+        await page.goto(origin+'/discover',{waitUntil:'domcontentloaded',timeout:15000});
+        await profilePicker.waitFor({timeout:5000}).catch(()=>{});
+        await guard();
+      }
+      return !await pinPrompt.count()&&await profilePicker.count()===1;
+    };
+    if(!await returnToPicker())return false;
+    await dismissCookieNotice();
+    const visible=allowLivePicker?await page.locator('[data-t="profile-name"]').filter({visible:true}).allTextContents():[];
+    const excluded=new Set(avoidProfiles);
+    const candidates=[...new Set([...visible.map(n=>n.trim()),...names])].filter(n=>typeof n==='string'&&n&&n.length<=60&&!excluded.has(n)).slice(0,5);
+    for(const name of candidates){
+      if(!await returnToPicker())return false;
+      const label=text(name);
+      if(await label.count()!==1)continue;
+      const locked=await label.evaluate(element=>{
+        const tile=element.closest('[data-t="profile-button"], button, a, [role="button"], [tabindex]')||element.parentElement;
+        if(!tile)return true;
+        const lock='[aria-label*="locked" i], [aria-label*="profile pin" i], [title*="locked" i], [data-testid*="lock-icon" i]';
+        return tile.matches(lock)||Boolean(tile.querySelector(lock));
       });
-      if (locked) continue;
-      if (await pinPrompt.count()) return false;
-      await label.click({ timeout: 4000 }).catch(() => {});
-      for (let i = 0; i < 20; i++) {
-        if (await pinPrompt.count()) return false;
-        if (!await profilePicker.count()) {
+      if(locked)continue;
+      if(!authorizeClick())break;
+      console.log('CR_PROFILE_STEP_OPEN_ENTRY_ATTEMPT');
+      try{await label.click({timeout:4000});}
+      catch(error){if(error.name!=='TimeoutError')throw error;continue;}
+      for(let i=0;i<20;i++){
+        await guard();
+        if(await pinPrompt.count()){
+          console.log('CR_OPEN_ENTRY_PIN_REQUIRED_SKIP');
+          if(!await returnToPicker())return false;
+          break;
+        }
+        if(!await profilePicker.count()){
           await delay(500);
-          return !await profileGate.count();
+          if(!await profileGate.count())return true;
         }
         await delay(200);
       }
-      return false;
+      if(!await returnToPicker())return false;
     }
     return false;
   }
@@ -1752,6 +1772,7 @@ async function run() {
     let recoverySelectionChecked = false;
     let primaryExpiryAttempted = false;
     let livePrimaryAttempted=false;
+    let openEntryAttempted=false;
     let expiredPrimaryOwnsGate = false;
     let pinResult;
     for (;;) {
@@ -1795,6 +1816,19 @@ async function run() {
           // this worker began with an older standalone login request.
           console.log('CR_PIN_STEP_TARGET_ENTRY');
           return null;
+        }
+        // Prefer open profiles for account identity verification.
+        // Explicit PIN-entry jobs above retain priority; never submit a PIN in this pass.
+        if(!signIn&&autoSelect&&expectedEmail&&!openEntryAttempted){
+          openEntryAttempted=true;
+          const options=await post('profile-options',{});
+          const excluded=[...new Set([avoidProfile,...(options.avoidProfiles||[]),...(options.pinned||[])])];
+          const selected=await session.selectUnlockedProfile(options.names||[],{
+            allowLivePicker:true,avoidProfiles:excluded,
+            authorizeClick:()=>!recovery.pending||recovery.allowUnlocked()
+          });
+          if(selected){console.log('CR_PROFILE_STEP_OPEN_ENTRY_SELECTED');continue;}
+          console.log('CR_PROFILE_STEP_OPEN_ENTRY_UNAVAILABLE');
         }
         if (!signIn && autoSelect && pinBridge && !primaryExpiryAttempted && waitForUser && !Number.isFinite(loginDeadline)) {
           const notice = await session.resubscribeNotice();
@@ -1859,10 +1893,10 @@ async function run() {
             // A scoped worker may use a live unlocked profile when stock names differ.
             // No PIN guess, reset or password-based unlock is attempted.
             let usedUnlocked=false;
-            const liveResult=await session.selectRecoveryProfile({...options,pinned:[],avoidProfiles:[...excluded,...(options.pinned||[])],allowLivePicker:Boolean(expectedEmail)},async()=>[],isPinned=>{if(isPinned||usedUnlocked)return false;usedUnlocked=true;return true;});
+            const liveResult=openEntryAttempted?'unmatched':await session.selectRecoveryProfile({...options,pinned:[],avoidProfiles:[...excluded,...(options.pinned||[])],allowLivePicker:Boolean(expectedEmail)},async()=>[],isPinned=>{if(isPinned||usedUnlocked)return false;usedUnlocked=true;return true;});
             if(liveResult==='selected')continue;
             console.log('CR_PROFILE_STEP_STOCK_MATCH');
-            if (Array.isArray(options.names) && await session.selectUnlockedProfile(options.names)) {console.log('CR_PROFILE_STEP_UNLOCKED_SELECTED');continue;}
+            if (!openEntryAttempted && Array.isArray(options.names) && await session.selectUnlockedProfile(options.names,{avoidProfiles:[...excluded,...(options.pinned||[])]})) {console.log('CR_PROFILE_STEP_UNLOCKED_SELECTED');continue;}
             if (pinBridge && Array.isArray(options.pinned) && Array.isArray(options.roster)) {
               try {
                 pinResult = await session.selectPinnedProfile({ ...options,
