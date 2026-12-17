@@ -667,7 +667,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   bot.command('order', ctx => ctx.chat?.type === 'private' ? openResellerOrder(ctx) :
     ctx.reply('Open a private chat with EH Gameshop and send /order.'));
   // Shared layouts for both reply keyboard and rich-menu actions.
-  const resellerReportFooter=()=>'<table compact><tr><td align="center" valign="middle"><sup>🖥️ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT</sup></td></tr></table>';
+  const resellerReportFooter=()=>'<table compact><tr><td align="center" valign="middle"><sup>모 ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH360BOT</sup></td></tr></table>';
   const resellerReportSmall=v=>'<sup>'+safe(v)+'</sup>';
   const reportDate=day=>/^\d{4}-\d{2}-\d{2}$/.test(day)?new Intl.DateTimeFormat('en-GB',{timeZone:TZ,day:'2-digit',month:'short',year:'numeric'}).format(new Date(day+'T12:00:00+06:00')):'Date unavailable';
   const reportTime=at=>Number.isFinite(new Date(at||'').getTime())?'<sup><tg-time unix="'+Math.floor(new Date(at).getTime()/1000)+'" format="t">'+safe(new Intl.DateTimeFormat('en-US',{timeZone:TZ,hour:'2-digit',minute:'2-digit',hour12:true}).format(new Date(at)))+'</tg-time></sup>':'';
