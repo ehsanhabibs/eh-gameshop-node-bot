@@ -840,7 +840,11 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     let progress=null;
     try{
       // UI only: the actual payment service remains authoritative.
-      try{progress=await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,...(ctx.message?.message_thread_id?{message_thread_id:ctx.message.message_thread_id}:{}),rich_message:{html:'<table bordered compact><tr><td align="center">⌕ Searching payment receipt…</td></tr></table>'}});}catch{}
+      try{
+        const chat_id=ctx.chat.id,thread=ctx.message?.message_thread_id?{message_thread_id:ctx.message.message_thread_id}:{};
+        const ok=await ctx.telegram.callApi('sendRichMessageDraft',{chat_id,...thread,draft_id:require('node:crypto').randomInt(1,2147483647),rich_message:{blocks:[{type:'thinking',text:'⌕ Searching payment receipt…'}]}});
+        if(ok!==true)throw Error('Native draft unavailable');
+      }catch{try{progress=await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,...(ctx.message?.message_thread_id?{message_thread_id:ctx.message.message_thread_id}:{}),rich_message:{html:'<p>⌕ Searching payment receipt…</p>'}});}catch{}}
       const result=await submitDuePayment({resellerId:owner,transactionOnly:true,transactionId:input,source:'telegram'});
       flows.delete(ctx.from.id);
       if(result.item.status==='Confirmed'&&(result.item.telegramMessages||[]).some(ref=>ref.kind==='reseller_due_confirmed'||ref.kind==='reseller_due_status'))return;
