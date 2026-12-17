@@ -15,6 +15,8 @@ const topup=require("./lib/topup-catalog");
 const domain = require("./lib/domain");
 const { syncTrackedMessages } = require("./lib/telegram-message-sync");
 const { editRichMessageOrSend } = require("./lib/rich-message-navigation");
+const recovery = require('./lib/sms-recovery');
+let smsHistory;
 const smsActivity = require("./lib/sms-activity");
 const reports = require("./lib/reports");
 const resellerFinance=require("./lib/reseller-finance");
@@ -91,8 +93,11 @@ function saveData({ strict = false } = {}) {
   const write = mongoWriteChain.then(() => mongoCollection.updateOne(
     { _id: "main" },
     { $set: { payload: snapshot, updatedAt: new Date() } },
-    { upsert: true }
-  ));
+    { upsert: true, ...(strict ? {writeConcern:{w:'majority'}} : {}) }
+  )).then(result => {
+    if (strict && !result.acknowledged) throw Error('MongoDB did not acknowledge write');
+    return result;
+  });
   mongoWriteChain = write.catch(error => { console.error("MongoDB save failed:", error.message); });
   return strict ? write : mongoWriteChain;
 }
@@ -110,6 +115,8 @@ async function connectMongoAndLoad() {
   await mongoClient.connect();
   const db = mongoClient.db(process.env.MONGODB_DB || "eh_gameshop_fresh");
   mongoCollection = db.collection("app_state");
+  smsHistory = db.collection('sms_history');
+  await recovery.loadArchive(data, smsHistory);
   const stored = await mongoCollection.findOne({ _id: "main" });
   if (stored?.payload && typeof stored.payload === "object" && !Array.isArray(stored.payload)) {
     // Preserve the stocks array reference used by the inventory and reseller modules.
@@ -1360,7 +1367,7 @@ function webhookTokenMatches(req){
  const supplied=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'').trim();
  const a=Buffer.from(supplied),b=Buffer.from(expected);return a.length===b.length&&crypto.timingSafeEqual(a,b);
 }
-function smsManualReviewHtml(event){return `<h2>📩 SMS ACTIVITY · MANUAL REVIEW</h2><table bordered compact><tr><th>EVENT</th><td><code>${esc(event.id)}</code></td></tr><tr><th>SOURCE</th><td>${esc(event.from||'Unknown')}</td></tr><tr><th>TRANSACTION ID</th><td><code>${esc(event.transactionId||'Not detected')}</code></td></tr><tr><th>AMOUNT</th><td>${event.amountMinor===null?'Not detected':`৳${(event.amountMinor/100).toFixed(2)}`}</td></tr><tr><th>REASON</th><td>${esc(event.reason||'Needs Admin review')}</td></tr><tr><th>SMS TEXT</th><td>${esc(event.text||'').slice(0,1400)}</td></tr><tr><th>STATUS</th><td><b>${esc(event.status)}</b></td></tr></table>`;}
+function smsManualReviewHtml(event){return `<h2>📩 SMS ACTIVITY · MANUAL REVIEW</h2><table bordered compact><tr><th>EVENT</th><td><code>${esc(event.id)}</code></td></tr><tr><th>SOURCE</th><td>${esc(event.from||'Unknown')}</td></tr><tr><th>TRANSACTION ID</th><td><code>${esc(event.transactionId||'Not detected')}</code></td></tr><tr><th>AMOUNT</th><td>${event.amountMinor===null?'Not detected':`৳${(event.amountMinor/100).toFixed(2)}`}</td></tr><tr><th>REASON</th><td>${esc(event.reason||'Needs Admin review')}</td></tr><tr><th>STATUS</th><td><b>${esc(event.status)}</b></td></tr></table>`;}
 async function notifySmsManualReview(event){
  event.telegramMessages||=[];
  for(const adminId of ADMIN_IDS)try{const sent=await adminTopics.telegram('payments',bot.telegram).callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:smsManualReviewHtml(event)}});domain.trackTelegramMessage(event,{chatId:sent.chat.id,messageId:sent.message_id,kind:'sms_manual_review'});}catch(e){console.error('SMS Activity Admin Review notification failed:',e.message);}
@@ -1389,8 +1396,9 @@ app.post('/webhook/sms-activity/test',(req,res)=>{
 async function acknowledgeManualReview(event,res){
  try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,stored:false,error:'Payment persistence unavailable; retry'});}
  // A retry is not required after durable storage, even if Telegram is unavailable.
+ res.status(202).json({ok:true,stored:true,action:'manual_review',eventId:event.id,reason:event.reason});
  try{await notifySmsManualReview(event);}catch{console.warn('SMS manual review notification failed',event.id);}
- return res.status(202).json({ok:true,stored:true,action:'manual_review',eventId:event.id,reason:event.reason});
+ return res;
 }
 function reconcileDeferredCustomerPayment(order){
  const event=smsActivity.findDeferredCustomerReceipt(data,order,{sender:process.env.BKASH_SMS_SENDER||''});
@@ -1408,17 +1416,60 @@ async function submitSharedDuePayment(input){
  }catch(e){console.warn('Due payment notification failed',result.item.id,e.message);}
  return {...result,due:domain.dueForReseller(data,result.item.resellerId)};
 }
+app.post('/webhook/sms-activity/heartbeat',async(req,res)=>{
+ if(!webhookTokenMatches(req))return res.sendStatus(401);
+ const beat=recovery.heartbeat(req.body);
+ if(!beat)return res.sendStatus(400);
+ Object.assign(data.smsBridge ||= {},beat);
+ try{await saveData({strict:true});return res.json({ok:true,stored:true});}
+ catch{return res.status(503).json({ok:false,stored:false});}
+});
+
+function startSmsMaintenance(){
+ const started=Date.now();
+ let busy=false;
+ async function tick(){
+  if(busy)return;
+  busy=true;
+  try{
+   if(process.env.SMS_BRIDGE_MONITOR==='true'||data.smsBridge){
+    const health=data.smsBridge ||= {lastSeen:started,state:'ok',pending:0};
+    const before=health.alert;
+    await recovery.monitor(health,async message=>{
+     if(!ADMIN_IDS.size)throw Error('Missing SMS alert recipient');
+     await Promise.all([...ADMIN_IDS].map(id=>adminTopics.telegram('payments',bot.telegram).sendMessage(Number(id),message)));
+    });
+    if(before!==health.alert)await saveData({strict:true});
+   }
+  }catch{console.error('SMS bridge alert unavailable; will retry');}
+  try{await recovery.archive(data,smsHistory,saveData);}
+  catch{console.error('SMS archive unavailable; will retry');}
+  finally{busy=false;}
+ }
+ void tick();
+ setInterval(tick,5*60000).unref();
+}
 app.post('/webhook/sms-activity',express.text({type:'text/plain',limit:'8kb'}),async(req,res)=>{
  if(!process.env.SMS_WEBHOOK_SECRET)return res.status(503).json({ok:false,error:'SMS webhook secret is not configured'});
  if(!webhookTokenMatches(req))return res.status(401).json({ok:false,error:'Unauthorized'});
  let payload;try{payload=smsActivity.decodeSmsPayload(req.body||{});}catch(e){return res.status(400).json({ok:false,stored:false,error:e.message});}if(typeof payload.text!=='string'||typeof payload.from!=='string')return res.status(400).json({ok:false,stored:false,error:'Expected JSON fields: from and text, or plain SMS envelope'});
  if(payload.testMode===true||payload.text.trimStart().startsWith('[SANDBOX]'))return res.status(400).json({ok:false,error:'Sandbox payload cannot enter live payment processing'});
- const result=smsActivity.classifySms(data,payload,{sender:process.env.BKASH_SMS_SENDER||''});
+ const classified=smsActivity.classifySms(data,payload,{sender:process.env.BKASH_SMS_SENDER||''});
+ if('receiptId' in payload){
+  if(!recovery.validReceipt(payload,classified.parsed))return res.status(400).json({ok:false,stored:false});
+  payload=recovery.original(payload);
+  res.set('X-Receipt-Id',payload.receiptId);
+ }
+ if(!classified.parsed.received || classified.parsed.outgoing || classified.parsed.sensitive){
+  return res.status(202).json({ok:true,stored:false,action:'ignored_source'});
+ }
+ const result=recovery.checkRecovery(data,payload,classified);
  if(result.action==='duplicate_payload'){try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,stored:true,action:'duplicate_payload'});}
  if(result.action==='ignored_source')return res.status(202).json({ok:true,stored:false,action:'ignored_source'});
  const parsed=result.parsed;const event={id:`SMS-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,fingerprint:result.fingerprint,paymentMethod:parsed.paymentMethod,from:parsed.source,text:String(parsed.text||'').slice(0,2000),sentStamp:parsed.sentStamp,receivedStamp:parsed.receivedStamp,sim:parsed.sim,transactionId:parsed.transactionId,amountMinor:parsed.amountMinor,payerPhone:parsed.payerPhone,status:'Manual Review',reason:result.reason||null,receivedAt:new Date().toISOString(),targetType:result.targetType||null,targetId:result.targetId||null,telegramMessages:[]};
  event.waitingForSubmission=result.action==='manual_review'&&result.reason==='No pending customer order or reseller due request matched this Transaction ID';
- data.smsActivityEvents||=[];data.smsActivityEvents.push(event);if(data.smsActivityEvents.length>500)data.smsActivityEvents.splice(0,data.smsActivityEvents.length-500);
+ if(payload.receiptId)Object.assign(event,recovery.original(payload));
+ data.smsActivityEvents||=[];data.smsActivityEvents.push(event);
  if(result.action==='duplicate_transaction'){event.status='Duplicate';event.reason=result.reason||'Transaction ID already processed';try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,stored:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,stored:true,action:'duplicate_transaction',eventId:event.id});}
  if(result.action==='auto_verify'){
   let order=null,request=null;
@@ -1430,13 +1481,13 @@ app.post('/webhook/sms-activity',express.text({type:'text/plain',limit:'8kb'}),a
   }catch(e){event.status='Manual Review';event.reason=e.message;return acknowledgeManualReview(event,res);}
   // Persist the financial decision before any notifications. Notification failure never reverses it.
   try{await saveData({strict:true});}catch(e){console.error('SMS payment persistence failed',event.id);return res.status(503).json({ok:false,error:'Payment persistence failed; retry the same request',eventId:event.id});}
-  
+  res.status(200).json({ok:true,stored:true,action:'auto_verified',eventId:event.id,linkedType:event.linkedType,linkedId:event.linkedId});
   try{
    if(order){await ensureOrderStatusMessage(order,order.customerId||order.resellerId);await notifyAdminPaymentReview(order);await syncOrderTelegramMessages(order);kickCustomerDelivery(order);}
    if(request){await sendDueClearanceMessages(request);await syncDueClearanceMessages(request);}
    await saveData();
   }catch(e){console.error('SMS payment notification failed',event.id);}
-  return res.status(200).json({ok:true,stored:true,action:'auto_verified',eventId:event.id,linkedType:event.linkedType,linkedId:event.linkedId});
+  return res;
  }
  return acknowledgeManualReview(event,res);
 });
@@ -2247,6 +2298,7 @@ async function startApplication() {
   } catch(e) { console.error('Legacy restock verification failed:',e.message); }
   await youtubeFamilyInvites.initialize().catch(() => console.error('YOUTUBE_FAMILY_MANAGER_NOT_SAVED'));
   if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
+  startSmsMaintenance();
   app.listen(PORT, "0.0.0.0", () => console.log(`EH Gameshop API listening on ${PORT}`));
   void runTelegramPolling(bot,{
     isStopping:()=>telegramStopping,

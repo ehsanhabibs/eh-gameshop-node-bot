@@ -1,0 +1,23 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+    namespace 'shop.eh.bridge'
+    compileSdk 35
+    testOptions { unitTests.includeAndroidResources = true }
+    defaultConfig {
+        applicationId 'shop.eh.bridge'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    implementation 'androidx.work:work-runtime:2.10.0'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'androidx.work:work-testing:2.10.0'
+    testImplementation 'junit:junit:4.13.2'
+}

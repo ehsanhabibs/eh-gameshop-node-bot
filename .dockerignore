@@ -15,3 +15,6 @@ __pycache__/
 coverage/
 *.log
 *.zip
+
+# Built separately from the server image
+sms-bridge/
