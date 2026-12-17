@@ -49,20 +49,21 @@ public class Sync extends Worker {
             boolean online=getTags().contains("online");
             try(Outbox queue=new Outbox(context)) {
                 String state="ok";
+                int formatMask=0;
                 if(context.checkSelfPermission(Manifest.permission.READ_SMS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)state="permission_denied";
-                else try { queue.scan(context); } catch(RuntimeException failure) { state="scan_failed"; }
+                else try { formatMask=queue.scan(context); } catch(RuntimeException failure) { state="scan_failed"; }
                 if(!online) {
                     watch(wm,ExistingWorkPolicy.KEEP);
                     upload("upload",ExistingWorkPolicy.KEEP);
                     return Result.success();
                 }
                 if(state.equals("ok") && queue.count()>0 &&
-                    !post(new JSONObject().put("state",state).put("pending",queue.count()),null))return later();
+                    !post(new JSONObject().put("state",state).put("formatMask",formatMask).put("pending",queue.count()),null))return later();
                 if(state.equals("ok") && !queue.drain(r->!isStopped() && post(new JSONObject()
                     .put("receiptId",r.id).put("from",r.from).put("text",r.text)
                     .put("receivedStamp",r.received).put("sentStamp",r.sent),r.id)))state="send_failed";
                 int pending=queue.count();
-                boolean sent=post(new JSONObject().put("state",state).put("pending",pending),null);
+                boolean sent=post(new JSONObject().put("state",state).put("formatMask",formatMask).put("pending",pending),null);
                 if(!sent || !state.equals("ok"))return later();
                 if(pending>0)upload("upload",ExistingWorkPolicy.APPEND_OR_REPLACE);
                 return Result.success();

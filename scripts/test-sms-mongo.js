@@ -56,7 +56,7 @@ test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive
   const receipts=[
     ['bKash','You have received Tk 45.00. TrxID TEST001.','TEST001'],
     ['NAGAD','Money Received.\nAmount: Tk 310.00\nSender: 01700000000\nTxnID: TEST002','TEST002'],
-    ['16216','Tk2,150.00 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:17-DEC-26 05:10:00 pm.','1234567890']
+    ['16216','Tk2,150.00 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:17-DEC-26 05:10:00 pm. App https://example.test/download','1234567890']
   ];
   const pending=receipts.map(([, ,transactionId],i)=>({
     id:'D'+i,status:'Pending',transactionOnly:true,resellerId:'R'+i,transactionId,
@@ -79,6 +79,10 @@ test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive
   const read=async()=> (await db.collection('app_state').findOne({_id:'main'})).payload;
   const stored=await read();
   assert.equal(stored.smsBridge.state,'ok');
+  const rocket=stored.smsActivityEvents.find(event=>event.paymentMethod==='Rocket');
+  assert.equal(rocket.text,messages[2].text);
+  assert.equal(rocket.receiptId,messages[2].receiptId);
+  assert.equal(rocket.amountMinor,215000);
   assert.deepEqual(stored.ledger.map(row=>row.credit).sort((a,b)=>a-b),[45,310,2150]);
   data.smsActivityEvents.push(...Array.from({length:501},(_,i)=>({id:'M'+i,status:'Manual Review'})));
   await api.archive();

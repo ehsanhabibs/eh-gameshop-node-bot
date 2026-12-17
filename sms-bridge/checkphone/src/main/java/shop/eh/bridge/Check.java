@@ -35,7 +35,7 @@ public final class Check extends Activity {
         panel.setPadding(dp(24),dp(48),dp(24),dp(44));
         scroll.addView(panel);
         setContentView(scroll);
-        label(panel,"EH GAMESHOP    /    SMS CHECK  2",14).setTypeface(Typeface.DEFAULT_BOLD);
+        label(panel,"EH GAMESHOP    /    SMS CHECK  2.1",14).setTypeface(Typeface.DEFAULT_BOLD);
         label(panel,"Rocket রসিদ পরীক্ষা",26).setTypeface(Typeface.DEFAULT_BOLD);
         label(panel,"তিন সেবার গত ৭ দিনের রসিদ গুনবে। Rocket যাচাইয়ের জন্য 16216, +8816216, 8816216, Rocket ও DBBL থেকে আসা ৩০ দিনের বার্তা ফোনেই পরীক্ষা করবে।",17);
         label(panel,"ইন্টারনেটের অনুমতি নেই। কোনো SMS রাখা বা পাঠানো হবে না। পেমেন্টে কোনো পরিবর্তন হবে না।",16);

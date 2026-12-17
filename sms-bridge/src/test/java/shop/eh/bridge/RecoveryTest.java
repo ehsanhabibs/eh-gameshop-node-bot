@@ -44,11 +44,41 @@ public class RecoveryTest {
         assertNull(Receipt.read("16216",variant.replace("received from","sent to"),1,0));
     }
 
+    @Test public void rocketFooterIsInertAndOriginalBodyIsPreserved() {
+        String suffix=" App https://example.test/download";
+        String full=ROCKET+"\n"+suffix;
+        Receipt receipt=Receipt.read("16216",full,1700000000000L,0);
+        assertNotNull(receipt);
+        assertEquals(full,receipt.text);
+        assertNotEquals(Receipt.read("16216",ROCKET,1700000000000L,0).id,receipt.id);
+        assertNull(Receipt.read("Rocket",full,1,0));
+        assertNull(Receipt.read("16216",ROCKET.split(" Date:")[0]+suffix,1,0));
+        assertNull(Receipt.read("16216",ROCKET.replace("1234567890","missing")+suffix,1,0));
+        assertNull(Receipt.read("16216",ROCKET.replace("received from","sent to")+suffix,1,0));
+        for(String addition:new String[]{" OTP 123456"," Verification Code 234"," P.I.N. 1234",
+            "?id=1234","#private","/another","22"," call me"," TxnId:1234567891"," অচেনা কথা"})
+            assertNull(Receipt.read("16216",full+addition,1,0));
+        assertNull(Receipt.read("16216",ROCKET+" App https://name@example.test/download",1,0));
+        assertNull(Receipt.read("16216",ROCKET+" App https://example.test/otp",1,0));
+        assertNull(Receipt.read("16216",ROCKET+" arbitrary private message",1,0));
+    }
+
+    @Test public void unknownFormatsOnlyReportProviderFlags() {
+        assertEquals(0,Receipt.unmatchedProvider("friend",ROCKET));
+        assertEquals(0,Receipt.unmatchedProvider("16216",ROCKET+" OTP:1234"));
+        assertEquals(0,Receipt.unmatchedProvider("16216","Balance Tk 300. TxnId:123456"));
+        assertEquals(1,Receipt.unmatchedProvider("bKash",BKASH+" unknown"));
+        assertEquals(2,Receipt.unmatchedProvider("Nagad",NAGAD+" unknown"));
+        assertEquals(4,Receipt.unmatchedProvider("16216",ROCKET+" unknown"));
+    }
+
     @Test public void missedTriggerOfflineRestartLostAckReplay() {
         MatrixCursor inbox=new MatrixCursor(new String[]{"address","body","date","date_sent"});
         long now=System.currentTimeMillis();
         inbox.addRow(new Object[]{"16216",ROCKET,now,now-1});
         inbox.addRow(new Object[]{"bKash","OTP: 1234",now,now});
+        inbox.addRow(new Object[]{"16216",ROCKET+" unmatched",now,now});
+        inbox.addRow(new Object[]{"Nagad",NAGAD+" unmatched",now,now});
         Shadows.shadowOf(app.getContentResolver()).setCursor(Sms.Inbox.CONTENT_URI,new org.robolectric.fakes.BaseCursor() {
             public boolean moveToNext(){return inbox.moveToNext();}
             public String getString(int i){return inbox.getString(i);}
@@ -56,7 +86,7 @@ public class RecoveryTest {
             public void close(){inbox.close();}
         });
         try(Outbox q=new Outbox(app)) {
-            q.scan(app);
+            assertEquals(6,q.scan(app));
             assertEquals(1,q.count());
             assertFalse(q.drain(r->{throw new IOException("offline");}));
         }

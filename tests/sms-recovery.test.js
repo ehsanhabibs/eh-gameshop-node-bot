@@ -147,3 +147,23 @@ test('legacy overlap preserves the original SMS, rejects unrelated messages and 
   assert.equal(data.smsActivityEvents[0].receivedStamp,stamp);
   assert.equal(due.knownReceipt(data,'1234567890'),false);
 });
+
+test('unrecognized templates alert only by provider without forwarding SMS or blocking healthy uploads', async()=>{
+  for (const mask of [-1,8,1.2,'4'])assert.equal(recovery.heartbeat({state:'ok',pending:0,formatMask:mask}),null);
+  const health=recovery.heartbeat({state:'ok',pending:0,formatMask:4,text:'secret'},0);
+  assert.deepEqual(health,{state:'ok',pending:0,formatMask:4,lastSeen:0});
+  const messages=[];
+  const send=async text=>messages.push(text);
+  await recovery.monitor(health,send,10);
+  Object.assign(health,recovery.heartbeat({state:'ok',pending:0,formatMask:4},7200000));
+  await recovery.monitor(health,send,7200000);
+  assert.equal(messages.length,1);
+  assert.match(messages[0],/unrecognized receipt format for Rocket/);
+  assert.doesNotMatch(messages[0],/secret|Nagad|bKash/);
+  Object.assign(health,recovery.heartbeat({state:'ok',pending:0,formatMask:3},7200010));
+  await recovery.monitor(health,send,7200010);
+  assert.match(messages[1],/bKash, Nagad/);
+  Object.assign(health,recovery.heartbeat({state:'ok',pending:0},7200020));
+  await recovery.monitor(health,send,7200020);
+  assert.equal(health.alert,undefined);
+});

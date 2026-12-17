@@ -15,7 +15,8 @@ final class RocketReport {
         "^tk\\.?\\s*2,?150(?:\\.00?)?\\s+received\\s+from\\s+a/c",Pattern.CASE_INSENSITIVE);
     private static final Pattern PRIVATE=Pattern.compile("otp|pin|password|passcode|verification|onetime|securitycode",Pattern.CASE_INSENSITIVE);
     private final long since;
-    private int trusted, alternate, incoming, older;
+    private int trusted, alternate, incoming, older, verifiedFormat, olderMatched;
+    private boolean extraText;
     private boolean incident, accepted, outside, otherSender;
     private String format;
 
@@ -40,14 +41,22 @@ final class RocketReport {
         if(!INCOMING.matcher(line).find())return;
         if(received>=since)incoming++; else older++;
         boolean matches=Receipt.read(sender,body,received,sent)!=null;
+        if(matches){
+            if(received>=since)verifiedFormat++; else olderMatched++;
+        }
         boolean target=INCIDENT.matcher(line).find();
         if(target && !incident){
             incident=true;
             outside=received<since;
             otherSender=!allowed;
             accepted=matches;
-        }
-        if(!matches && (format==null || target))format=shape(line);
+            // Diagnose the timestamp boundary only. Never enqueue a shortened body.
+            java.util.regex.Matcher end=Pattern.compile("(?i)\\b(?:am|pm)\\. ").matcher(line);
+            if(!matches && end.find()){
+                extraText=Receipt.read(sender,line.substring(0,end.end()-1),received,sent)!=null;
+            }
+            if(!matches)format=shape(line);
+        } else if(!matches && format==null)format=shape(line);
     }
 
     // Output only fixed tokens, no copied text, digits, names or free-form reference.
@@ -68,12 +77,12 @@ final class RocketReport {
 
     String report(){
         String status=!incident?"৩০ দিনে পাওয়া যায়নি":outside?"৭ দিনের বাইরে":
-            otherSender?"অন্য প্রেরক":accepted?"শনাক্ত হয়েছে":"ফরম্যাট মেলেনি";
+            otherSender?"অন্য প্রেরক":accepted?"শনাক্ত হয়েছে":extraText?"ফরম্যাট মেলেনি (সময়ের পরের অংশ)":"ফরম্যাট মেলেনি";
         return "৳২,১৫০ Rocket • "+status+
             "\n\n৭ দিনে 16216 থেকে সব SMS  "+trusted+
             "\nঅন্যান্য লেবেল থেকে সব SMS  "+alternate+
-            "\n৭ দিনে টাকা আসার ধরন মিলেছে  "+incoming+
-            "\n৮–৩০ দিনে একই ধরন  "+older+
+            "\n৭ দিনে সম্ভাব্য রসিদ  "+incoming+"   •   শনাক্ত  "+verifiedFormat+
+            "\n৮–৩০ দিনে সম্ভাব্য রসিদ  "+older+"   •   শনাক্ত  "+olderMatched+
             (format==null?"":"\n\nঅমিলের নমুনা (সংখ্যা ও অচেনা শব্দ বাদ)\n"+format);
     }
 }

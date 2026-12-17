@@ -15,10 +15,11 @@ final class Outbox extends SQLiteOpenHelper {
         throw new IllegalStateException("Migration required");
     }
 
-    void scan(Context context) {
+    int scan(Context context) {
         long now=System.currentTimeMillis();
-        Inbox.scan(context,Math.min(now,Setup.config(context).getLong("lastScan",now)),this::put);
+        int formatMask=Inbox.scan(context,Math.min(now,Setup.config(context).getLong("lastScan",now)),this::put);
         Setup.config(context).edit().putLong("lastScan",now).apply();
+        return formatMask;
     }
 
     void put(Receipt r) {
