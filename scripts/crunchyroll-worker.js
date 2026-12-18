@@ -1140,12 +1140,20 @@ function controller(page) {
       return await count(visible) ? visible : card.locator('input[type="checkbox"]');
     };
     const pinToggle=async reason=>{
-      const toggleControl=await toggle();
+      let toggleControl=await toggle();
+      // Re-resolve the selector after the settings UI hydrates; do not freeze
+      // the fallback locator while the actual named switch is still loading.
+      for(let i=0;i<24;i++){
+        if(await count(toggleControl)===1)break;
+        await delay(250);
+        toggleControl=await toggle();
+      }
       try{
         await at(reason,()=>toggleControl.first().waitFor({state:'attached',timeout:12000}));
         stopUnless(await count(toggleControl)===1,reason);
       }catch(error){
-        console.log('CR_PIN_TOGGLE_DIAGNOSTIC',JSON.stringify(await page.locator('[role="switch"],[role="checkbox"],input[type="checkbox"],button[aria-checked]').evaluateAll(nodes=>nodes.slice(0,20).map(el=>({tag:el.tagName,role:el.getAttribute('role'),type:el.getAttribute('type'),checked:el.getAttribute('aria-checked')??(el instanceof HTMLInputElement?String(el.checked):null),visible:!!el.getClientRects().length,disabled:el.matches(':disabled,[aria-disabled="true"]')}))).catch(()=>[])));
+        const counts=await page.locator('[role="switch"],[role="checkbox"],input[type="checkbox"],button[aria-checked]').evaluateAll(nodes=>({total:nodes.length,visible:nodes.filter(el=>!!el.getClientRects().length).length,native:nodes.filter(el=>el instanceof HTMLInputElement).length})).catch(()=>null);
+        step(counts?'TOGGLE_COUNTS_'+counts.total+'_'+counts.visible+'_'+counts.native:'TOGGLE_COUNTS_UNAVAILABLE');
         throw error;
       }
       return toggleControl;
@@ -1171,7 +1179,7 @@ function controller(page) {
         }
       }
       try{return await click(input,reason);}
-      catch(error){console.log('CR_PIN_TOGGLE_CLICK_FAILED',await count(input));throw error;}
+      catch(error){step('TOGGLE_CLICK_FAILED');throw error;}
     };
     const openPicker=async()=>{
       await checkOrigin();
@@ -1255,7 +1263,7 @@ function controller(page) {
           if(await count(link)===1){
             await click(link,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
             await pinSettings();
-            console.log('CR_PIN_SETTINGS_VIA_MENU');
+            step('SETTINGS_VIA_MENU');
             return;
           }
         }
@@ -1263,7 +1271,7 @@ function controller(page) {
       // Keep the established fallback only when the menu path was unavailable.
       if(new URL(page.url()).pathname!=='/account/pin')await open('/account/pin');
       await pinSettings();
-      console.log('CR_PIN_SETTINGS_VIA_FALLBACK');
+      step('SETTINGS_VIA_FALLBACK');
     };
     const verifyRemoval=async()=>{
       await pinSettings();
