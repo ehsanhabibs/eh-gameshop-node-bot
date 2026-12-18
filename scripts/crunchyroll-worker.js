@@ -1141,8 +1141,13 @@ function controller(page) {
     };
     const pinToggle=async reason=>{
       const toggleControl=await toggle();
-      await at(reason,()=>toggleControl.first().waitFor({state:'attached',timeout:12000}));
-      stopUnless(await count(toggleControl)===1,reason);
+      try{
+        await at(reason,()=>toggleControl.first().waitFor({state:'attached',timeout:12000}));
+        stopUnless(await count(toggleControl)===1,reason);
+      }catch(error){
+        console.log('CR_PIN_TOGGLE_DIAGNOSTIC',JSON.stringify(await page.locator('[role="switch"],[role="checkbox"],input[type="checkbox"],button[aria-checked]').evaluateAll(nodes=>nodes.slice(0,20).map(el=>({tag:el.tagName,role:el.getAttribute('role'),type:el.getAttribute('type'),checked:el.getAttribute('aria-checked')??(el instanceof HTMLInputElement?String(el.checked):null),visible:!!el.getClientRects().length,disabled:el.matches(':disabled,[aria-disabled="true"]')}))).catch(()=>[])));
+        throw error;
+      }
       return toggleControl;
     };
     const toggleState=async()=>{
@@ -1165,7 +1170,8 @@ function controller(page) {
           return click(label,reason);
         }
       }
-      return click(input,reason);
+      try{return await click(input,reason);}
+      catch(error){console.log('CR_PIN_TOGGLE_CLICK_FAILED',await count(input));throw error;}
     };
     const openPicker=async()=>{
       await checkOrigin();
@@ -1246,12 +1252,18 @@ function controller(page) {
           await click(settings,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
           const link=page.getByRole('link',{name:/^profile pin$/i}).filter({visible:true});
           await link.first().waitFor({timeout:1500}).catch(()=>{});
-          if(await count(link)===1)await click(link,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
+          if(await count(link)===1){
+            await click(link,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
+            await pinSettings();
+            console.log('CR_PIN_SETTINGS_VIA_MENU');
+            return;
+          }
         }
       }
-      // The normal settings URL also works in layouts with no account menu.
-      await open('/account/pin');
+      // Keep the established fallback only when the menu path was unavailable.
+      if(new URL(page.url()).pathname!=='/account/pin')await open('/account/pin');
       await pinSettings();
+      console.log('CR_PIN_SETTINGS_VIA_FALLBACK');
     };
     const verifyRemoval=async()=>{
       await pinSettings();
