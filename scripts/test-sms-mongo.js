@@ -56,7 +56,9 @@ test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive
   const receipts=[
     ['bKash','You have received Tk 45.00. TrxID TEST001.','TEST001'],
     ['NAGAD','Money Received.\nAmount: Tk 310.00\nSender: 01700000000\nTxnID: TEST002','TEST002'],
-    ['16216','Tk2,150.00 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:17-DEC-26 05:10:00 pm. App https://example.test/download','1234567890']
+    ['16216','Tk2,150.00 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:17-DEC-26 05:10:00 pm. App https://example.test/download','1234567890'],
+    ['bKash','Cash In Tk 125.50 from 01XXXXXX567 successful. Balance Tk 240.50. TrxID EHTESTC002. Download App: https://bka.sh/dlwb','EHTESTC002'],
+    ['bKash','You have received Tk 45.10 from TallyPay A/C: **1111 via NPSB. TrxID EHTESTC003.','EHTESTC003']
   ];
   const pending=receipts.map(([, ,transactionId],i)=>({
     id:'D'+i,status:'Pending',transactionOnly:true,resellerId:'R'+i,transactionId,
@@ -72,7 +74,7 @@ test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive
   // even for an identical transaction and amount.
   for(const [i,p] of messages.entries()){
     const testBody={testMode:true,from:p.from,text:'[SANDBOX] '+p.text,
-      expectedTransactionId:pending[i].transactionId,expectedAmount:[45,310,2150][i]};
+      expectedTransactionId:pending[i].transactionId,expectedAmount:[45,310,2150,125.50,45.10][i]};
     assert.equal((await api.post(testBody,'/test','wrong')).status,401);
     const answer=await api.post(testBody,'/test');
     assert.equal(answer.simulation,true);
@@ -93,7 +95,7 @@ test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive
   assert.equal(beat.protocol,'eh-inbox-v1');
   const replies=await Promise.all([...messages,...messages].map(p=>api.post(p)));
   assert.ok(replies.every(r=>r.stored && r.status===200));
-  assert.equal(replies.filter(r=>r.action==='auto_verified').length,3);
+  assert.equal(replies.filter(r=>r.action==='auto_verified').length,5);
   const read=async()=> (await db.collection('app_state').findOne({_id:'main'})).payload;
   const stored=await read();
   assert.equal(stored.smsBridge.state,'ok');
@@ -101,14 +103,14 @@ test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive
   assert.equal(rocket.text,messages[2].text);
   assert.equal(rocket.receiptId,messages[2].receiptId);
   assert.equal(rocket.amountMinor,215000);
-  assert.deepEqual(stored.ledger.map(row=>row.credit).sort((a,b)=>a-b),[45,310,2150]);
+  assert.deepEqual(stored.ledger.map(row=>row.credit).sort((a,b)=>a-b),[45,45.10,125.50,310,2150]);
   data.smsActivityEvents.push(...Array.from({length:501},(_,i)=>({id:'M'+i,status:'Manual Review'})));
   await api.archive();
-  assert.equal(await db.collection('sms_history').countDocuments(),3);
+  assert.equal(await db.collection('sms_history').countDocuments(),5);
   const snapshot=await read();
   assert.equal(snapshot.smsActivityEvents.length,501);
   await api.close();
   api=await handlers(db,snapshot,secret);
   for(const p of messages)assert.equal((await api.post(p)).action,'duplicate_payload');
-  assert.equal((await read()).ledger.length,3);
+  assert.equal((await read()).ledger.length,5);
 });

@@ -8,8 +8,11 @@ import java.util.function.Consumer;
 
 final class Inbox {
     static int scan(Context context,long previousScan,Consumer<Receipt> accept) {
+        return scanSince(context,previousScan-TimeUnit.DAYS.toMillis(7),accept);
+    }
+
+    static int scanSince(Context context,long since,Consumer<Receipt> accept) {
         int formatMask=0;
-        long since=previousScan-TimeUnit.DAYS.toMillis(7);
         String[] columns={Sms.ADDRESS,Sms.BODY,Sms.DATE,Sms.DATE_SENT};
         try(Cursor rows=context.getContentResolver().query(Sms.Inbox.CONTENT_URI,columns,
                 "date>=? AND address COLLATE NOCASE IN (?,?,?)",

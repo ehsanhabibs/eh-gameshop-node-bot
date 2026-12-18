@@ -67,3 +67,29 @@
 প্রতিটি পদ্ধতির জন্য টেস্ট অ্যাকাউন্টে আলাদা Transaction ID ব্যবহার করুন। airplane mode-এ ওয়াইফাই বন্ধ রেখে ইনবক্সে কৃত্রিম SMS যোগ করুন, প্রক্রিয়া বন্ধ করে আবার খুলুন, রিবুট দিয়ে আনলক করুন ও নেটওয়ার্ক ফেরান। ট্রিগার বাদ দেওয়ার জন্য অ্যাপ বন্ধ থাকাকালীন বার্তা যোগ করুন। একই SMS আবার স্ক্যান করে একটি event ও একটি settlement নিশ্চিত করুন। ২৪ ঘণ্টা পেরোনো নতুন দাবি, ভুল অঙ্ক, বাতিল অর্ডার ও OTP দিয়ে নেতিবাচক পরীক্ষা করুন। ডেটাবেস write বন্ধ করলে ফোনের কিউ অক্ষত থাকা চাই। Telegram বন্ধ থাকলে পেমেন্ট আবার জমা হওয়া চলবে না। ৪৫ মিনিট heartbeat বন্ধ রেখে সতর্কতা ও Telegram ফেরার পর পুনঃচেষ্টা দেখুন।
 
 ফোনে এই পরীক্ষাগুলো ও প্রকৃত provider format যাচাই না করে লাইভে যাবেন না। পুরোনো MacroDroid কিউ পরিষ্কার হওয়া পর্যন্ত সেটি মুছবেন না। একই ফোনে দুইটি স্বয়ংক্রিয় forwarder স্থায়ীভাবে চালাবেন না। সমস্যা হলে ব্রিজ থামিয়ে স্থানীয় কিউ ও দুই MongoDB collection অক্ষত রেখে একই Transaction ID দিয়ে audit করুন। লাইভ ledger ফেরত দেওয়ার জন্য পুরোনো snapshot দিয়ে overwrite করবেন না।
+
+## EH SMS Bridge 1.2
+
+Install the signed 1.2 APK over 1.1. Android keeps the existing app data for
+`shop.eh.bridge` when the signing certificate is the same. The queue migration
+adds a local table for receipt amounts and status. Pending SMS remain in the queue
+until the server acknowledges durable storage.
+
+The dashboard shows inbox amounts and server-verified amounts separately for the
+Dhaka calendar day. Provider icons come from the official bKash, Nagad and
+Rocket Google Play listings. The app follows the phone's light or dark theme.
+
+The bot command `/smsbridge` works in admin private chats. Sync Inbox queues an
+expiring request for the reporting Bridge 1.2 installation. Refresh Status shows
+whether the phone completed its inbox scan or reported an error. Receipt upload
+has its own queue and can continue after a scan completes.
+
+Heartbeats and SMS uploads use separate WorkManager jobs. Android can defer
+both under battery or background restrictions. The app shows the last server
+acknowledgement and the Android battery settings entry. Confirm restart and
+background behavior on the actual payment phone.
+
+For future releases, publish the signed APK and update
+`lib/sms-bridge-release.json` with its SHA-256 digest and version. The in-app
+update check verifies HTTPS, the APK hash and the original signing certificate
+before handing installation to Android.

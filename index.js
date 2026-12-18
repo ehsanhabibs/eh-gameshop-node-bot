@@ -1362,6 +1362,7 @@ const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
     await syncOrderTelegramMessages(order);
   }
 });
+require('./lib/sms-bridge-telegram').mount(bot,{data,isAdmin,save:saveData});
 function webhookTokenMatches(req){
  const expected=String(process.env.SMS_WEBHOOK_SECRET||'');if(!expected)return false;
  const supplied=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'').trim();
@@ -1396,7 +1397,7 @@ app.post('/webhook/sms-activity/test',(req,res)=>{
 async function acknowledgeManualReview(event,res){
  try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,stored:false,error:'Payment persistence unavailable; retry'});}
  // A retry is not required after durable storage, even if Telegram is unavailable.
- res.status(202).json({ok:true,stored:true,action:'manual_review',eventId:event.id,reason:event.reason});
+ res.status(202).json({ok:true,stored:true,action:'manual_review',outcome:'review',eventId:event.id,reason:event.reason});
  try{await notifySmsManualReview(event);}catch{console.warn('SMS manual review notification failed',event.id);}
  return res;
 }
@@ -1417,11 +1418,11 @@ async function submitSharedDuePayment(input){
  return {...result,due:domain.dueForReseller(data,result.item.resellerId)};
 }
 app.post('/webhook/sms-activity/heartbeat',async(req,res)=>{
- if(!webhookTokenMatches(req))return res.sendStatus(401);
+ res.set('Cache-Control','no-store');
+ if(!webhookTokenMatches(req))return res.status(401).json({ok:false,stored:false});
  const beat=recovery.heartbeat(req.body);
- if(!beat)return res.sendStatus(400);
- Object.assign(data.smsBridge ||= {},beat);
- try{await saveData({strict:true});return res.json({ok:true,stored:true,protocol:'eh-inbox-v1'});}
+ if(!beat)return res.status(400).json({ok:false,stored:false});
+ try{return res.json(await recovery.recordHeartbeat(data,saveData,beat,req.body));}
  catch{return res.status(503).json({ok:false,stored:false});}
 });
 
@@ -1470,13 +1471,13 @@ async function receivePaymentSms(req,res,bridgeOnly=false){
   return res.status(202).json({ok:true,stored:false,action:'ignored_source'});
  }
  const result=recovery.checkRecovery(data,payload,classified);
- if(result.action==='duplicate_payload'){try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,stored:true,action:'duplicate_payload'});}
+ if(result.action==='duplicate_payload'){try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,error:'Payment persistence unavailable; retry'});}const outcome=payload.receiptId?recovery.receiptOutcomes(data,[payload.receiptId])[payload.receiptId]:undefined;return res.status(200).json({ok:true,stored:true,action:'duplicate_payload',outcome:outcome||'stored'});}
  if(result.action==='ignored_source')return res.status(202).json({ok:true,stored:false,action:'ignored_source'});
  const parsed=result.parsed;const event={id:`SMS-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,fingerprint:result.fingerprint,paymentMethod:parsed.paymentMethod,from:parsed.source,text:String(parsed.text||'').slice(0,2000),sentStamp:parsed.sentStamp,receivedStamp:parsed.receivedStamp,sim:parsed.sim,transactionId:parsed.transactionId,amountMinor:parsed.amountMinor,payerPhone:parsed.payerPhone,status:'Manual Review',reason:result.reason||null,receivedAt:new Date().toISOString(),targetType:result.targetType||null,targetId:result.targetId||null,telegramMessages:[]};
  event.waitingForSubmission=result.action==='manual_review'&&result.reason==='No pending customer order or reseller due request matched this Transaction ID';
  if(payload.receiptId)Object.assign(event,recovery.original(payload));
  data.smsActivityEvents||=[];data.smsActivityEvents.push(event);
- if(result.action==='duplicate_transaction'){event.status='Duplicate';event.reason=result.reason||'Transaction ID already processed';try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,stored:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,stored:true,action:'duplicate_transaction',eventId:event.id});}
+ if(result.action==='duplicate_transaction'){event.status='Duplicate';event.reason=result.reason||'Transaction ID already processed';try{await saveData({strict:true});}catch{return res.status(503).json({ok:false,stored:false,error:'Payment persistence unavailable; retry'});}return res.status(200).json({ok:true,stored:true,action:'duplicate_transaction',outcome:'duplicate',eventId:event.id});}
  if(result.action==='auto_verify'){
   let order=null,request=null;
   try{
@@ -1487,7 +1488,7 @@ async function receivePaymentSms(req,res,bridgeOnly=false){
   }catch(e){event.status='Manual Review';event.reason=e.message;return acknowledgeManualReview(event,res);}
   // Persist the financial decision before any notifications. Notification failure never reverses it.
   try{await saveData({strict:true});}catch(e){console.error('SMS payment persistence failed',event.id);return res.status(503).json({ok:false,error:'Payment persistence failed; retry the same request',eventId:event.id});}
-  res.status(200).json({ok:true,stored:true,action:'auto_verified',eventId:event.id,linkedType:event.linkedType,linkedId:event.linkedId});
+  res.status(200).json({ok:true,stored:true,action:'auto_verified',outcome:'verified',eventId:event.id,linkedType:event.linkedType,linkedId:event.linkedId});
   try{
    if(order){await ensureOrderStatusMessage(order,order.customerId||order.resellerId);await notifyAdminPaymentReview(order);await syncOrderTelegramMessages(order);kickCustomerDelivery(order);}
    if(request){await sendDueClearanceMessages(request);await syncDueClearanceMessages(request);}
@@ -2234,6 +2235,10 @@ app.get("/connect/telegram",(_req,res)=>{
     return res.status(503).type("text").send("Telegram is temporarily unavailable. Please return to /business.html and use WhatsApp.");
   }
   return res.redirect(302,"https://t.me/"+username);
+});
+app.get("/bridge/update",(_req,res)=>{
+ res.set("Cache-Control","no-store");
+ return res.sendFile(path.join(__dirname,"lib","sms-bridge-release.json"));
 });
 app.get("/health",(_req,res)=>res.json({ok:true,service:"EH Gameshop"}));
 const PORT=Number(process.env.PORT||3000);
