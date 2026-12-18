@@ -1267,26 +1267,34 @@ function controller(page) {
       await one(heading,'PROFILE_PIN_TARGET_CHANGED');
     };
     const openPinSettings=async()=>{
-      if(await count(pinProfileMenu)===1){
-        await click(pinProfileMenu,'PROFILE_PIN_PROFILE_MENU_UNCONFIRMED');
-        const settings=control(/^(?:account )?settings$/i);
-        await settings.first().waitFor({timeout:1500}).catch(()=>{});
-        if(await count(settings)===1){
-          await click(settings,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
-          const link=control(/^profile pin$/i).or(page.locator('a[href="/account/pin"]').filter({visible:true})).filter({visible:true});
-          await link.first().waitFor({timeout:1500}).catch(()=>{});
-          if(await count(link)===1){
-            await click(link,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
-            await pinSettings();
-            step('SETTINGS_VIA_MENU');
-            return;
-          }
+      const isAccount=url=>url.origin===origin&&/^\/account(?:\/|$)/.test(url.pathname);
+      const isPin=url=>url.origin===origin&&url.pathname==='/account/pin';
+      const link=control(/^profile pin$/i).or(page.locator('a[href="/account/pin"]').filter({visible:true}));
+      await checkOrigin();
+      if(!isPin(new URL(page.url()))){
+        // The account identity check may already have opened Account Settings.
+        // Allow that sidebar to render before considering the avatar menu.
+        const atAccount=isAccount(new URL(page.url()));
+        if(atAccount)await link.first().waitFor({timeout:4000}).catch(error=>{
+          if(error.name!=='TimeoutError')throw error;
+        });
+        if(!atAccount||await count(link)===0){
+          await click(pinProfileMenu,'PROFILE_PIN_PROFILE_MENU_UNCONFIRMED');
+          await click(control(/^(?:account )?settings$/i),'PROFILE_PIN_SETTINGS_UNCONFIRMED');
+          await at('PROFILE_PIN_SETTINGS_UNCONFIRMED',()=>page.waitForURL(isAccount,{timeout:12000}));
+          step('ACCOUNT_SETTINGS_OPEN');
         }
+        if(!isPin(new URL(page.url()))){
+          const reason='PROFILE_PIN_SIDEBAR_UNCONFIRMED';
+          await one(link,reason);
+          const href=await tabRead(link.getAttribute('href'));
+          if(href)stopUnless(isPin(new URL(href,page.url())),reason);
+          await click(link,reason);
+          await at(reason,()=>page.waitForURL(isPin,{timeout:12000}));
+        }
+        step('SETTINGS_VIA_MENU');
       }
-      // Keep the established fallback only when the menu path was unavailable.
-      if(new URL(page.url()).pathname!=='/account/pin')await open('/account/pin');
       await pinSettings();
-      step('SETTINGS_VIA_FALLBACK');
     };
     const verifyRemoval=async()=>{
       await pinSettings();
@@ -1417,9 +1425,17 @@ function controller(page) {
     stopUnless(saved.source,'PROFILE_PIN_SAVE_RESPONSE_NOT_OBSERVED');
     if(saved.source==='notice')step('SAVE_NOTICE_CONFIRMED');
     await hidden(formTitle,'PROFILE_PIN_SAVE_RESPONSE_UNCONFIRMED');
-    await pinSettings();
-    step('PIN_SAVE_CONFIRMED');
-    return true;
+    // Confirm the resulting state in the current document so a successful
+    // target can switch directly to the next profile.
+    try{
+      await pinSettings();
+      for(let attempt=0;attempt<16;attempt++){
+        await checkOrigin();
+        if(await toggleState()==='true'){step('PIN_SAVE_CONFIRMED');return true;}
+        await delay(250);
+      }
+    }catch(error){if(chromeCrash(error))throw error;}
+    throw Error('PROFILE_PIN_SAVED_STATE_UNCONFIRMED');
   }
   async function replace(job, report = async () => {}, {
     verifiedEmail, renameProgress = new Map(), progress = createProgress(), getPassword, pinEntry = false
@@ -1532,7 +1548,6 @@ function controller(page) {
           finish(target,{name,primary:existing.primary,profileRoute:existing.route,pinVerified:true});
           if(i+1<job.targets.length){
             stage='SWITCH_PROFILE_AFTER_PIN';
-            if(entryFromPicker&&i===0)await open('/account/pin');
             await switchPinProfile();
           }
         }

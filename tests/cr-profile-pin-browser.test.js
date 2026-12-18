@@ -13,7 +13,7 @@ const profiles = [
   { id: 'remembered', name: 'Remembered profile', pin: '6789' },
 ];
 
-async function runPinJob({ reject = '', remove = false, pinEntry = false, startAfterPrimaryPrompt = false, missingRoute = false, unlockedFirst = false, toastOnly = false } = {}) {
+async function runPinJob({ reject = '', remove = false, pinEntry = false, startAfterPrimaryPrompt = false, missingRoute = false, unlockedFirst = false, toastOnly = false, emailSidebar = false, duplicatePinLinks = false, toggleStaysOff = false } = {}) {
   const { chromium } = require(process.env.CR_LOGIN_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   try {
@@ -47,7 +47,16 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
       }
       const navigate = destination => route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(destination)})</script>` });
       let content;
-      if (pathname === '/account/email') content = `<main>${email}</main>`;
+      let hasMenu = true;
+      if (pathname === '/account/email') {
+        content = `<main>${email}</main>`;
+        if (emailSidebar && active.id === 'unlocked') {
+          hasMenu = false;
+          const link = '<a href="/account/pin?via=sidebar">Profile PIN</a>';
+          const sidebar = `<nav aria-label="Account Settings">${link}${duplicatePinLinks ? link : ''}</nav>`;
+          content += `<script>setTimeout(()=>document.body.insertAdjacentHTML('beforeend',${JSON.stringify(sidebar)}),1700)</script>`;
+        }
+      }
       else if (pathname === '/account/preferences'){
         steps.push('settings:' + active.id);
         content = '<h1>Preferences</h1><a href="/account/pin">Profile PIN</a>';
@@ -79,6 +88,13 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
         else if (modal === 'create-pin-prompt') content += '<h2>Create a New PIN</h2>' + button("YES, LET\'S GO!", '/reset/' + active.id) + button('NO, THANKS', '/reset/' + active.id + '?remove=1');
         else content += button('FORGOT PIN?', challenge + '?modal=password-required');
       } else if (pathname === '/account/pin') {
+        if(emailSidebar && active.id === 'unlocked' && !searchParams.has('modal') && !steps.includes('sidebar:unlocked')) {
+          if(searchParams.get('via') !== 'sidebar') {
+            steps.push('direct-fallback:unlocked');
+            return route.fulfill({ status: 409, contentType: 'text/html', body: '<main>Sidebar entry required</main>' });
+          }
+          steps.push('sidebar:unlocked');
+        }
         if(!searchParams.has('modal'))steps.push('settings-page:'+active.id);
         content = settings();
         const modal = searchParams.get('modal');
@@ -94,8 +110,10 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
               history.replaceState(null,'','/account/pin');
               document.querySelector('section').remove();
               const toggle=document.querySelector('[role=switch],input[type=checkbox]');
-              if(toggle.type==='checkbox')toggle.checked=true;
-              else toggle.setAttribute('aria-checked','true');
+              if(!${toggleStaysOff}){
+                if(toggle.type==='checkbox')toggle.checked=true;
+                else toggle.setAttribute('aria-checked','true');
+              }
               if(${toastOnly}) document.body.insertAdjacentHTML('beforeend','<div role="status"><span class="erc-pin-success-checkmark">✓</span> Click, Click! Your profile PIN is saved 🔒.</div>');
             }
           }</script>`;
@@ -103,7 +121,7 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
         returnFromPrimary = false;
         return navigate('/picker');
       } else content = '<h1>Discover</h1>';
-      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: switchMenu + content });
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: (hasMenu ? switchMenu : '') + content });
     });
 
     function password(destination) {
@@ -195,4 +213,28 @@ test('a fresh success notification saves each target and switches without reload
   }
   assert.ok(steps.indexOf('submit:locked')<steps.indexOf('select:unlocked'));
   assert.ok(steps.indexOf('submit:unlocked')<steps.indexOf('select:remembered'));
+});
+
+test('a verified account-settings page uses its delayed sidebar without direct PIN navigation', { skip: !executablePath }, async () => {
+  const { result, steps } = await runPinJob({ pinEntry:true, unlockedFirst:true, emailSidebar:true });
+  assert.equal(result.outcome,'success',result.reason);
+  assert.ok(steps.includes('sidebar:unlocked'));
+  assert.ok(!steps.includes('direct-fallback:unlocked'));
+  assert.ok(steps.indexOf('submit:unlocked') < steps.indexOf('select:locked'));
+});
+
+test('an ambiguous account-settings sidebar stops before any PIN mutation', { skip: !executablePath }, async () => {
+  const { result, steps } = await runPinJob({ pinEntry:true, unlockedFirst:true, emailSidebar:true, duplicatePinLinks:true });
+  assert.equal(result.outcome,'stopped');
+  assert.equal(result.reason,'PROFILE_PIN_SIDEBAR_UNCONFIRMED');
+  assert.ok(!steps.some(step=>/^(?:direct-fallback:|authorize:|submit:)/.test(step)));
+});
+
+
+test('an accepted save with unverified PIN state stops the batch without repeating the mutation', { skip: !executablePath }, async () => {
+  const { result, steps } = await runPinJob({ toggleStaysOff:true });
+  assert.equal(result.outcome,'review');
+  assert.equal(result.reason,'PROFILE_PIN_SAVED_STATE_UNCONFIRMED');
+  assert.deepEqual(steps.filter(step=>step.startsWith('submit:')),['submit:locked']);
+  assert.ok(!steps.includes('select:unlocked'));
 });
