@@ -8,7 +8,7 @@ const { adaptiveSignIn, enterLogin, classifyLoginFailure, watchAuthNetwork } = r
 const origin = 'https://www.crunchyroll.com';
 const manage = '/profiles/manage';
 const profileEditRoute = /^\/profiles\/manage\/[\w-]{1,128}$/;
-const workerVersion = 14;
+const workerVersion = 15;
 
 function isProfilePinSaveRequest(request, profileId, pin) {
   try {
@@ -935,7 +935,76 @@ function controller(page) {
     }finally{network.finish();}
   }
 
+
+  // Synced Stock identities use the immutable edit route rather than a
+  // customer-controlled display name. Never use picker order as an identity.
+  async function renameByIdentity(job,emit,progress){
+    const targets=job.targets.map((t,i)=>({...t,name:job.names[i]}));
+    stopUnless(targets.length>0&&targets.length===job.names.length&&
+      targets.every(t=>profileEditRoute.test(t.expectedRoute))&&
+      new Set(targets.map(t=>t.expectedRoute)).size===targets.length,
+      'PROFILE_IDENTITY_UNCONFIRMED');
+    const inspect=async route=>{
+      stopUnless(profileEditRoute.test(route),'PROFILE_IDENTITY_UNCONFIRMED');
+      const currentName=await edit(route);
+      await guard();
+      stopUnless(new URL(page.url()).origin===origin&&new URL(page.url()).pathname===route&&
+        typeof currentName==='string'&&currentName.length>0,'PROFILE_IDENTITY_CHANGED');
+      return {route,primary:await count(deleteProfile)===0,currentName};
+    };
+    const preflight=async target=>{
+      const live=await inspect(target.expectedRoute),previous=progress.get(target.profileId);
+      stopUnless(!previous||(previous.route===live.route&&previous.primary===live.primary),
+        'RENAME_PROFILE_ID_CHANGED');
+      stopUnless(!previous?.verified||live.currentName===target.name,'PREVIOUS_RENAME_NAME_CHANGED');
+      await showManage();
+      stopUnless(await count(text(target.name))===(live.currentName===target.name?1:0),
+        'NEW_NAME_ALREADY_EXISTS_ON_SITE');
+      return live;
+    };
+    for(const target of targets)await preflight(target);
+    await emit('roster');
+    for(const target of targets){
+      const prior=progress.get(target.profileId);
+      const checked=await preflight(target);
+      let live=await inspect(target.expectedRoute);
+      stopUnless(live.currentName===checked.currentName&&live.primary===checked.primary,'PROFILE_CHANGED_DURING_RENAME');
+      if(prior?.verified)continue;
+      await emit('opened',target);
+      const checkpoint={profileId:target.profileId,route:live.route,primary:live.primary,verified:false};
+      if(live.currentName!==target.name){
+        await dismissCookieNotice();
+        await field.fill(target.name);
+        await save.click({trial:true});
+        await guard();
+        await emit('renaming',target,target.name,checkpoint);
+        progress.set(target.profileId,checkpoint);
+        await guard();
+        await save.click();
+        await page.waitForURL(url=>url.origin===origin&&url.pathname!==live.route,
+          {waitUntil:'domcontentloaded',timeout:5000}).catch(error=>{if(error.name!=='TimeoutError')throw error;});
+      }
+      const verified=await inspect(target.expectedRoute);
+      stopUnless(verified.currentName===target.name&&verified.primary===checkpoint.primary,'RENAME_NOT_VERIFIED');
+      checkpoint.verified=true;
+      progress.set(target.profileId,checkpoint);
+      await emit('renamed',target,target.name,checkpoint);
+    }
+    for(const target of targets){
+      const verified=await inspect(target.expectedRoute),checkpoint=progress.get(target.profileId);
+      stopUnless(checkpoint?.verified&&verified.currentName===target.name&&verified.primary===checkpoint.primary,'FINAL_NAMES_NOT_VERIFIED');
+    }
+    await guard();
+    await emit('verified');
+    return {outcome:'success',changes:targets.map(t=>({profileId:t.profileId,name:t.name,
+      primary:progress.get(t.profileId).primary,profileRoute:t.expectedRoute}))};
+  }
+
   async function renameProfiles(job, emit, progress) {
+    if(job.mode==='rename'&&job.targets.length&&job.targets.every(t=>profileEditRoute.test(t.expectedRoute||''))){
+      return await renameByIdentity(job,emit,progress);
+    }
+    if(job.identitySynced)throw Error('PROFILE_IDENTITY_UNCONFIRMED');
     const targets = job.targets.map((target, index) => ({
       ...target, currentName: target.liveName || target.oldName, name: job.names[index]
     }));
@@ -2069,6 +2138,20 @@ async function run() {
   }
 
   async function runProfileJob(job, verifiedEmail, report, pinEntry = false) {
+    if(job.syncBeforeRename){
+      try{
+        stopUnless(verifiedEmail===job.email&&!pinEntry,'ACCOUNT_EMAIL_MISMATCH');
+        const snapshot=await scanWithNormalBrowser(job.email);
+        const synced=await report({code:'profileSync',snapshot});
+        stopUnless(synced?.ok&&Array.isArray(synced.targets)&&Array.isArray(synced.roster)&&Array.isArray(synced.unresolved),'STOCK_SYNC_FAILED');
+        stopUnless(!synced.unresolved.length&&synced.targets.length===job.targets.length&&
+          synced.targets.every((t,i)=>t.profileId===job.targets[i].profileId&&profileEditRoute.test(t.expectedRoute||'')),
+          'PROFILE_IDENTITY_UNCONFIRMED');
+        job={...job,targets:synced.targets,roster:synced.roster,identitySynced:true};
+      }catch(error){
+        return {outcome:'stopped',reason:failureCode(error,'PRE_RENAME_SYNC_FAILED')};
+      }
+    }
     const rename = isRename(job.mode);
     const renameProgress = new Map((job.renameCheckpoints || []).map(checkpoint => [checkpoint.profileId, { ...checkpoint }]));
     const progress = createProgress();
