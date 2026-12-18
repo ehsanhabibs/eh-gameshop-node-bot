@@ -891,6 +891,9 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   assert.equal(account.profiles[0].reservedForItemId,null);
   assert.equal(account.profiles[1].pin,'2345');
   assert.equal(account.profiles[1].reservedForItemId,batch.id);
+  await action('crrep:resume-pin:'+batch.id);
+  assert.equal(data.crunchyrollProfileJobs[batch.id].status,'review','a lost save response requires live reconciliation');
+  assert.equal(account.profiles[1].reservedForItemId,batch.id);
 
   await action('crrep:pin:'+account.id);await handle(ctx,account,'Alicia 1357\nBela 2468\nChris 3579');
   await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
@@ -912,4 +915,71 @@ test('existing PIN job reserves profile, needs v14 and saves verified PIN withou
   assert.deepEqual(account.profiles.slice(0,3).map(profile=>profile.reservedForItemId),[null,null,null]);
   assert.match(messages.at(-1).filter(value=>typeof value==='string').join(' '),/PIN সেভ হয়েছে · Alicia, Bela, Chris · Stock আপডেট হয়েছে/);
  }finally{if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;if(previousBridge===undefined)delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=previousBridge;}
+});
+
+
+test('combined Name & PIN resumes only unfinished PIN profiles and retains completed checkpoint',async()=>{
+ const crypto=require('node:crypto');
+ const token='fixture-stock-runner-token-no-production';
+ const previousToken=process.env.CRUNCHYROLL_WORKER_TOKEN;
+ process.env.CRUNCHYROLL_WORKER_TOKEN=token;
+ try{
+  const account={...stock(),originalExpiry:'2099-12-31'};
+  account.profiles=account.profiles.map((p,i)=>({...p,primary:i===0,status:'Available',
+    crProfileRoute:'/profiles/manage/fixture'+i,crIdentityEmail:account.email}));
+  const actions=new Map(),routes=new Map(),data={},flow=new Map(),messages=[];
+  const record=async(...args)=>{messages.push(args);return {message_id:messages.length};};
+  const handle=mount({bot:{command(){},action:(k,h)=>actions.set(k,h),telegram:{sendMessage:record,editMessageText:record}},
+    app:{post:(k,...f)=>routes.set(k,f)},data,stocks:[account],flow,save:async()=>{},
+    requireAdmin:async()=>true,syncStock:async()=>{}});
+  const ctx={from:{id:1},chat:{id:1,type:'private'},reply:record,answerCbQuery:async()=>{},callbackQuery:{message:{message_id:1}}};
+  const action=async value=>{const [pattern,fn]=[...actions].find(([k])=>k instanceof RegExp&&k.test(value));ctx.match=value.match(pattern);return fn(ctx);};
+  const identity=Buffer.from(account.id+':'+account.email).toString('base64url');
+  const key='cr1.'+identity+'.'+crypto.createHmac('sha256',token).update('cr-worker-v1:'+identity).digest('base64url');
+  const call=async(name,body)=>{
+    const [auth,fn]=routes.get('/api/cr-worker/'+name);
+    const req={body,get:h=>h==='Authorization'?'Bearer '+key:undefined};
+    const out={};
+    const res={set(){},json(v){out.body=v;return res;},sendStatus(v){out.code=v;return res;}};
+    let next=false;await auth(req,res,()=>next=true);if(next)await fn(req,res);return out;
+  };
+  const claim=async()=> (await call('claim',{email:account.email,version:15})).body.job;
+  await action('crrep:renamepin:'+account.id);
+  await handle(ctx,account,'1 Fixture North 0427\n2 Fixture South 5680');
+  await action(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data);
+  const rename=await claim();
+  assert.equal(rename.mode,'rename');
+  assert.equal(rename.syncBeforeRename,true);
+  const changes=rename.targets.map((target,index)=>({profileId:target.profileId,name:rename.names[index],
+    primary:index===0,profileRoute:target.expectedRoute}));
+  assert.equal((await call('result',{id:rename.id,claimId:rename.claimId,outcome:'success',changes})).body.status,'done');
+  const phaseOne=JSON.stringify(data.crunchyrollProfileJobs[rename.id]);
+  const pin=await claim();
+  assert.equal(pin.mode,'pin');
+  assert.equal(data.crunchyrollProfileJobs[pin.id].setupParentId,rename.id);
+  const first={...changes[0],id:pin.id,claimId:pin.claimId,pinCheckpoint:true};
+  assert.equal((await call('progress',{...first,code:'pinning',pinBatch:[]})).body.pinCheckpointReady,true);
+  assert.equal((await call('progress',{...first,code:'pinned'})).body.pinStored,true);
+  assert.equal((await call('result',{id:pin.id,claimId:pin.claimId,outcome:'review',
+    reason:'PROFILE_PIN_SIDEBAR_UNCONFIRMED'})).body.status,'review');
+  assert.equal(account.profiles[0].reservedForItemId,null);
+  assert.equal(account.profiles[1].reservedForItemId,pin.id);
+  await action('crrep:resume-pin:'+pin.id);
+  const retry=await claim();
+  assert.equal(retry.id,pin.id);
+  assert.equal(retry.mode,'pin');
+  assert.deepEqual(retry.targets.map(t=>[t.profileId,t.expectedRoute]),[['p1','/profiles/manage/fixture1']]);
+  assert.deepEqual(retry.names,['Fixture South']);
+  assert.equal(account.profiles[0].pin,'0427');
+  const save=await call('result',{id:retry.id,claimId:retry.claimId,outcome:'success',changes:[{...changes[1],pinVerified:true}]});
+  assert.equal(save.body.status,'done');
+  assert.equal(account.profiles[1].pin,'5680');
+  assert.equal(account.profiles[1].reservedForItemId,null);
+  assert.equal(data.crunchyrollProfileJobs[pin.id].pinCheckpoints[0].profileId,'p0');
+  assert.equal(JSON.stringify(data.crunchyrollProfileJobs[rename.id]),phaseOne);
+  assert.equal(await claim(),null);
+ }finally{
+  if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;
+  else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;
+ }
 });
