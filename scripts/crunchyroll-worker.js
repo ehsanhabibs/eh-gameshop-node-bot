@@ -801,9 +801,10 @@ function controller(page) {
     }
   }
 
-  async function chooseAvatar() {
+  async function chooseAvatar(excludeCurrent = false) {
     if (await count(changeAvatar) !== 1) return false;
     await dismissCookieNotice();
+    const currentImage=excludeCurrent?await changeAvatar.evaluate(el=>el.querySelector('img')?.getAttribute('src')||null):null;
     await changeAvatar.click();
     await avatarPicker.waitFor({ timeout: 5000 });
     const choices = avatarPicker.locator('[role="radio"], button:has(img[src]), [role="button"]:has(img[src])')
@@ -816,7 +817,15 @@ function controller(page) {
       await avatarPicker.getByRole('button', { name: /^cancel$/i }).click();
       return false;
     }
-    await choices.nth(Math.floor(Math.random() * available)).click();
+    const candidates=excludeCurrent?await choices.evaluateAll((els,current)=>els.flatMap((el,i)=>{
+      const image=el.querySelector('img')?.getAttribute('src');
+      return el.getAttribute('aria-checked')==='true'||el.getAttribute('aria-selected')==='true'||(current&&image===current)?[]:[i];
+    }),currentImage):Array.from({length:available},(_,i)=>i);
+    if(!candidates.length){
+      await avatarPicker.getByRole('button',{name:/^cancel$/i}).click();
+      return false;
+    }
+    await choices.nth(candidates[Math.floor(Math.random()*candidates.length)]).click();
     if (await count(avatarPicker)) await avatarPicker.getByRole('button', { name: /^save$/i }).click();
     await avatarPicker.waitFor({ state: 'hidden' });
     return true;
@@ -974,6 +983,20 @@ function controller(page) {
       const checkpoint={profileId:target.profileId,route:live.route,primary:live.primary,verified:false};
       if(live.currentName!==target.name){
         await dismissCookieNotice();
+        // Use the existing avatar picker on the already verified edit route.
+        await emit('renaming',target,target.name,checkpoint);
+        progress.set(target.profileId,checkpoint);
+        try {
+          if(await chooseAvatar(true))await emit('avatarChosen',target,target.name);
+          else console.warn('CR_RENAME_AVATAR_UNAVAILABLE');
+        } catch(error) {
+          if(chromeCrash(error))throw error;
+          await guard();
+          await edit(target.expectedRoute);
+          console.warn('CR_RENAME_AVATAR_UNAVAILABLE');
+        }
+        await guard();
+        stopUnless(new URL(page.url()).pathname===target.expectedRoute,'PROFILE_IDENTITY_CHANGED');
         await field.fill(target.name);
         await save.click({trial:true});
         await guard();
