@@ -13,7 +13,7 @@ const profiles = [
   { id: 'remembered', name: 'Remembered profile', pin: '6789' },
 ];
 
-async function runPinJob({ reject = '', remove = false, pinEntry = false, startAfterPrimaryPrompt = false, missingRoute = false, unlockedFirst = false, toastOnly = false, emailSidebar = false, duplicatePinLinks = false, toggleStaysOff = false } = {}) {
+async function runPinJob({ reject = '', remove = false, pinEntry = false, startAfterPrimaryPrompt = false, missingRoute = false, unlockedFirst = false, toastOnly = false, emailSidebar = false, duplicatePinLinks = false, toggleStaysOff = false, deepLinkReopensPicker = false, actualHeader = false, pickerInterceptsPin = false } = {}) {
   const { chromium } = require(process.env.CR_LOGIN_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   try {
@@ -23,8 +23,17 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
     let active = startAfterPrimaryPrompt ? rows[2] : rows[0];
     let returnFromPrimary = startAfterPrimaryPrompt;
     const button = (label, url) => `<button onclick="location.href='${url}'">${label}</button>`;
-    const switchMenu = '<button data-t="profile-menu" onclick="document.querySelector(\'#profile-menu\').hidden=false">Avatar</button>' +
-      '<nav id="profile-menu" hidden><a href="/picker">Switch Profile</a> <a href="/account/preferences">Settings</a></nav>';
+    const profileMenuOpen = 'document.querySelector(\'#profile-menu\').hidden=false';
+    const avatar=actualHeader
+      ? `<header><div data-t="header-tile" role="button" aria-haspopup="menu" onclick="${profileMenuOpen}"><img alt="" width="32" height="32"></div>
+        <button aria-label="Switch Profile" onclick="location.href='/old-avatar-picker'">Choose</button></header>`
+      : `<button data-t="profile-menu" onclick="${profileMenuOpen}">Avatar</button>`;
+    const switchMenu=avatar+`<nav id="profile-menu" hidden><a href="/picker">Switch Profile</a>
+      <a ${actualHeader?'role="menuitem"':''} href="/account/preferences">Settings</a></nav>`;
+    const emailSidebarLink = '<a href="/account/email?via=sidebar">Email</a>';
+    const profileOverlay = '<div class="erc-scroll-block-overlay" style="position:fixed;inset:0;z-index:1000;background:white">' +
+      '<div class="erc-multiple-profiles-layout"><h1>Who is viewing?</h1>' +
+      rows.map(profile=>`<a data-t="profile-name" href="/select/${profile.id}">${profile.name}</a>`).join(' ')+'</div></div>';
     const heading = () => `<h1>${active.name}, Manage Your Profile PIN</h1>`;
     const settings = () => {
       const url='/account/pin?modal=password-required&step='+(active.pin?'disable':'create');
@@ -50,16 +59,24 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
       let hasMenu = true;
       if (pathname === '/account/email') {
         content = `<main>${email}</main>`;
+        if(searchParams.get('via')==='sidebar')steps.push('email-sidebar:'+active.id);
+        if(deepLinkReopensPicker && active.id==='unlocked' && !searchParams.has('via')){
+          steps.push('email-deep-link-picker:'+active.id);
+          content+=profileOverlay;
+        }
         if (emailSidebar && active.id === 'unlocked') {
           hasMenu = false;
           const link = '<a href="/account/pin?via=sidebar">Profile PIN</a>';
           const sidebar = `<nav aria-label="Account Settings">${link}${duplicatePinLinks ? link : ''}</nav>`;
           content += `<script>setTimeout(()=>document.body.insertAdjacentHTML('beforeend',${JSON.stringify(sidebar)}),1700)</script>`;
-        }
+        } else content+='<nav aria-label="Account Settings"><a href="/account/pin">Profile PIN</a></nav>';
       }
-      else if (pathname === '/account/preferences'){
+      else if (pathname === '/old-avatar-picker'){
+        steps.push('wrong-avatar');
+        return navigate('/picker');
+      } else if (pathname === '/account/preferences'){
         steps.push('settings:' + active.id);
-        content = '<h1>Preferences</h1><a href="/account/pin">Profile PIN</a>';
+        content = '<h1>Preferences</h1><a href="/account/pin">Profile PIN</a>'+emailSidebarLink;
       } else if (pathname === '/profiles/manage') content = '<h1>Manage Profiles</h1>' +
         rows.map(profile => `<a href="/profiles/manage/${profile.id}">${profile.name}</a>`).join(' ') + button('Done', '/picker');
       else if (pathname.startsWith('/profiles/manage/')) {
@@ -96,7 +113,8 @@ async function runPinJob({ reject = '', remove = false, pinEntry = false, startA
           steps.push('sidebar:unlocked');
         }
         if(!searchParams.has('modal'))steps.push('settings-page:'+active.id);
-        content = settings();
+        content = settings()+emailSidebarLink;
+        if(pickerInterceptsPin && active.id==='unlocked' && searchParams.get('via')==='sidebar')content+=profileOverlay;
         const modal = searchParams.get('modal');
         if (modal === 'password-required') content += password(searchParams.get('step') === 'disable' ? '/disable' : '/account/pin?modal=create-pin');
         if (modal === 'create-pin') content += `<section><h2>Create a Profile PIN</h2><p>${active.name}</p>${'<input inputmode="numeric" maxlength="1">'.repeat(4)}
@@ -216,9 +234,12 @@ test('a fresh success notification saves each target and switches without reload
 });
 
 test('a verified account-settings page uses its delayed sidebar without direct PIN navigation', { skip: !executablePath }, async () => {
-  const { result, steps } = await runPinJob({ pinEntry:true, unlockedFirst:true, emailSidebar:true });
+  const { result, steps } = await runPinJob({ pinEntry:true, unlockedFirst:true, emailSidebar:true, deepLinkReopensPicker:true, actualHeader:true });
   assert.equal(result.outcome,'success',result.reason);
   assert.ok(steps.includes('sidebar:unlocked'));
+  assert.ok(steps.includes('email-sidebar:unlocked'));
+  assert.ok(!steps.includes('email-deep-link-picker:unlocked'));
+  assert.ok(!steps.includes('wrong-avatar'));
   assert.ok(!steps.includes('direct-fallback:unlocked'));
   assert.ok(steps.indexOf('submit:unlocked') < steps.indexOf('select:locked'));
 });
@@ -237,4 +258,14 @@ test('an accepted save with unverified PIN state stops the batch without repeati
   assert.equal(result.reason,'PROFILE_PIN_SAVED_STATE_UNCONFIRMED');
   assert.deepEqual(steps.filter(step=>step.startsWith('submit:')),['submit:locked']);
   assert.ok(!steps.includes('select:unlocked'));
+});
+
+
+test('a real-layout profile picker over the PIN route blocks any toggle or password action', { skip: !executablePath }, async () => {
+  const { result, steps } = await runPinJob({pinEntry:true,unlockedFirst:true,emailSidebar:true,
+    actualHeader:true,pickerInterceptsPin:true});
+  assert.equal(result.outcome,'stopped');
+  assert.equal(result.reason,'PROFILE_PIN_PICKER_STILL_OPEN');
+  assert.ok(steps.includes('sidebar:unlocked'));
+  assert.ok(!steps.some(step=>/^(?:authorize:|password:|submit:|direct-fallback:|wrong-avatar)/.test(step)));
 });

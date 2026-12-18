@@ -1079,14 +1079,80 @@ function controller(page) {
   // Only set a PIN on the newly created, uniquely identified profile. Unknown
   // site layouts are stopped for review instead of clicking unrelated settings.
   const pinProfileMenu=page.locator('[data-t="profile-menu"],[data-t="profile-dropdown"],[data-t="profile-avatar"],button[aria-label*="profile menu" i],button[aria-label*="account menu" i],button[aria-label*="profile avatar" i],button[aria-label*="switch profile" i]').filter({visible:true});
+  // The real site can render the picker above an Account Settings URL.
+  // A PIN settings heading underneath it is not an actionable screen.
+  const pinPickerOverlay=page.locator('.erc-scroll-block-overlay').filter({
+    visible:true,has:page.locator('.erc-multiple-profiles-layout').filter({visible:true})
+  });
+  const pinAccountPath=url=>url.origin===origin&&/^\/account(?:\/|$)/.test(url.pathname);
+  const pinSettingsPath=url=>url.origin===origin&&url.pathname==='/account/pin';
+  const pinEmailPath=url=>url.origin===origin&&url.pathname==='/account/email';
+  const pinNavControl=label=>page.getByRole('button',{name:label})
+    .or(page.getByRole('link',{name:label}))
+    .or(page.getByRole('menuitem',{name:label})).filter({visible:true});
+  const headerPinAvatar=page.locator('header [data-t="header-tile"][role="button"][aria-haspopup]')
+    .filter({visible:true,has:page.locator('img').filter({visible:true})});
+  const pinAvatar=async()=>await count(headerPinAvatar)?headerPinAvatar:pinProfileMenu;
+  const pinSidebarLink=(label,pathname)=>pinNavControl(label)
+    .or(page.locator('a[href="'+pathname+'"]').filter({visible:true}));
+  async function safePinNavigation(loc, reason, destination) {
+    await loc.first().waitFor({state:'visible',timeout:12000}).catch(error=>{
+      if(chromeCrash(error))throw error;
+      throw Error(reason);
+    });
+    await guard();
+    stopUnless(new URL(page.url()).origin===origin&&await count(loc)===1,reason);
+    stopUnless(!await count(pinPickerOverlay),'PROFILE_PIN_PICKER_STILL_OPEN');
+    const safe=await tabRead(loc.evaluate((el,path)=>{
+      const link=el.closest('a[href]');
+      if(!link)return !el.form;
+      const target=new URL(link.href,location.href);
+      return target.origin===location.origin&&(!path||target.pathname===path);
+    },destination||''));
+    stopUnless(safe,reason);
+    try{await loc.click({timeout:8000});}
+    catch(error){if(chromeCrash(error))throw error;throw Error(reason);}
+    await guard();
+  }
+  async function waitPinDestination(predicate, reason) {
+    await page.waitForURL(predicate,{timeout:12000}).catch(error=>{
+      if(chromeCrash(error))throw error;
+      throw Error(reason);
+    });
+    await guard();
+    stopUnless(!await count(pinPickerOverlay),'PROFILE_PIN_PICKER_STILL_OPEN');
+  }
+  async function openPinAccountSettings(){
+    if(pinAccountPath(new URL(page.url())))return;
+    await safePinNavigation(await pinAvatar(),'PROFILE_PIN_PROFILE_MENU_UNCONFIRMED');
+    await safePinNavigation(pinNavControl(/^(?:account )?settings$/i),'PROFILE_PIN_SETTINGS_UNCONFIRMED');
+    await waitPinDestination(pinAccountPath,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
+    console.log('CR_PIN_STEP_ACCOUNT_SETTINGS_OPEN');
+  }
+  async function verifyPinAccountEmail(){
+    await openPinAccountSettings();
+    if(!pinEmailPath(new URL(page.url()))){
+      await safePinNavigation(pinSidebarLink(/^email$/i,'/account/email'),
+        'PROFILE_PIN_EMAIL_SIDEBAR_UNCONFIRMED','/account/email');
+      await waitPinDestination(pinEmailPath,'PROFILE_PIN_EMAIL_SIDEBAR_UNCONFIRMED');
+    }
+    // accountEmail reads this exact route without a full-document navigation.
+    stopUnless(pinEmailPath(new URL(page.url())),'PROFILE_PIN_EMAIL_SIDEBAR_UNCONFIRMED');
+    return accountEmail();
+  }
   async function switchPinProfile(){
     await guard();
     stopUnless(new URL(page.url()).origin===origin,'PROFILE_PIN_SETTINGS_ORIGIN_CHANGED');
+    if(await count(pinPickerOverlay)===1&&await count(profilePicker)===1){
+      console.log('CR_PIN_STEP_SWITCH_PROFILE');
+      return true;
+    }
     const switchLink=text(/^switch profiles?$/i);
     if(!await count(switchLink)){
       // Only known, unique profile menu/avatar controls. No arbitrary header clicks.
-      if(await count(pinProfileMenu)===1){
-        await pinProfileMenu.click({timeout:5000});
+      const avatar=await pinAvatar();
+      if(await count(avatar)===1){
+        await avatar.click({timeout:5000});
         await switchLink.first().waitFor({timeout:5000}).catch(()=>{});
       }
     }
@@ -1205,7 +1271,10 @@ function controller(page) {
     };
     const select=async()=>{
       await openPicker();
-      await click(pickerTile(),'PROFILE_PIN_TARGET_SELECTION_FAILED');
+      const pickerCount=await count(pinPickerOverlay);
+      stopUnless(pickerCount<=1,'PROFILE_PIN_PICKER_UNCONFIRMED');
+      const tile=pickerCount?pickerTile().and(pinPickerOverlay.locator('[data-t="profile-name"]')):pickerTile();
+      await click(tile,'PROFILE_PIN_TARGET_SELECTION_FAILED');
       // The welcome animation can keep the picker visible briefly; wait for a real destination.
       for(let i=0;i<60;i++){
         await checkOrigin();
@@ -1213,12 +1282,12 @@ function controller(page) {
           stopUnless(new URL(page.url()).pathname==='/profiles/pin-access/'+route.split('/').at(-1)&&await count(text(name))===1,'PROFILE_PIN_TARGET_CHANGED');
           return 'locked';
         }
-        if(!await count(profilePicker)&&!await count(pinPrompt)){
+        if(!await count(profilePicker)&&!await count(pinPrompt)&&!await count(pinPickerOverlay)){
           const path=new URL(page.url()).pathname;
           if(!path.startsWith('/profiles/')){
             await delay(700);
             await checkOrigin();
-            if(new URL(page.url()).pathname===path&&!await count(profileGate))return 'unlocked';
+            if(new URL(page.url()).pathname===path&&!await count(profileGate)&&!await count(pinPickerOverlay))return 'unlocked';
           }
         }
         await delay(250);
@@ -1265,32 +1334,16 @@ function controller(page) {
       await checkOrigin();
       stopUnless(new URL(page.url()).pathname==='/account/pin','PROFILE_PIN_SETTINGS_UNCONFIRMED');
       await one(heading,'PROFILE_PIN_TARGET_CHANGED');
+      stopUnless(!await count(pinPickerOverlay),'PROFILE_PIN_PICKER_STILL_OPEN');
     };
     const openPinSettings=async()=>{
-      const isAccount=url=>url.origin===origin&&/^\/account(?:\/|$)/.test(url.pathname);
-      const isPin=url=>url.origin===origin&&url.pathname==='/account/pin';
-      const link=control(/^profile pin$/i).or(page.locator('a[href="/account/pin"]').filter({visible:true}));
       await checkOrigin();
-      if(!isPin(new URL(page.url()))){
-        // The account identity check may already have opened Account Settings.
-        // Allow that sidebar to render before considering the avatar menu.
-        const atAccount=isAccount(new URL(page.url()));
-        if(atAccount)await link.first().waitFor({timeout:4000}).catch(error=>{
-          if(error.name!=='TimeoutError')throw error;
-        });
-        if(!atAccount||await count(link)===0){
-          await click(pinProfileMenu,'PROFILE_PIN_PROFILE_MENU_UNCONFIRMED');
-          await click(control(/^(?:account )?settings$/i),'PROFILE_PIN_SETTINGS_UNCONFIRMED');
-          await at('PROFILE_PIN_SETTINGS_UNCONFIRMED',()=>page.waitForURL(isAccount,{timeout:12000}));
-          step('ACCOUNT_SETTINGS_OPEN');
-        }
-        if(!isPin(new URL(page.url()))){
-          const reason='PROFILE_PIN_SIDEBAR_UNCONFIRMED';
-          await one(link,reason);
-          const href=await tabRead(link.getAttribute('href'));
-          if(href)stopUnless(isPin(new URL(href,page.url())),reason);
-          await click(link,reason);
-          await at(reason,()=>page.waitForURL(isPin,{timeout:12000}));
+      if(!pinSettingsPath(new URL(page.url()))){
+        await openPinAccountSettings();
+        if(!pinSettingsPath(new URL(page.url()))){
+          await safePinNavigation(pinSidebarLink(/^profile pin$/i,'/account/pin'),
+            'PROFILE_PIN_SIDEBAR_UNCONFIRMED','/account/pin');
+          await waitPinDestination(pinSettingsPath,'PROFILE_PIN_SIDEBAR_UNCONFIRMED');
         }
         step('SETTINGS_VIA_MENU');
       }
@@ -1298,8 +1351,8 @@ function controller(page) {
     };
     const verifyRemoval=async()=>{
       await pinSettings();
-      await at('PROFILE_PIN_REMOVAL_NOT_VERIFIED',()=>page.reload({waitUntil:'domcontentloaded',timeout:12000}));
-      await pinSettings();
+      stopUnless(await verifyPinAccountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
+      await openPinSettings();
       stopUnless(await toggleState()==='false','PROFILE_PIN_REMOVAL_NOT_VERIFIED');
       return true;
     };
@@ -1339,6 +1392,7 @@ function controller(page) {
       stopUnless(verified.primary===primary&&verified.route===route,'PROFILE_PIN_TARGET_CHANGED');
     }
     step('TARGET_SELECT');
+    let accountReadAfterSelection=false;
     const selected=await select();
     if(selected==='locked'){
       // An account-settings read can be blocked by the picker. Before submitting
@@ -1354,21 +1408,25 @@ function controller(page) {
         await click(control(/^no,?\s*thanks!?$/i),'PROFILE_PIN_REMOVE_UNCONFIRMED');
         await hidden(text(/^create a new pin$/i),'PROFILE_PIN_REMOVE_RESPONSE_UNCONFIRMED');
         stopUnless(await select()==='unlocked','PROFILE_PIN_REMOVAL_NOT_VERIFIED');
-        await open('/account/pin');
-        return verifyRemoval();
+        await openPinSettings();
+        await verifyRemoval();
+        return {accountReadAfterSelection};
       }
       step('YES_LETS_GO');
       await click(control(/^yes,?\s*let['’]s go!?$/i),'PROFILE_PIN_RESET_PROMPT_UNCONFIRMED');
       await one(heading,'PROFILE_PIN_RESET_SETTINGS_NOT_OPENED');
     }else{
       step('DIRECT_PROFILE_ENTRY');
-      if(entryFromPicker)stopUnless(await accountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
+      if(entryFromPicker){
+        stopUnless(await verifyPinAccountEmail()===email,'ACCOUNT_EMAIL_MISMATCH');
+        accountReadAfterSelection=true;
+      }
       await openPinSettings();
     }
     step('TOGGLE');
     await pinSettings();
     await disableExistingPin();
-    if(remove)return verifyRemoval();
+    if(remove){await verifyRemoval();return {accountReadAfterSelection};}
     stopUnless(await toggleState()==='false','PROFILE_PIN_NOT_CONFIRMED_OFF');
     await beforeMutation();
     await clickToggle('PROFILE_PIN_TOGGLE_UNCONFIRMED');
@@ -1431,7 +1489,7 @@ function controller(page) {
       await pinSettings();
       for(let attempt=0;attempt<16;attempt++){
         await checkOrigin();
-        if(await toggleState()==='true'){step('PIN_SAVE_CONFIRMED');return true;}
+        if(await toggleState()==='true'){step('PIN_SAVE_CONFIRMED');return {accountReadAfterSelection};}
         await delay(250);
       }
     }catch(error){if(chromeCrash(error))throw error;}
@@ -1532,7 +1590,7 @@ function controller(page) {
           const pinTarget={profileId:target.profileId,name,profileRoute:existing.route,primary:existing.primary,pinCheckpoint:true};
           stage='SET_EXISTING_PROFILE_PIN';
           let authorized=false;
-          await setupNewProfilePin(name,existing.route,pin,job.email,getPassword,{
+          const {accountReadAfterSelection}=await setupNewProfilePin(name,existing.route,pin,job.email,getPassword,{
             primary:existing.primary,remove:job.pinRemove===true,pickerReady:i>0,
             entryFromPicker:entryFromPicker&&i===0,expectedRoute:target.expectedRoute,beforeMutation:async()=>{
             if(authorized)return;
@@ -1542,7 +1600,7 @@ function controller(page) {
             sentMutation=true;replaySafe=false;
           }});
           if(entryFromPicker&&i===0){
-            stopUnless(await accountEmail()===job.email,'ACCOUNT_EMAIL_MISMATCH');
+            if(!accountReadAfterSelection)stopUnless(await verifyPinAccountEmail()===job.email,'ACCOUNT_EMAIL_MISMATCH');
             await emit('account');
           }
           finish(target,{name,primary:existing.primary,profileRoute:existing.route,pinVerified:true});
