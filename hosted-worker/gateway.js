@@ -73,6 +73,35 @@ async function openServiceTab(port,key,request=fetch){
   }
   return tab.id;
 }
+
+// Clear Google/YouTube login data in the active Chrome context only.
+async function freshYouTubeLogin(port, connect = require('playwright').chromium.connectOverCDP.bind(require('playwright').chromium)){
+  if(!Number.isInteger(port)||port<1||port>65535)throw Error('INVALID_LOCAL_CDP_PORT');
+  const googleDomain=/^(?:\.)?(?:[a-z0-9-]+\.)*(?:google\.com|youtube\.com)$/i;
+  const googleOrigin=value=>{try{const u=new URL(value);return u.protocol==='https:'&&googleDomain.test(u.hostname)?u.origin:'';}catch{return '';}};
+  const browser=await connect('http://127.0.0.1:'+port,{timeout:10000});
+  let cdp;
+  try{
+    const contexts=browser.contexts();
+    if(contexts.length!==1)throw Error('CHROME_CONTEXT_AMBIGUOUS');
+    const context=contexts[0], old=context.pages();
+    const origins=new Set(['https://google.com','https://www.google.com','https://accounts.google.com','https://families.google.com','https://myaccount.google.com','https://youtube.com','https://www.youtube.com','https://m.youtube.com','https://music.youtube.com']);
+    for(const page of old){const origin=googleOrigin(page.url());if(origin)origins.add(origin);}
+    for(const cookie of await context.cookies())if(googleDomain.test(cookie.domain))origins.add('https://'+cookie.domain.replace(/^\./,''));
+    const page=await context.newPage();
+    for(const previous of old)if(googleOrigin(previous.url()))await previous.close();
+    cdp=await context.newCDPSession(page);
+    for(const origin of origins)await cdp.send('Storage.clearDataForOrigin',{origin,storageTypes:'all'});
+    await context.clearCookies({domain:googleDomain});
+    if((await context.cookies()).some(cookie=>googleDomain.test(cookie.domain)))throw Error('GOOGLE_COOKIES_REMAIN');
+    await page.bringToFront();
+    await page.goto('https://accounts.google.com/ServiceLogin?continue='+encodeURIComponent('https://families.google.com/families'),{waitUntil:'domcontentloaded',timeout:25000});
+  }finally{
+    if(cdp)await cdp.detach().catch(()=>{});
+    await browser.close().catch(()=>{});
+  }
+}
+
 const { profileStorageUsage } = require('./chrome-storage');
 const { passwordForManager } = require('./google-login');
 const { memoryPressure } = require('./memory-guard');
@@ -229,6 +258,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   let worker;
   let familyWorker;
   let familyBusy = false;
+  let freshLoginInProgress = false;
   let familyDeliveryHolds=new Set(),unreportedFamilyHolds=new Set();
   let familyDisplayJob='',crDisplayJob=false;
   let familyTabOpen = false;
@@ -994,22 +1024,24 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if(route==='/service/login'&&req.method==='POST'){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
-        const key=(await body(req)).get('service');
-        if(!Object.hasOwn(services,key))return res.writeHead(400).end();
+        const form=await body(req),key=form.get('service'),fresh=form.get('fresh')==='yes';
+        if(!Object.hasOwn(services,key)||fresh&&key!=='youtube')return res.writeHead(400).end();
+        if(fresh&&(!familyEnabled||pendingFamilySetup?.requestId||pendingFamilySetup?.automatic||checkingQueue||pendingLogin))return html(res,409,'<h1>Fresh Login unavailable</h1><p>Finish the active verification or queue check first, then retry.</p><a href="/#family-controls">Back to YouTube</a>');
         // A service tile is not permission to interrupt a pending account login.
         if(activeCrLogin()){
           console.log('SERVICE_LOGIN_DEFERRED_CR_VERIFY',stockId,key.toUpperCase());
           return html(res,202,'<h1>Crunchyroll · Login in progress</h1><p>Automatic login and account verification are running. They will resume the queue automatically. No manual login is needed unless requested.</p><a class="button" href="/">Live status</a><a class="button" href="'+liveDesktopPath+'">Live desktop · View only</a>');
         }
         // Preserve a selected manager's pending verification.
-        if(key==='youtube'&&pendingFamilySetup&&exclusiveMode==='youtube'){
+        if(!fresh&&key==='youtube'&&pendingFamilySetup&&exclusiveMode==='youtube'){
           if(modeChanging||switching||shuttingDown||familyBusy)return html(res,409,'<h1>Manager verification in progress</h1><a href="/">Back</a>');
           if(familyWorker)familyMessage('focus');else startFamilyTab(true,true);
           return redirect(res,desktopPath);
         }
         if(priorityActive()||handoffAt||modeChanging||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||(worker&&queueHadJob)||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser busy</h1><p>চলমান কাজ শেষ হলে আবার Login চাপুন।</p><a class="button" href="/">Back</a>');
-        modeChanging=true;let timer;
+        modeChanging=true;freshLoginInProgress=fresh;let timer;
         try{
+          if(fresh){disconnectAdmin();clearTimeout(pendingFamilySetup?.reviewTimer);}
           pendingFamilySetup=null;
           writePrivateFile(exclusiveFile,key+'\n');exclusiveMode=key;exclusiveRun=false;stopGeneration++;
           fs.rmSync(familyWindowFile,{force:true});
@@ -1019,11 +1051,21 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           if(familyWorker){drains.push(new Promise(resolve=>familyWorker.once('close',resolve)));familyMessage('drain');}
           const done=await Promise.race([Promise.all(drains).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),25000);})]);
           if(!done||worker||familyWorker)throw Error('DRAIN_TIMEOUT');
-          await openServiceTab(chromeDebugPort,key);
+          if(fresh){
+            for(const file of fs.readdirSync(stateDir)){
+              if(!/^youtube-family-last-verified(?:-[a-f0-9]{24})?$/.test(file))continue;
+              const full=join(stateDir,file);
+              let proof;try{proof=JSON.parse(fs.readFileSync(full,'utf8'));}catch{continue;}
+              if(proof.stock===stockId)fs.rmSync(full,{force:true});
+            }
+            familyStatus='DISCONNECTED';familyTabOpen=false;familyCheckAt=0;
+            await freshYouTubeLogin(chromeDebugPort);
+            console.log('YOUTUBE_FAMILY_FRESH_LOGIN_OPEN');
+          }else await openServiceTab(chromeDebugPort,key);
           console.log('SERVICE_LOGIN_OPEN '+key.toUpperCase());
           return redirect(res,desktopPath);
         }catch(error){console.warn('SERVICE_LOGIN_FAILED '+(error.message==='DRAIN_TIMEOUT'?'DRAIN_TIMEOUT':'BROWSER_UNAVAILABLE'));return html(res,503,'<h1>Login tab unavailable</h1><p>Dashboard থেকে আবার Login চেষ্টা করুন অথবা Resume automatic queue চাপুন।</p><a class="button" href="/">Back</a>');}
-        finally{clearTimeout(timer);modeChanging=false;}
+        finally{clearTimeout(timer);freshLoginInProgress=false;modeChanging=false;}
       }
       if(route==='/prime/profile/create'&&req.method==='POST'){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
@@ -1355,7 +1397,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             '<form method="post" action="/youtube-family/select"><label for="family-manager">Gmail address</label><input id="family-manager" name="manager" type="email" maxlength="254" required placeholder="Gmail"><label for="used-slots">Used slots · Optional</label><input id="used-slots" name="usedSlots" type="number" inputmode="numeric" min="0" max="5" step="1" placeholder="0–5"><small class="compact-note">নতুন Gmail-এর জন্য। ফাঁকা = প্রাথমিক ৫টি খালি; Google সঠিক সংখ্যা যাচাই করবে।</small><div class="actions"><button class="account-primary">Select manager</button><button class="success" name="register" value="yes">'+glyph('plus')+' Add &amp; select</button></div></form>'+
             '<form method="post" action="/youtube-family/select"><input type="hidden" name="manager" value="primary"><button class="compact-action">'+glyph('swap')+' Switch back to primary</button></form>'+
             '<small class="compact-note">যে Gmail-এ Login করেছেন সেটিই লিখুন। Manager ঠিক থাকলে বদলাবেন না। এরপর <a href="#service-logins">Run selected service</a> চাপুন।</small></div>'+
-            '<details class="compact-disclosure"><summary>'+glyph('shield')+'<span><strong>Setup &amp; routing help</strong><small>Verification · Automatic routing</small></span>'+glyph('chevron')+'</summary><div class="disclosure-body"><small>STEP 5 · Worker Ready = নির্বাচিত Gmail যাচাই সফল। Waiting for manager verification = Gmail মিলিয়ে দেখুন। Automatic routing: primary first, then other verified production managers with capacity. Sandbox stays separate. Select a registered manager, open Google Family, verify the login, then resume the queue.</small></div></details>':'<p>Google Family manager configuration is unavailable.</p>')+accountLogin('youtube','Manual login / control')+'</article>' : '') +
+            '<details class="compact-disclosure"><summary>'+glyph('shield')+'<span><strong>Setup &amp; routing help</strong><small>Verification · Automatic routing</small></span>'+glyph('chevron')+'</summary><div class="disclosure-body"><small>STEP 5 · Worker Ready = নির্বাচিত Gmail যাচাই সফল। Waiting for manager verification = Gmail মিলিয়ে দেখুন। Automatic routing: primary first, then other verified production managers with capacity. Sandbox stays separate. Select a registered manager, open Google Family, verify the login, then resume the queue.</small></div></details>':'<p>Google Family manager configuration is unavailable.</p>')+accountLogin('youtube','Manual login / control')+(familyEnabled?'<form class="account-login-form" method="post" action="/service/login" onsubmit="return confirm(&quot;Clear Google and YouTube logins in this browser? Other service logins and saved orders remain.&quot;)"><input type="hidden" name="service" value="youtube"><input type="hidden" name="fresh" value="yes"><button class="compact-action warning" type="submit">'+glyph('refresh')+' FRESH LOGIN</button></form><small class="compact-note">Clear Google / YouTube login in this browser only. Then sign in with the new Gmail.</small>':'')+'</article>' : '') +
 
           (session.admin?'<article class="service-card prime-card" id="prime-controls" role="tabpanel" aria-labelledby="account-tab-prime" data-account-pane="prime" hidden><h3>Amazon Prime</h3><p class="compact-note">Production profile creation · use your existing signed-in account. Open Prime, then create the named profile. PIN and avatar settings remain manual.</p>'+accountLogin('prime','Manual login / control')+'<form method="post" action="/prime/profile/create"><label for="prime-profile-name">Profile name</label><input id="prime-profile-name" name="profileName" maxlength="60" required placeholder="Profile name"><label><input type="checkbox" name="confirmAccount" value="yes" required> Confirm the open authorized Prime account</label><button class="account-primary">'+glyph('plus')+' CREATE PROFILE</button></form>'+'</article>':'')+'</div></section>' +
           '<script>'+accountTabsScript+';(()=>{const input=document.getElementById("prime-profile-name");if(!input)return;try{const name=sessionStorage.getItem("eh-prime-profile-draft");sessionStorage.removeItem("eh-prime-profile-draft");if(name){input.value=name;document.getElementById("account-tab-prime")?.click();}}catch{}})();</script>' +
@@ -1410,7 +1452,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
-    if(session.admin&&(handoffAt||priorityActive())){socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
+    if(session.admin&&(handoffAt||priorityActive()||freshLoginInProgress)){socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}
     if(session.admin){cancelManualExit();adminViewerSockets.add(socket);socket.once('close',()=>{adminViewerSockets.delete(socket);if(!adminViewerSockets.size)scheduleManualExit();});}
     if (!session.admin) {
       scopedViewerSockets.add(socket);
