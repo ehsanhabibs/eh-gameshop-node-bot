@@ -110,6 +110,8 @@ public class ReleaseTest {
             .put("sha256","a".repeat(64)).put("url","https://github.com/ehsanhabibs/eh-gameshop-node-bot/releases/download/eh-sms-bridge-v1.2/EH-SMS-Bridge-1.2.apk");
         assertEquals(3,UpdateCheck.parse(info,2).code());
         assertNull(UpdateCheck.parse(info,3));
+        assertEquals(3,UpdateCheck.parse(new JSONObject(info.toString()).put("url",
+            "https://raw.githubusercontent.com/ehsanhabibs/eh-gameshop-node-bot/refs/tags/eh-sms-bridge-apk-v1.2/sms-bridge/apk/EH-SMS-Bridge-1.2.apk"),2).code());
         assertNull(UpdateCheck.parse(info,4));
         assertThrows(java.io.IOException.class,()->UpdateCheck.parse(new JSONObject(info.toString()).put("packageId","shop.other"),2));
         assertThrows(java.io.IOException.class,()->UpdateCheck.parse(new JSONObject(info.toString()).put("signerSha256","a".repeat(64)),2));

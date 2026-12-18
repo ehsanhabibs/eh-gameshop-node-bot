@@ -19,6 +19,7 @@ import org.json.JSONObject;
 final class UpdateCheck {
     static final String SIGNER="b5274d30b697720142b1aaaccab4ec4198f8397a3f9dd44133ef789a8cdf7cac";
     private static final String RELEASE="https://github.com/ehsanhabibs/eh-gameshop-node-bot/releases/download/";
+    private static final String TAGGED="https://raw.githubusercontent.com/ehsanhabibs/eh-gameshop-node-bot/refs/tags/";
     private static final int MAX_BYTES=24*1024*1024;
     record Release(int code,String version,String sha256,URL url) {}
 
@@ -39,10 +40,13 @@ final class UpdateCheck {
         String name=info.getString("versionName");
         String digest=info.getString("sha256");
         String url=info.getString("url");
+        String filename="EH-SMS-Bridge-"+name+".apk";
+        boolean published=url.equals(RELEASE+"eh-sms-bridge-v"+name+"/"+filename) ||
+            url.equals(TAGGED+"eh-sms-bridge-apk-v"+name+"/sms-bridge/apk/"+filename);
         if(!"shop.eh.bridge".equals(info.optString("packageId")) || !SIGNER.equals(info.optString("signerSha256")) ||
             !name.matches("[1-9]\\d{0,2}\\.\\d{1,3}(?:\\.\\d{1,3})?") || code<1 ||
             !digest.matches("[0-9a-f]{64}") ||
-            !url.equals(RELEASE+"eh-sms-bridge-v"+name+"/EH-SMS-Bridge-"+name+".apk"))throw new IOException();
+            !published)throw new IOException();
         return code<=installed?null:new Release(code,name,digest,new URL(url));
     }
 
@@ -95,7 +99,8 @@ final class UpdateCheck {
         for(int redirects=0;redirects<=3;redirects++) {
             String host=url.getHost();
             if(!"https".equals(url.getProtocol()) || url.getUserInfo()!=null || (url.getPort()!=-1 && url.getPort()!=443) ||
-                (release?!(host.equals("github.com") || host.equals("release-assets.githubusercontent.com"))
+                (release?!(host.equals("github.com") || host.equals("release-assets.githubusercontent.com") ||
+                    host.equals("raw.githubusercontent.com"))
                     :!host.equals(BridgeApi.HOST)))throw new IOException();
             HttpsURLConnection connection=(HttpsURLConnection)url.openConnection();
             connection.setInstanceFollowRedirects(false);
