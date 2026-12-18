@@ -1164,22 +1164,37 @@ function controller(page) {
     };
     const clickToggle=async reason=>{
       const input=await pinToggle(reason);
+      await checkOrigin();
+      stopUnless(await safeTarget(input),reason);
+      // A native checkbox may be visually hidden inside a styled switch.
+      // Resolve its actual associated label or semantic wrapper first.
+      const label=input.locator('xpath=ancestor::label[1]').filter({visible:true});
       const labelId=await tabRead(input.evaluate(el=>
         el instanceof HTMLInputElement&&el.type==='checkbox'&&el.labels?.length===1 ? el.labels[0].htmlFor : null));
-      // Some builds style the native checkbox offscreen and use its label.
-      // Only click the label associated with the verified settings control.
-      if(labelId!==null){
-        const label=labelId&&/^[\w:-]{1,128}$/.test(labelId) ?
-          page.locator('label[for='+JSON.stringify(labelId)+']').filter({visible:true}) :
-          input.locator('xpath=ancestor::label[1]').filter({visible:true});
-        if(await count(label)===1){
-          await checkOrigin();
-          stopUnless(await safeTarget(input),reason);
-          return click(label,reason);
-        }
-      }
-      try{return await click(input,reason);}
-      catch(error){step('TOGGLE_CLICK_FAILED');throw error;}
+      const external=labelId&&/^[\w:-]{1,128}$/.test(labelId)?
+        page.locator('label[for='+JSON.stringify(labelId)+']').filter({visible:true}):label;
+      const wrapper=input.locator('xpath=ancestor::*[@role="switch" or @role="checkbox"][1]').filter({visible:true});
+      let target=input;
+      if(await count(external)===1){target=external;step('TOGGLE_LABEL');}
+      else if(await count(label)===1){target=label;step('TOGGLE_WRAPPING_LABEL');}
+      else if(await count(wrapper)===1){target=wrapper;step('TOGGLE_WRAPPER');}
+      else step('TOGGLE_CONTROL');
+      // Trial click is read-only: it checks visibility, stability and hit target.
+      // If the native checkbox is not pointer-actionable, keyboard Space is
+      // its standard activation, but only after verifying actual focus.
+      await one(target,reason);
+      stopUnless(await safeTarget(target),reason);
+      const actionable=await target.click({trial:true,timeout:3500}).then(()=>true,()=>false);
+      await checkOrigin();
+      if(actionable){await click(target,reason);return;}
+      const native=await tabRead(input.evaluate(el=>el instanceof HTMLInputElement&&el.type==='checkbox'&&!el.disabled));
+      stopUnless(native,reason);
+      await at(reason,()=>input.focus({timeout:3500}));
+      stopUnless(await tabRead(input.evaluate(el=>el.ownerDocument.activeElement===el)),reason);
+      step('TOGGLE_KEYBOARD');
+      await checkOrigin();
+      await at(reason,()=>input.press('Space',{timeout:3500}));
+      await checkOrigin();
     };
     const openPicker=async()=>{
       await checkOrigin();
@@ -1254,11 +1269,11 @@ function controller(page) {
     const openPinSettings=async()=>{
       if(await count(pinProfileMenu)===1){
         await click(pinProfileMenu,'PROFILE_PIN_PROFILE_MENU_UNCONFIRMED');
-        const settings=control(/^settings$/i);
+        const settings=control(/^(?:account )?settings$/i);
         await settings.first().waitFor({timeout:1500}).catch(()=>{});
         if(await count(settings)===1){
           await click(settings,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
-          const link=page.getByRole('link',{name:/^profile pin$/i}).filter({visible:true});
+          const link=control(/^profile pin$/i).or(page.locator('a[href="/account/pin"]').filter({visible:true})).filter({visible:true});
           await link.first().waitFor({timeout:1500}).catch(()=>{});
           if(await count(link)===1){
             await click(link,'PROFILE_PIN_SETTINGS_UNCONFIRMED');
