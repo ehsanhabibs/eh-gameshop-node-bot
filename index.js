@@ -2291,6 +2291,19 @@ async function runTelegramPolling(bot,{isStopping,sleep,log,now=Date.now}){
 
 async function startApplication() {
   await connectMongoAndLoad();
+  // One-time approved identity repair is performed in the process that owns
+  // the MongoDB snapshot, before startup handlers can write an older copy.
+  if (process.env.CRUNCHYROLL_APPROVED_IDENTITY_REPAIR) {
+    try {
+      const approval=JSON.parse(process.env.CRUNCHYROLL_APPROVED_IDENTITY_REPAIR);
+      const result=await require('./lib/crunchyroll-approved-identity-repair')
+        .applyApprovedIdentityRepair(data,approval,saveData);
+      console.info('CR_APPROVED_IDENTITY_REPAIR',result.repaired,result.already?'ALREADY_APPLIED':'COMMITTED');
+    } catch (error) {
+      const marker=/^[A-Z][A-Z0-9_]{1,55}$/.test(error?.message||'')?error.message:'PERSISTENCE_OR_INPUT_ERROR';
+      console.warn('CR_APPROVED_IDENTITY_REPAIR_BLOCKED',marker);
+    }
+  }
   const spotifyBackfill=stocks.filter(st=>spotifyStock.ensureSlot(st,data,dhakaToday()));
   const priceRepair=stockSellingPrice.reconcileSpotify(data.products||[],stocks,dhakaToday());
   if(priceRepair.count)data.products=priceRepair.rows;
