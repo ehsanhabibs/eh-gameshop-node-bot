@@ -1206,10 +1206,10 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
       return rateScreen(ctx,f.id,f.page);
     }
     if (f.mode === 'search') {
-      const q = input.toLowerCase(); const visibleOrders = isAdmin(ctx) ? (data.orders || []) : resellerOrders(data,ctx.from.id); const orders = visibleOrders.filter(o => [o.orderCode, o.id, o.customerName, o.userId, o.accountEmail].some(v => String(v || '').toLowerCase().includes(q)));
+      const q = input.toLowerCase(); const visibleOrders = isAdmin(ctx) ? (data.orders || []) : resellerOrders(data,ctx.from.id); const unified=require('./lib/unified-order-search'); const orders=unified.search(visibleOrders,unified.youtubeOrders(data,ctx.from.id,isAdmin(ctx)),q);
       const visibleTickets = isAdmin(ctx) ? (data.tickets || []) : (data.tickets || []).filter(t => String(t.customerId)===String(ctx.from.id)); const tickets = visibleTickets.filter(t => [t.id, t.orderId, t.customerName, t.customerId, t.issue].some(v => String(v || '').toLowerCase().includes(q)));
       flows.delete(ctx.from.id);
-      return ctx.reply(`🔎 <b>SEARCH RESULTS</b>\n\n<b>Orders</b>\n${orders.map(o => `${safe(o.orderCode || o.id)} · ${safe(o.productName || o.product)} · ${money(o.price)}`).join('\n') || 'No orders'}\n\n<b>Tickets</b>\n${tickets.map(t => `${safe(t.id)} · Order ${safe(t.orderId)} · ${safe(t.status)}\n${safe(t.issue)}`).join('\n') || 'No tickets'}`, { parse_mode: 'HTML' });
+      return ctx.reply(`🔎 <b>SEARCH RESULTS</b>\n\n<b>Orders</b>\n${orders.map(o => `${safe(o.orderCode || o.id)} · ${safe(o.productName || o.product)} · ${safe(o.status||'Pending')} · ${money(o.price)}`).join('\n') || 'No orders'}\n\n<b>Tickets</b>\n${tickets.map(t => `${safe(t.id)} · Order ${safe(t.orderId)} · ${safe(t.status)}\n${safe(t.issue)}`).join('\n') || 'No tickets'}`, { parse_mode: 'HTML' });
     }
     return next();
   });
