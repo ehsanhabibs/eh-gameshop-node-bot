@@ -33,8 +33,8 @@ test("standalone membership orders use shared rate and ledger only after activat
  assert.equal(engine.directPackage(id),null);r.active=true;assert.equal(engine.directPackage(id),null);
  r.creditAuthorized=true;assert.equal(engine.directPackage(id).price,55);
  const {order}=await engine.submit({identity:h.pilot.youtubeIdentity(phone),packageCode:"paid:yt",email:"member@example.test",idempotencyKey:"a".repeat(32),quotedPrice:55});
- assert.equal(order.resellerId,id);assert.equal(h.data.ledger[0].resellerId,id);assert.equal(financialSummary(h.data,id).due,55);
- assert.ok(whatsappPolicy(h.data,order));assert.equal(h.pilot.panelDetails(phone).due,55);
+ assert.equal(order.resellerId,id);assert.equal(h.data.ledger[0].resellerId,id);assert.equal(financialSummary(h.data,id).due,0);
+ assert.ok(whatsappPolicy(h.data,order));assert.equal(h.pilot.panelDetails(phone).due,0);
  r.active=false;assert.equal(h.pilot.youtubeIdentity(phone),null);assert.equal(await h.pilot.registerStandalone(phone,"Duplicate"),null);
  }finally{if(old===undefined)delete process.env.WHATSAPP_MULTI_RESELLER;else process.env.WHATSAPP_MULTI_RESELLER=old;}
 });

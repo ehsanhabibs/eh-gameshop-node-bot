@@ -9,7 +9,7 @@ test('reseller invite and activation are manual credit orders, not stock orders 
  const p=c.parseNewProduct('Google AI Pro | 200 | 30 | '+type),data={resellers:{'12345':{active:true,creditAuthorized:true}},orders:[],ledger:[]};
  const target=s.target(p,'customer@example.com',1);const order=domain.createResellerCartOrder(data,{resellerId:'12345',lines:[{product:p.name,quantity:1,priceEach:175,packageName:p.package,durationDays:p.durationDays}]});
  s.attachReseller(order,p,target);
- assert.equal(order.deliveryMode,'Manual');assert.equal(order.status,'Manual Delivery');assert.equal(order.paymentStatus,'Due');assert.equal(order.items[0].serviceTarget,target);assert.equal(order.items[0].status,'Manual Delivery');assert.equal(domain.dueForReseller(data,'12345'),175);
+ assert.equal(order.deliveryMode,'Manual');assert.equal(order.status,'Manual Delivery');assert.equal(order.paymentStatus,'Due');assert.equal(order.items[0].serviceTarget,target);assert.equal(order.items[0].status,'Manual Delivery');assert.equal(data.ledger[0].debit,175);assert.equal(domain.dueForReseller(data,'12345'),0);
  assert.equal(s.state(order),'ready');assert.equal(s.state({...order,isTest:true}),'blocked');assert.equal(s.state({...order,sandbox:true}),'blocked');assert.equal(s.state({...order,paymentStatus:'Verified'}),'blocked');
  s.complete(order,'2026-12-08','1');assert.equal(order.status,'Completed');assert.equal(order.paymentStatus,'Due');assert.equal(domain.dueForReseller(data,'12345'),175);assert.equal(data.ledger.length,1);assert.throws(()=>s.complete(order,'2026-12-08','1'));
  assert.equal(s.state(order),'notify');
