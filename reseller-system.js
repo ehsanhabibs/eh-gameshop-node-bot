@@ -23,6 +23,7 @@ const sandbox=require('./lib/sandbox-reseller');
 const { syncTrackedMessages } = require('./lib/telegram-message-sync');
 const youtubeRequests = require('./lib/youtube-requests');
 const supportLinks=require('./lib/support-order-links');
+const loginSupport=require('./lib/reseller-login-support');
 const { paymentNumbers, paymentInstructions, sendPaymentCard, sendPaymentDiff, sendPaymentWidget, syncDueMessages, isMenuInput } = require('./lib/v1216-corrections');
 const {activationHandoffHtml}=require('./lib/activation-handoff');
 
@@ -133,7 +134,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   }
   const resellerHomeKeyboard=()=>Markup.keyboard(resellerStore.homeKeyboardRows()).resize().persistent();
   function productLabel(name){const n=String(name||'').toLowerCase();if(n.includes('prime')||n==='prime')return 'Amazon Prime';if(n.includes('youtube'))return 'YouTube Premium';return String(name||'Product');}
-  function resellerMenuHtml(r){return `<h2>𝗥ᴇꜱᴇʟʟᴇʀ 𝗣ᴀɴᴇʟ</h2><p>Welcome, <b>${safe(r.name||'Reseller')}</b> · ${safe(r.tier||'Rate 1')}</p><table bordered compact><tr><th>ACCOUNT</th><td>${r.active?'🟢 ACTIVE':'🔴 INACTIVE'}</td></tr><tr><th>CREDIT</th><td>${r.creditAuthorized?'🟢 ON':'🔴 OFF'}</td></tr><tr><th>${!sandbox.isOwner(r.id)&&domain.dueForReseller(data,r.id)<0?'ADVANCE BALANCE':'OUTSTANDING DUE'}</th><td>${money(Math.abs(sandbox.isOwner(r.id)?sandbox.due(data,r.id):domain.dueForReseller(data,r.id)))}</td></tr></table><p>Choose an action below. All reseller work is handled here in Telegram.</p><tg-button-row><tg-button type="callback_data" style="success" data="rs:shop">🛒 ORDER NOW</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:orders">📦 MY ORDERS</tg-button><tg-button type="callback_data" data="rs:sales">📊 PURCHASE REPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:ytrequests">⎚ YOUTUBE REQUESTS</tg-button><tg-button type="callback_data" data="rs:statement">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rs:support">🆘 SUPPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rq:open">➕ REQUEST A PRODUCT</tg-button></tg-button-row>${sandbox.isOwner(r.id)?'<tg-button-row><tg-button type="callback_data" style="primary" data="sb:list">SANDBOX · RESTORE ORDER</tg-button></tg-button-row>':''}`;}
+  function resellerMenuHtml(r){return `<h2>𝗥ᴇꜱᴇʟʟᴇʀ 𝗣ᴀɴᴇʟ</h2><p>Welcome, <b>${safe(r.name||'Reseller')}</b> · ${safe(r.tier||'Rate 1')}</p><table bordered compact><tr><th>ACCOUNT</th><td>${r.active?'🟢 ACTIVE':'🔴 INACTIVE'}</td></tr><tr><th>CREDIT</th><td>${r.creditAuthorized?'🟢 ON':'🔴 OFF'}</td></tr><tr><th>${!sandbox.isOwner(r.id)&&domain.dueForReseller(data,r.id)<0?'ADVANCE BALANCE':'OUTSTANDING DUE'}</th><td>${money(Math.abs(sandbox.isOwner(r.id)?sandbox.due(data,r.id):domain.dueForReseller(data,r.id)))}</td></tr></table><p>Choose an action below. All reseller work is handled here in Telegram.</p><tg-button-row><tg-button type="callback_data" style="success" data="rs:shop">🛒 ORDER NOW</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:orders">📦 MY ORDERS</tg-button><tg-button type="callback_data" data="rs:sales">📊 PURCHASE REPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:ytrequests">⎚ YOUTUBE REQUESTS</tg-button><tg-button type="callback_data" data="rs:statement">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rs:support">🆘 SUPPORT</tg-button><tg-button type="callback_data" data="rs:loginhelp">LOGIN SUPPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rq:open">➕ REQUEST A PRODUCT</tg-button></tg-button-row>${sandbox.isOwner(r.id)?'<tg-button-row><tg-button type="callback_data" style="primary" data="sb:list">SANDBOX · RESTORE ORDER</tg-button></tg-button-row>':''}`;}
   function resellerOrderCategoriesHtml(ctx){return resellerStore.liveStoreHtml(resellerStore.activeStorePreset(data),{botUsername:ctx.botInfo?.username||''});}
 
   function resellerQuantityHtml(f,r){const unit=tierPrice(r,f.product.name,Number(f.product.price||0)),total=unit*Number(f.quantity||1),qty=Number(f.quantity||1);return `<h2>🧾 ORDER PREVIEW</h2><table bordered compact><tr><th>PRODUCT</th><td>${safe(productText(productLabel(f.product.name)))}</td></tr><tr><th>PACKAGE</th><td>${safe(f.product.package||f.product.duration||'Standard')}</td></tr><tr><th>UNIT PRICE</th><td>${money(unit)}</td></tr><tr><th>TOTAL DUE</th><td><b>${money(total)}</b></td></tr><tr><th>⛟ DELIVERY TO</th><td>Your reseller Telegram account</td></tr></table><table compact><tr><td align="center"><tg-button type="callback_data" style="success" data="rs:qty:minus">&nbsp;&nbsp;−&nbsp;&nbsp;</tg-button></td><td align="center"><tg-button type="disabled">QTY: ${qty}</tg-button></td><td align="center"><tg-button type="callback_data" style="success" data="rs:qty:plus">&nbsp;&nbsp;＋&nbsp;&nbsp;</tg-button></td></tr></table><tg-button-row><tg-button type="callback_data" style="success" data="rs:confirm">CONFIRM ORDER</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rs:cancel">CANCEL</tg-button></tg-button-row>`;}
@@ -913,6 +914,20 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     }
     return showSupport(ctx,order,'sent',ticket,messageId);
   }
+  bot.action(/^rs:loginorder:([A-Za-z0-9_-]{1,45})$/,async ctx=>{
+    const id=String(ctx.from.id);
+    if(ctx.chat?.type!=='private'||isAdmin(ctx)||!access.panel(data.resellers?.[id]))return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});
+    const order=supportLinks.ownedOrder(data,ctx.match[1],id);
+    if(!order||String(order.resellerId)!==id||!(order.items||[]).some(i=>loginSupport.findOrders(data,id,i.accountEmail).includes(order)))return ctx.answerCbQuery('Order unavailable.',{show_alert:true});
+    await ctx.answerCbQuery();return showSupport(ctx,order);
+  });
+  bot.action('rs:loginhelp',async ctx=>{
+    const id=String(ctx.from.id);
+    if(ctx.chat?.type!=='private'||isAdmin(ctx)||!access.panel(data.resellers?.[id]))return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});
+    await ctx.answerCbQuery();
+    flows.set(ctx.from.id,{mode:'loginSupportEmail'});
+    return ctx.reply('LOGIN SUPPORT\nSend the account email to find your active order. Do not send passwords or verification codes.',Markup.inlineKeyboard([[styledCallback('BACK TO MENU','rs:menu','primary')]]));
+  });
   bot.action(/^rs:(ticket|otp|supportback):([A-Za-z0-9_-]{1,45})$/,async ctx=>{
     if(ctx.chat?.type!=='private'||isAdmin(ctx)||!data.resellers?.[String(ctx.from.id)]?.active)return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});
     const order=supportLinks.ownedOrder(data,ctx.match[2],ctx.from.id);
@@ -1131,6 +1146,15 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
       return showSupport(ctx,order);
     }
     if (input.startsWith('/')) return next();
+    if(f.mode==='loginSupportEmail'){
+      const id=String(ctx.from.id);
+      if(ctx.chat?.type!=='private'||isAdmin(ctx)||!access.panel(data.resellers?.[id])){flows.delete(ctx.from.id);return next();}
+      const matches=loginSupport.findOrders(data,id,input);
+      if(!matches.length)return ctx.reply('No active delivered order matches this email. Check the email or use Support.');
+      flows.delete(ctx.from.id);
+      if(matches.length===1)return showSupport(ctx,matches[0]);
+      return ctx.reply('Select an order for login assistance:',Markup.inlineKeyboard(matches.slice(0,20).map(o=>[styledCallback(String(o.id),'rs:loginorder:'+o.id,'primary')])));
+    }
     if(f.mode==='dueManagement'){if(!await adjustmentAdmin(ctx))return;if(f.step==='amount'){if(!/^\d+(?:\.\d{1,2})?$/.test(input))return ctx.reply('Enter a valid amount.');f.amount=Number(input);return dueReasons(ctx,f);}if(f.step==='tx'){f.tx=input.toUpperCase()==='SKIP'?'':input;return duePreview(ctx,f);}return ctx.reply('Use the adjustment buttons.');}
     if(f.mode==='resellerServiceTarget'){
       const r=data.resellers?.[String(ctx.from.id)];if(ctx.chat?.type!=='private'||!r?.active||!r.creditAuthorized){flows.delete(ctx.from.id);return ctx.reply('Active reseller credit access required.');}
