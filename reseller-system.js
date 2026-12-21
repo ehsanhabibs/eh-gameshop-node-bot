@@ -24,6 +24,7 @@ const { syncTrackedMessages } = require('./lib/telegram-message-sync');
 const youtubeRequests = require('./lib/youtube-requests');
 const supportLinks=require('./lib/support-order-links');
 const loginSupport=require('./lib/reseller-login-support');
+const gmailMetadata=require('./lib/gmail-metadata');
 const { paymentNumbers, paymentInstructions, sendPaymentCard, sendPaymentDiff, sendPaymentWidget, syncDueMessages, isMenuInput } = require('./lib/v1216-corrections');
 const {activationHandoffHtml}=require('./lib/activation-handoff');
 
@@ -90,6 +91,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   const topup=require('./lib/topup-catalog');
   const styledCallback = (text, callback_data, style) => ({ text, callback_data, ...(style ? { style } : {}) });
   const flows = new Map();
+  const mailCooldown=gmailMetadata.createLimiter();
   const directoryModes=new Map(),adjustmentLocks=new Set(),orderSubmitLocks=new Set();
   const directoryMode=ctx=>directoryModes.get(String(ctx.from.id))||'recent';
   const homeMessageRefs = bot.__ehResellerHomeMessageRefs ||= new Map();
@@ -134,7 +136,7 @@ function registerResellerSystem(bot, { data, saveData, isAdmin, renderPreview, s
   }
   const resellerHomeKeyboard=()=>Markup.keyboard(resellerStore.homeKeyboardRows()).resize().persistent();
   function productLabel(name){const n=String(name||'').toLowerCase();if(n.includes('prime')||n==='prime')return 'Amazon Prime';if(n.includes('youtube'))return 'YouTube Premium';return String(name||'Product');}
-  function resellerMenuHtml(r){return `<h2>𝗥ᴇꜱᴇʟʟᴇʀ 𝗣ᴀɴᴇʟ</h2><p>Welcome, <b>${safe(r.name||'Reseller')}</b> · ${safe(r.tier||'Rate 1')}</p><table bordered compact><tr><th>ACCOUNT</th><td>${r.active?'🟢 ACTIVE':'🔴 INACTIVE'}</td></tr><tr><th>CREDIT</th><td>${r.creditAuthorized?'🟢 ON':'🔴 OFF'}</td></tr><tr><th>${!sandbox.isOwner(r.id)&&domain.dueForReseller(data,r.id)<0?'ADVANCE BALANCE':'OUTSTANDING DUE'}</th><td>${money(Math.abs(sandbox.isOwner(r.id)?sandbox.due(data,r.id):domain.dueForReseller(data,r.id)))}</td></tr></table><p>Choose an action below. All reseller work is handled here in Telegram.</p><tg-button-row><tg-button type="callback_data" style="success" data="rs:shop">🛒 ORDER NOW</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:orders">📦 MY ORDERS</tg-button><tg-button type="callback_data" data="rs:sales">📊 PURCHASE REPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:ytrequests">⎚ YOUTUBE REQUESTS</tg-button><tg-button type="callback_data" data="rs:statement">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rs:support">🆘 SUPPORT</tg-button><tg-button type="callback_data" data="rs:loginhelp">LOGIN SUPPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rq:open">➕ REQUEST A PRODUCT</tg-button></tg-button-row>${sandbox.isOwner(r.id)?'<tg-button-row><tg-button type="callback_data" style="primary" data="sb:list">SANDBOX · RESTORE ORDER</tg-button></tg-button-row>':''}`;}
+  function resellerMenuHtml(r){return `<h2>𝗥ᴇꜱᴇʟʟᴇʀ 𝗣ᴀɴᴇʟ</h2><p>Welcome, <b>${safe(r.name||'Reseller')}</b> · ${safe(r.tier||'Rate 1')}</p><table bordered compact><tr><th>ACCOUNT</th><td>${r.active?'🟢 ACTIVE':'🔴 INACTIVE'}</td></tr><tr><th>CREDIT</th><td>${r.creditAuthorized?'🟢 ON':'🔴 OFF'}</td></tr><tr><th>${!sandbox.isOwner(r.id)&&domain.dueForReseller(data,r.id)<0?'ADVANCE BALANCE':'OUTSTANDING DUE'}</th><td>${money(Math.abs(sandbox.isOwner(r.id)?sandbox.due(data,r.id):domain.dueForReseller(data,r.id)))}</td></tr></table><p>Choose an action below. All reseller work is handled here in Telegram.</p><tg-button-row><tg-button type="callback_data" style="success" data="rs:shop">🛒 ORDER NOW</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:orders">📦 MY ORDERS</tg-button><tg-button type="callback_data" data="rs:sales">📊 PURCHASE REPORT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rs:ytrequests">⎚ YOUTUBE REQUESTS</tg-button><tg-button type="callback_data" data="rs:statement">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" data="rs:support">🆘 SUPPORT</tg-button><tg-button type="callback_data" data="rs:loginhelp">LOGIN SUPPORT</tg-button></tg-button-row>${process.env.GMAIL_METADATA_ENABLED==='1'?'<tg-button-row><tg-button type="callback_data" data="rs:mailstatus">EMAIL STATUS</tg-button></tg-button-row>':''}<tg-button-row><tg-button type="callback_data" data="rq:open">➕ REQUEST A PRODUCT</tg-button></tg-button-row>${sandbox.isOwner(r.id)?'<tg-button-row><tg-button type="callback_data" style="primary" data="sb:list">SANDBOX · RESTORE ORDER</tg-button></tg-button-row>':''}`;}
   function resellerOrderCategoriesHtml(ctx){return resellerStore.liveStoreHtml(resellerStore.activeStorePreset(data),{botUsername:ctx.botInfo?.username||''});}
 
   function resellerQuantityHtml(f,r){const unit=tierPrice(r,f.product.name,Number(f.product.price||0)),total=unit*Number(f.quantity||1),qty=Number(f.quantity||1);return `<h2>🧾 ORDER PREVIEW</h2><table bordered compact><tr><th>PRODUCT</th><td>${safe(productText(productLabel(f.product.name)))}</td></tr><tr><th>PACKAGE</th><td>${safe(f.product.package||f.product.duration||'Standard')}</td></tr><tr><th>UNIT PRICE</th><td>${money(unit)}</td></tr><tr><th>TOTAL DUE</th><td><b>${money(total)}</b></td></tr><tr><th>⛟ DELIVERY TO</th><td>Your reseller Telegram account</td></tr></table><table compact><tr><td align="center"><tg-button type="callback_data" style="success" data="rs:qty:minus">&nbsp;&nbsp;−&nbsp;&nbsp;</tg-button></td><td align="center"><tg-button type="disabled">QTY: ${qty}</tg-button></td><td align="center"><tg-button type="callback_data" style="success" data="rs:qty:plus">&nbsp;&nbsp;＋&nbsp;&nbsp;</tg-button></td></tr></table><tg-button-row><tg-button type="callback_data" style="success" data="rs:confirm">CONFIRM ORDER</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rs:cancel">CANCEL</tg-button></tg-button-row>`;}
@@ -921,6 +923,15 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     if(!order||String(order.resellerId)!==id||!(order.items||[]).some(i=>loginSupport.findOrders(data,id,i.accountEmail).includes(order)))return ctx.answerCbQuery('Order unavailable.',{show_alert:true});
     await ctx.answerCbQuery();return showSupport(ctx,order);
   });
+  function mailAllowed(ctx){return ctx.chat?.type==='private'&&String(ctx.chat.id)===String(ctx.from?.id)&&!isAdmin(ctx)&&!sandbox.isOwner(ctx.from.id)&&access.panel(data.resellers?.[String(ctx.from.id)]);}
+  async function mailPrompt(ctx){
+    if(!mailAllowed(ctx))return ctx.reply('Active reseller access required.');
+    if(process.env.GMAIL_METADATA_ENABLED!=='1')return ctx.reply('Email Status is not enabled.');
+    flows.set(ctx.from.id,{mode:'gmailMetadataEmail'});
+    return ctx.reply('EMAIL STATUS\nSend your assigned account email. Only approved sender, subject and received time are shown; never message content or verification codes.',Markup.inlineKeyboard([[styledCallback('BACK TO MENU','rs:menu','primary')]]));
+  }
+  bot.action('rs:mailstatus',async ctx=>{await ctx.answerCbQuery();return mailPrompt(ctx);});
+  bot.command('emailstatus',mailPrompt);
   bot.action('rs:loginhelp',async ctx=>{
     const id=String(ctx.from.id);
     if(ctx.chat?.type!=='private'||isAdmin(ctx)||!access.panel(data.resellers?.[id]))return ctx.answerCbQuery('Active reseller access required.',{show_alert:true});
@@ -1146,6 +1157,24 @@ const key=category==='Amazon Prime'?'prime':category==='Crunchyroll'?'crunchy':c
       return showSupport(ctx,order);
     }
     if (input.startsWith('/')) return next();
+    if(f.mode==='gmailMetadataEmail'){
+      flows.delete(ctx.from.id);
+      if(!mailAllowed(ctx))return;
+      const uid=String(ctx.from.id),email=input.trim().toLowerCase();
+      const nav=Markup.inlineKeyboard([[styledCallback('CHECK EMAIL','rs:mailstatus','primary')],[styledCallback('BACK TO MENU','rs:menu','primary')]]);
+      if(!gmailMetadata.permitted(data,uid,email))return ctx.reply('Email Status unavailable for this account.',nav);
+      const config=gmailMetadata.configuration(process.env,email);
+      if(!config)return ctx.reply('Email Status is not configured for this account.',nav);
+      const release=mailCooldown(uid,email);
+      if(!release)return ctx.reply('Please try again in 30 seconds.',nav);
+      try{
+        const result=await gmailMetadata.latestMetadata(config);
+        if(!mailAllowed(ctx)||!gmailMetadata.permitted(data,uid,email))return ctx.reply('Email Status unavailable for this account.',nav);
+        if(!result)return ctx.reply('EMAIL STATUS\nNo approved matching notification in the last 24 hours.',nav);
+        return ctx.reply('EMAIL STATUS\nSender: '+result.sender+'\nSubject: '+result.subject+'\nReceived: '+formatDhakaReportStamp(result.receivedAt),{...nav,protect_content:true});
+      }catch{return ctx.reply('Email Status temporarily unavailable. Contact Admin if this continues.',nav);}
+      finally{release();}
+    }
     if(f.mode==='loginSupportEmail'){
       const id=String(ctx.from.id);
       if(ctx.chat?.type!=='private'||isAdmin(ctx)||!access.panel(data.resellers?.[id])){flows.delete(ctx.from.id);return next();}
