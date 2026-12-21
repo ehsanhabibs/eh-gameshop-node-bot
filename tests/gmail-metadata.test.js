@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const h=require('../lib/gmail-metadata');
 const email='demo@example.com',sender='notice@example.org',subject='New login',uid='1',today='2026-12-21',now=Date.parse('2026-12-21T10:00:00Z');
-function fixture(){return {resellers:{'1':{id:'1',active:true},'2':{id:'2',active:true}},orders:[{id:'EHG-1',resellerId:uid,status:'Completed',items:[{id:'i1',accountEmail:email,stockId:'s1',stockProfileId:'p1',status:'Completed',customerExpiry:'2027-01-01'}]}],stocks:[{id:'s1',email,originalExpiry:'2027-01-01',profiles:[{id:'p1',active:true,resellerId:uid,customerId:uid,assignedOrderItemId:'i1',customerExpiry:'2027-01-01'}]}]};}
+function fixture(){return {resellers:{'1':{id:'1',active:true,creditAuthorized:true},'2':{id:'2',active:true,creditAuthorized:true}},orders:[{id:'EHG-1',resellerId:uid,status:'Completed',items:[{id:'i1',accountEmail:email,stockId:'s1',stockProfileId:'p1',status:'Completed',customerExpiry:'2027-01-01'}]}],stocks:[{id:'s1',email,originalExpiry:'2027-01-01',profiles:[{id:'p1',active:true,resellerId:uid,customerId:uid,assignedOrderItemId:'i1',customerExpiry:'2027-01-01'}]}]};}
 const config={email,sender,subject,clientId:'fake',clientSecret:'fake',refreshToken:'fake'};
 function msg({from=sender,to=email,sub=subject,time=now-1000}={}){return {internalDate:String(time),payload:{headers:[{name:'From',value:from},{name:'To',value:to},{name:'Subject',value:sub}],body:{data:'not returned'}},snippet:'not returned'};}
 test('metadata authorization requires current exclusive assigned profile',()=>{
