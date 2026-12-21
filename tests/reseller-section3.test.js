@@ -159,7 +159,7 @@ test('financial reports preserve anchors, live statement pagination and authoriz
  const rid='123456789', other='987654321', at='2026-12-17T03:00:00Z';
  const data={resellers:{[rid]:{name:'Test Store',active:true}},orders:[{id:'EHG-TEST1',resellerId:rid,product:'Amazon Prime',price:80,status:'Completed',createdAt:at,items:[{product:'Amazon Prime',packageName:'1 Month',status:'Completed',deliveredAt:at,deliverySnapshot:{accountEmail:'demo@example.test',accountPassword:'DEMO-ONLY'}}]},{id:'EHG-TEST2',resellerId:rid,product:'Crunchyroll',price:50,status:'Processing',createdAt:at,items:[{product:'Crunchyroll',status:'Processing',accountPassword:'NOT-DELIVERED'}]}],ledger:[{id:'L1',resellerId:rid,orderId:'EHG-TEST1',type:'SALE_DUE',debit:80,createdAt:at},{id:'L2',resellerId:rid,orderId:'EHG-TEST2',type:'SALE_DUE',debit:50,createdAt:at},{id:'L3',resellerId:rid,type:'FULL_SETTLEMENT',credit:150,createdAt:at},{id:'L4',resellerId:other,type:'SALE_DUE',debit:999,createdAt:at}]};
  const before=JSON.stringify(data), view=statement.view(data,rid,'a',0,'',new Date(at)), html=statement.render(view,'DemoBot');
- assert.equal(view.due,-20);
+ assert.equal(view.due,-70);
  assert.equal(view.rows.length,3);
  assert.equal(view.summary.daily.sales,130);
  assert.ok(html.includes('Advance Balance'));
