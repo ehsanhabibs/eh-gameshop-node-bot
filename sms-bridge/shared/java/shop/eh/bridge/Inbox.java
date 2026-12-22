@@ -27,5 +27,27 @@ final class Inbox {
         return formatMask;
     }
 
+    // Read-only drill-down: select only an exact known receipt identity. No forwarding or queue mutation.
+    static Receipt findReceipt(Context context,String id,String provider,long received){
+        if(id==null||!id.matches("[0-9a-f]{64}")||received<=0)return null;
+        String sender=switch(provider==null?"":provider){
+            case "bKash" -> "bkash";
+            case "Nagad" -> "nagad";
+            case "Rocket" -> "16216";
+            default -> null;
+        };
+        if(sender==null)return null;
+        String[] columns={Sms.ADDRESS,Sms.BODY,Sms.DATE,Sms.DATE_SENT};
+        try(Cursor rows=context.getContentResolver().query(Sms.Inbox.CONTENT_URI,columns,
+                "date=? AND address COLLATE NOCASE=?",new String[]{Long.toString(received),sender},null)){
+            if(rows==null)return null;
+            while(rows.moveToNext()){
+                Receipt r=Receipt.read(rows.getString(0),rows.getString(1),rows.getLong(2),rows.getLong(3));
+                if(r!=null&&r.received==received&&r.provider.equals(provider)&&r.id.equals(id))return r;
+            }
+        }
+        return null;
+    }
+
     private Inbox() {}
 }
