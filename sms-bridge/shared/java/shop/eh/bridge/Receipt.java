@@ -50,7 +50,7 @@ final class Receipt {
         "Money Received\\. Amount: Tk ?"+MONEY+" Sender: "+PHONE+
         "(?: Ref: (?:N/A|[a-z0-9-]{1,20}))? TxnID: [a-z0-9]{6,24}"+
         "(?: Balance: Tk ?"+MONEY+")?(?: "+DATE+" "+TIME+")?\\.?", 2);
-    private static final Pattern NAGAD_NPSB = Pattern.compile(
+    private static final Pattern WALLET_NPSB = Pattern.compile(
         "Tk *((?:\\d{1,10}|\\d{1,3}(?:,\\d{3}){1,3})(?:\\.\\d{1,2})?) received from Ac\\. *[0-9]{2,10}\\*{2,20}[0-9]{2,8} via NPSB\\. From: *(?:[A-Za-z][A-Za-z .&()'-]{0,60} )?Bank(?: [A-Za-z][A-Za-z .&()'-]{0,60})? Txn ID: *([A-Z0-9]{6,24}) Balance: *Tk *(?:\\d{1,10}|\\d{1,3}(?:,\\d{3}){1,3})(?:\\.\\d{1,2})? \\d{2}/\\d{2}/\\d{4} \\d{2}:\\d{2}", Pattern.CASE_INSENSITIVE);
     // Permit punctuation between specific fields only. Preserve the exact SMS for the server.
     private static final String FIELD = "(?:[.,;] ?| )";
@@ -81,7 +81,7 @@ final class Receipt {
         if(body==null || body.length()>2000 || sensitive(body)
                 || !HAS_TRANSACTION.matcher(body).find())return 0;
         String line=body.trim().toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", " ");
-        if("bkash".equalsIgnoreCase(sender) && line.matches("^(?:you (?:have )?received|payment received|you got|cash ?in|npsb)\\b.*"))return 1;
+        if("bkash".equalsIgnoreCase(sender) && (line.matches("^(?:you (?:have )?received|payment received|you got|cash ?in|npsb)\\b.*") || line.matches("^tk ?[0-9,.]+ received from ac\\..*\\bnpsb\\b.*")))return 1;
         if("nagad".equalsIgnoreCase(sender) && (line.startsWith("money received") || line.matches("^tk ?[0-9,.]+ received from ac\\..*\\bnpsb\\b.*")))return 2;
         if("16216".equals(sender) && line.matches("^tk\\.? ?[0-9,.]+ received from a/c.*"))return 4;
         return 0;
@@ -95,7 +95,7 @@ final class Receipt {
         if (rule == null || sensitive(text)) return null;
         String line=text.trim().replaceAll("\\s+", " ");
         boolean accepted=rule.matcher(line).matches();
-        if(!accepted && rule==NAGAD) accepted=NAGAD_NPSB.matcher(line).matches();
+        if(!accepted && (rule==NAGAD || rule==BKASH)) accepted=WALLET_NPSB.matcher(line).matches();
         if(!accepted && rule==BKASH) {
             for(Pattern extended:BK_EXTENDED) {
                 if(extended.matcher(line).matches()) {
