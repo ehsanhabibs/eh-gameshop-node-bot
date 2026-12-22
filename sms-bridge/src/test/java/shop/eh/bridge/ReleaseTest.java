@@ -59,6 +59,16 @@ public class ReleaseTest {
         assertEquals(2,Receipt.unmatchedProvider("Nagad",text+" extra text"));
     }
 
+    @Test public void proposedBkashBankTemplateStaysSenderRestricted() {
+        String text="Tk 50.00 received from Ac. 2050**********000 via NPSB.\nFrom: Example Bank PLC\nTxn ID: TESTBK53\nBalance: Tk 65.25\n19/11/2026 09:54";
+        Receipt r=Receipt.read("bKash",text,123,100);
+        assertNotNull(r);assertEquals("bKash",r.provider);assertEquals(5000,r.amountMinor);assertEquals("TESTBK53",r.transaction);
+        assertNull(Receipt.read("friend",text,123,100));
+        assertNull(Receipt.read("bKash",text+" OTP 1234",123,100));
+        assertNull(Receipt.read("bKash",text+" Txn ID: OTHER123",123,100));
+        assertEquals(1,Receipt.unmatchedProvider("bKash",text+" unknown"));
+    }
+
     @Test public void migrationPreservesQueueAndOpaqueSettingsAcrossRestart() {
         long now=System.currentTimeMillis();
         Receipt r=Receipt.read("16216",RecoveryTest.ROCKET,now,now-10);
