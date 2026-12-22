@@ -435,7 +435,7 @@ public class Setup extends Activity {
     private void renderActivity(Outbox.Dashboard snapshot){
         activity.removeAllViews();
         java.util.List<Outbox.Activity> filtered=snapshot.history().stream()
-            .filter(item->providerFilter==0||PROVIDERS[providerFilter-1].equals(item.provider())).toList();
+            .filter(item->providerFilter==0||PROVIDERS[providerFilter-1].equals(item.provider())).collect(java.util.stream.Collectors.toList());
         label(activity,providerFilter==0?"ALL CHANNELS":PROVIDERS[providerFilter-1].toUpperCase(Locale.ROOT),11,muted,700).setPadding(0,dp(3),0,dp(8));
         if(filtered.isEmpty())label(activity,"No matching recent receipts.",14,muted,0);
         for(Outbox.Activity item:filtered) {
@@ -479,6 +479,7 @@ public class Setup extends Activity {
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Transaction details")
             .setView(detailScroll).setNegativeButton("Close",null).create();
         dialog.show();
+        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         final Receipt[] receipt={null};
         final boolean[] loading={true};
         final int[] activeTab={0};
