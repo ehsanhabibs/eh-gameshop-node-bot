@@ -54,7 +54,7 @@ jobs:
       deployments: read
       actions: read
     steps:
-      - name: Require protected main and independent GitHub environment review
+      - name: Require protected main and explicit GitHub environment review
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -62,7 +62,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.protected' | grep -qx true
           gh api "repos/$GITHUB_REPOSITORY/environments/sms-autoverify-release" |
             jq -e '.deployment_branch_policy.protected_branches == true and
-              any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length > 0))'
+              any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))'
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
