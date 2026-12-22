@@ -25,14 +25,25 @@ final class BridgeApi {
         return probe(server,stage->{});
     }
     static boolean probe(Endpoint server,java.util.function.Consumer<String> progress) throws Exception {
+        return probeFormats(server,progress,false);
+    }
+    static boolean probeAll(Endpoint server,java.util.function.Consumer<String> progress) throws Exception {
+        return probeFormats(server,progress,true);
+    }
+    private static boolean probeFormats(Endpoint server,java.util.function.Consumer<String> progress,boolean bank) throws Exception {
         String[][] fixtures={
             {"bKash","You have received Tk 45.00. TrxID EHTESTBK01.","EHTESTBK01","45"},
             {"Nagad","Money Received.\nAmount: Tk 310.00\nSender: 01700000000\nTxnID: EHTESTNG01","EHTESTNG01","310"},
             {"16216","Tk2,150.00 received from A/C:***111 Fee:Tk0.00, Your A/C Balance: Tk2,133.87 TxnId:1234567890 Date:17-DEC-26 05:10:00 pm. App https://example.test/download","1234567890","2150"}
         };
+        java.util.List<String[]> checks=new java.util.ArrayList<>(java.util.Arrays.asList(fixtures));
+        if(bank){
+            checks.add(new String[]{"Nagad","Tk 50.00 received from Ac. 2050**********000 via NPSB.\nFrom: Example Bank PLC\nTxn ID: TESTNG53\nBalance: Tk 65.25\n19/11/2026 09:54","TESTNG53","50","NAGAD-NPSB"});
+            checks.add(new String[]{"bKash","Tk 50.00 received from Ac. 2050**********000 via NPSB.\nFrom: Example Bank PLC\nTxn ID: TESTBK53\nBalance: Tk 65.25\n19/11/2026 09:54","TESTBK53","50","BKASH-NPSB"});
+        }
         boolean ready=true;
-        for(String[] f:fixtures){
-            progress.accept("16216".equals(f[0])?"ROCKET":f[0].toUpperCase(java.util.Locale.ROOT));
+        for(String[] f:checks){
+            progress.accept(f.length>4?f[4]:"16216".equals(f[0])?"ROCKET":f[0].toUpperCase(java.util.Locale.ROOT));
             if(Receipt.read(f[0],f[1],1,0)==null)throw new Failure("LOCAL");
             JSONObject body=new JSONObject().put("testMode",true).put("from",f[0])
                 .put("text","[SANDBOX] "+f[1]).put("expectedTransactionId",f[2]).put("expectedAmount",f[3]);
