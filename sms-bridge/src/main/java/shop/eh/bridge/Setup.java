@@ -165,7 +165,7 @@ public class Setup extends Activity {
         });
         setContentView(scroll);
 
-        label(form,"EH GAMESHOP  •  SMS BRIDGE 1.2",12,accent,750).setLetterSpacing(.095f);
+        label(form,"EH GAMESHOP  •  SMS BRIDGE 1.3",12,accent,750).setLetterSpacing(.095f);
         TextView title=label(form,"Payment Monitoring",27,ink,800);
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
         LinearLayout summary=card(form,0xff104132,0,15);
@@ -200,6 +200,9 @@ public class Setup extends Activity {
             Sync.start(this);
             result.setText("ইনবক্স স্ক্যানের অনুরোধ দেওয়া হয়েছে। কিউ ও স্ক্যান ফল এখানেই দেখা যাবে।");
         });
+
+        Button diagnostics=button(form,"Payment diagnostics",false);
+        diagnostics.setOnClickListener(v->showPaymentDiagnostics());
 
         section("Payment activity");
         activity=card(form,surface,edge,5);
@@ -364,6 +367,54 @@ public class Setup extends Activity {
             pill.setPadding(dp(8),dp(5),dp(8),dp(5));
             pill.setBackground(fill(canvas,9,edge));
         }
+    }
+
+    private void showPaymentDiagnostics() {
+        SharedPreferences prefs=config(this);
+        long scan=prefs.getLong("lastScan",0);
+        int mask=prefs.getInt("formatMask",0);
+        java.util.List<String> formats=new java.util.ArrayList<>();
+        for(int i=0;i<PROVIDERS.length;i++)if((mask&(1<<i))!=0)formats.add(PROVIDERS[i]);
+        String summary="Server: "+net.getText()+"\nSMS permission: "+sms.getText()+
+            "\nBackground: "+background.getText()+"\nLast heartbeat: "+heartbeat.getText()+
+            "\nLast inbox scan: "+(scan>0?TIME.format(Instant.ofEpochMilli(scan)):"—")+
+            "\nPending receipts: "+pending.getText()+
+            "\nUnrecognized formats: "+(formats.isEmpty()?"None reported":String.join(", ",formats))+
+            "\n\nFormat tests use synthetic receipts only. No real payment is changed.";
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Payment diagnostics")
+            .setMessage(summary).setNegativeButton("Close",null)
+            .setPositiveButton("Run 5 checks",null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!Sync.enabled(this)){
+                dialog.setMessage(summary+"\n\nEnable forwarding after the setup connection test to run authenticated checks.");
+                return;
+            }
+            v.setEnabled(false);
+            dialog.setMessage(summary+"\n\nChecking server…");
+            executor.execute(()->{
+                String[] stage={"SERVER"};
+                java.util.List<String> completed=new java.util.ArrayList<>();
+                try{
+                    BridgeApi bridge=new BridgeApi(Credential.read(prefs));
+                    bridge.health();
+                    boolean ready=BridgeApi.probeAll(bridge::send,name->{
+                        if(!stage[0].equals("SERVER"))completed.add(stage[0]+" ✓");
+                        stage[0]=name;
+                        String progress=summary+"\n\n"+String.join("\n",completed)+"\n"+name+" …";
+                        runOnUiThread(()->{if(dialog.isShowing())dialog.setMessage(progress);});
+                    });
+                    completed.add(stage[0]+" ✓");
+                    String message=summary+"\n\n"+String.join("\n",completed)+
+                        (ready?"\n\n5/5 checks passed.":"\n\nServer protocol update required.")+
+                        "\nbKash NPSB is a proposed format; real SMS confirmation is pending.";
+                    runOnUiThread(()->{if(dialog.isShowing()){dialog.setMessage(message);v.setEnabled(true);}});
+                }catch(Exception failure){
+                    String message=summary+"\n\n"+String.join("\n",completed)+"\n"+ConnectionReport.explain(stage[0],failure);
+                    runOnUiThread(()->{if(dialog.isShowing()){dialog.setMessage(message);v.setEnabled(true);}});
+                }
+            });
+        });
     }
 
     private void checkUpdate() {
