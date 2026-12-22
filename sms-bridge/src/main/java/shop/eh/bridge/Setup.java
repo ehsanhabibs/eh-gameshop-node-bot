@@ -154,7 +154,6 @@ public class Setup extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         canvas=dark?0xff090b0f:0xfff4f5f7;
         surface=dark?0xff14171d:0xffffffff;
@@ -287,6 +286,20 @@ public class Setup extends Activity {
         adminState=label(admin,"",13,muted,500);
         Button manage=button(admin,"Manage read-only access  ›",false);
         manage.setOnClickListener(v->showAdminAccess());
+        section(settingsPage,"Privacy & display");
+        LinearLayout privacy=card(settingsPage,surface,edge,5);
+        Switch capture=new Switch(this);
+        capture.setText("Screenshot protection");
+        capture.setTextColor(ink);
+        capture.setTextSize(14);
+        capture.setMinHeight(dp(48));
+        capture.setChecked(config(this).getBoolean("protectScreenshots",false));
+        privacy.addView(capture,new LinearLayout.LayoutParams(-1,-2));
+        label(privacy,"Off allows screenshots and recordings of payment screens. Hide personal and financial details before sharing. Credential entry remains protected.",12,muted,400);
+        capture.setOnCheckedChangeListener((button,checked)->{
+            config(this).edit().putBoolean("protectScreenshots",checked).apply();
+            applyCapturePolicy();
+        });
         section(settingsPage,"Forwarding & updates");
         LinearLayout settings=card(settingsPage,surface,edge,6);
         health=button(settings,"১. সার্ভার পরীক্ষা",false);
@@ -343,6 +356,7 @@ public class Setup extends Activity {
             navLabels[i].setBackground(fill(i==page?(dark?0xff192b25:0xffe4f2eb):surface,10,0));
             navLabels[i].setSelected(i==page);
         }
+        applyCapturePolicy();
         scroll.scrollTo(0,0);
         if(changed&&pages[page].isLaidOut()){
             pages[page].setAlpha(.75f);
@@ -362,6 +376,7 @@ public class Setup extends Activity {
         boolean live=Sync.enabled(this);
         SharedPreferences prefs=config(this);
         key.setVisibility(live?View.GONE:View.VISIBLE);
+        applyCapturePolicy();
         test.setVisibility(live?View.GONE:View.VISIBLE);
         health.setVisibility(live?View.GONE:View.VISIBLE);
         health.setEnabled(!checking);
@@ -504,8 +519,24 @@ public class Setup extends Activity {
         return panel;
     }
 
+    private void applyCapturePolicy() {
+        // Keep credential entry protected even when capture is enabled elsewhere.
+        boolean credentialEntry=selectedPage==3&&!Sync.enabled(this);
+        if(config(this).getBoolean("protectScreenshots",false)||credentialEntry)
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
     private void showSecure(AlertDialog dialog) {
-        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        showCaptureAware(dialog,false);
+    }
+
+    private void showCaptureAware(AlertDialog dialog,boolean credentialEntry) {
+        if(dialog.getWindow()!=null){
+            if(credentialEntry||config(this).getBoolean("protectScreenshots",false))
+                dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            else dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
         dialog.show();
     }
 
@@ -534,7 +565,7 @@ public class Setup extends Activity {
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Read-only admin access").setView(detailView(body))
             .setPositiveButton("Connect",null).setNegativeButton("Close",null)
             .setNeutralButton("Remove from phone",(d,i)->{AdminApi.disconnect(this);refreshAdminAccess();}).create();
-        showSecure(dialog);
+        showCaptureAware(dialog,true);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
             String token=input.getText().toString().trim();
             if(!AdminApi.validToken(token)){feedback.setText("Use the code issued by /smsadmin.");return;}
