@@ -1,0 +1,148 @@
+name: EH SMS AutoVerify Android
+on:
+  pull_request:
+    paths:
+      - 'sms-bridge/**'
+      - '.github/workflows/sms-autoverify-android.yml'
+  push:
+    branches: [main, feat/sms-autoverify-interface]
+    paths:
+      - 'sms-bridge/**'
+      - '.github/workflows/sms-autoverify-android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android platform and verified Gradle distribution
+        shell: bash
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+      - name: Build unsigned APK and run Android regression and lint checks
+        working-directory: sms-bridge
+        run: '"$RUNNER_TEMP/gradle-8.10.2/bin/gradle" --no-daemon test assembleRelease lintRelease'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: autoverify-unsigned
+          path: sms-bridge/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+          retention-days: 5
+
+  release-policy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      deployments: read
+      actions: read
+    steps:
+      - name: Require protected main and independent GitHub environment review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.protected' | grep -qx true
+          gh api "repos/$GITHUB_REPOSITORY/environments/sms-autoverify-release" |
+            jq -e '.deployment_branch_policy.protected_branches == true and
+              any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length > 0))'
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [verify, release-policy]
+    concurrency:
+      group: eh-sms-autoverify-publish
+      cancel-in-progress: false
+    environment: sms-autoverify-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download tested unsigned artifact from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name autoverify-unsigned --dir "$RUNNER_TEMP/unsigned"
+      - name: Sign and verify against the installed-app certificate
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key_dir="$(mktemp -d "$RUNNER_TEMP/autoverify-signing.XXXXXX")"
+          trap 'rm -rf -- "$key_dir"' EXIT
+          : "Store both credentials only in the protected release environment."
+          test -n "$ANDROID_KEYSTORE_B64" && test -n "$ANDROID_KEYSTORE_PASSWORD"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode >"$key_dir/signing.p12"
+          printf '%s\n' "$ANDROID_KEYSTORE_PASSWORD" >"$key_dir/password"
+          unset ANDROID_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD
+
+          sdkmanager 'build-tools;35.0.0' >/dev/null
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=("$RUNNER_TEMP"/unsigned/*-unsigned.apk)
+          test "${#apk[@]}" -eq 1 && test -f "${apk[0]}"
+          identity="$("$tools/aapt" dump badging "${apk[0]}")"
+          version="$(sed -n "s/^package: name='shop.eh.bridge' versionCode='[0-9]*' versionName='\([0-9.]\+\)'.*/\1/p" <<< "$identity")"
+          code="$(sed -n "s/^package: name='shop.eh.bridge' versionCode='\([0-9]\+\)'.*/\1/p" <<< "$identity")"
+          [[ "$version" =~ ^[1-9][0-9]{0,2}\.[0-9]{1,3}(\.[0-9]{1,3})?$ ]]
+          [[ "$code" =~ ^[1-9][0-9]{0,8}$ ]]
+          test "$code" -gt "$(jq -er .versionCode lib/sms-bridge-release.json)"
+
+          signer=b5274d30b697720142b1aaaccab4ec4198f8397a3f9dd44133ef789a8cdf7cac
+          filename="EH-SMS-Bridge-$version.apk"
+          tag="eh-sms-bridge-v$version"
+          release="$RUNNER_TEMP/autoverify-release"
+          mkdir -p "$release"
+          "$tools/zipalign" -f -p 4 "${apk[0]}" "$key_dir/aligned.apk"
+          "$tools/apksigner" sign --ks "$key_dir/signing.p12" --ks-key-alias ehbridge \
+            --ks-pass "file:$key_dir/password" --v4-signing-enabled false --out "$release/$filename" "$key_dir/aligned.apk"
+          "$tools/zipalign" -c -p 4 "$release/$filename"
+          "$tools/apksigner" verify --verbose --print-certs "$release/$filename" >"$release/signature.txt"
+          grep -Fx 'Number of signers: 1' "$release/signature.txt"
+          grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' "$release/signature.txt"
+          grep -Fx 'Verified using v3 scheme (APK Signature Scheme v3): true' "$release/signature.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $signer" "$release/signature.txt"
+          sha="$(sha256sum "$release/$filename" | cut -d ' ' -f1)"
+          jq -n --arg version "$version" --argjson code "$code" --arg signer "$signer" --arg sha "$sha" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$filename" \
+            '{packageId:"shop.eh.bridge",versionName:$version,versionCode:$code,signerSha256:$signer,sha256:$sha,url:$url}' \
+            >"$release/sms-bridge-release.json"
+          printf 'AUTOVERIFY_RELEASE_TAG=%s\n' "$tag" >>"$GITHUB_ENV"
+      - name: Publish versioned and verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          release="$RUNNER_TEMP/autoverify-release"
+          if git ls-remote --exit-code --tags origin "refs/tags/$AUTOVERIFY_RELEASE_TAG"; then
+            echo "::error::This version tag already exists. Publish only a new version."
+            exit 1
+          fi
+          gh release create "$AUTOVERIFY_RELEASE_TAG" --target "$GITHUB_SHA" --title "EH SMS AutoVerify ${AUTOVERIFY_RELEASE_TAG#eh-sms-bridge-v}" \
+            --notes 'Approved Android release. The attached manifest contains the verified APK checksum.' \
+            "$release"/*.apk "$release/sms-bridge-release.json"

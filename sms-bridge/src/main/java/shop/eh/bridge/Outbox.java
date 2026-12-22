@@ -13,6 +13,7 @@ import org.json.JSONObject;
 
 final class Outbox extends SQLiteOpenHelper {
     record Activity(String id,String provider,long amount,long at,String outcome) {}
+    record QueueItem(String provider,long amount,long received,int attempts) {}
     record Total(String provider,long received,long verified,int count) {}
     record Dashboard(List<Total> totals,List<Activity> history,int pending) {}
 
@@ -141,6 +142,19 @@ final class Outbox extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
+    }
+
+    List<QueueItem> recoveryQueue() {
+        List<QueueItem> queue=new ArrayList<>();
+        try(Cursor rows=getReadableDatabase().rawQuery("""
+                SELECT a.provider,a.amount,r.received,r.attempt FROM receipts r
+                LEFT JOIN activity a ON r.id=a.id
+                WHERE r.body IS NOT NULL ORDER BY r.received DESC LIMIT 50
+                """,null)) {
+            while(rows.moveToNext())queue.add(new QueueItem(rows.getString(0),
+                rows.isNull(1)?-1:rows.getLong(1),rows.getLong(2),rows.getInt(3)));
+        }
+        return queue;
     }
 
     Dashboard dashboard(long midnight) {

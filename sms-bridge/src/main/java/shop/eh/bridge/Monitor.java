@@ -66,7 +66,7 @@ public class Monitor extends Worker {
                 ids=db.statusIds(now-TimeUnit.DAYS.toMillis(14));
             } catch(RuntimeException failure) { state="database_failed"; }
 
-            JSONObject request=new JSONObject().put("deviceId",device).put("build",4)
+            JSONObject request=new JSONObject().put("deviceId",device).put("build",5)
                 .put("state",state).put("pending",pending).put("formatMask",prefs.getInt("formatMask",0))
                 .put("smsPermission",Sync.canRead(context))
                 .put("backgroundRestricted",android.os.Build.VERSION.SDK_INT>=28 && context.getSystemService(ActivityManager.class).isBackgroundRestricted())

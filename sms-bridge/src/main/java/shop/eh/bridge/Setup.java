@@ -25,6 +25,8 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class Setup extends Activity {
     private static final ZoneId DHAKA=ZoneId.of("Asia/Dhaka");
@@ -43,8 +45,9 @@ public class Setup extends Activity {
     private ScrollView scroll;
     private final LinearLayout[] pages=new LinearLayout[4];
     private final TextView[] navLabels=new TextView[4];
+    private final int[] pageIcons={R.drawable.tab_overview,R.drawable.tab_payments,R.drawable.tab_diagnostics,R.drawable.tab_settings};
     private final String[] pageNames={"Overview","Payments","Diagnostics","Settings"};
-    private TextView systemState,scanStatus;
+    private TextView systemState,scanStatus,adminState;
     private int selectedPage=0,providerFilter=0;
     private Outbox.Dashboard lastDashboard;
     private final TextView[] amounts=new TextView[3];
@@ -159,6 +162,10 @@ public class Setup extends Activity {
         muted=dark?0xffa5aebb:0xff576372;
         edge=dark?0xff282d36:0xffe1e5eb;
         accent=dark?0xff70ddb0:0xff08735e;
+        if(android.os.Build.VERSION.SDK_INT>=27&&!dark){
+            View decor=getWindow().getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility()|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(canvas);
@@ -199,7 +206,10 @@ public class Setup extends Activity {
             tab.setGravity(Gravity.CENTER);
             tab.setText(pageNames[i]);
             tab.setTextSize(12);
-            tab.setMinHeight(dp(50));
+            tab.setMinHeight(dp(54));
+            tab.setPadding(dp(2),dp(6),dp(2),dp(6));
+            tab.setCompoundDrawablePadding(dp(3));
+            tab.setCompoundDrawablesRelativeWithIntrinsicBounds(0,pageIcons[i],0,0);
             tab.setContentDescription(pageNames[i]);
             nav.addView(tab,new LinearLayout.LayoutParams(0,-2,1));
             navLabels[i]=tab;
@@ -247,11 +257,17 @@ public class Setup extends Activity {
             Toast.makeText(this,"Inbox scan requested",Toast.LENGTH_SHORT).show();
         });
 
+        Button queue=button(diagnosticsPage,"Recovery queue  ›",false);
+        queue.setOnClickListener(v->showRecoveryQueue());
+        Button server=button(diagnosticsPage,"Server diagnostics  ›",false);
+        server.setOnClickListener(v->showServerDiagnostics());
         Button diagnostics=button(diagnosticsPage,"Run payment format diagnostics",false);
         diagnostics.setOnClickListener(v->showPaymentDiagnostics());
 
-        section(payments,"Recent payments");
-        label(payments,"Latest 30 receipts · tap for details",12,muted,500);
+        section(payments,"Payment history");
+        Button serverHistory=button(payments,"Server history & analytics  ›",false);
+        serverHistory.setOnClickListener(v->showServerHistory());
+        label(payments,"DEVICE INBOX  ·  LATEST 30",11,muted,700).setPadding(0,dp(13),0,0);
         LinearLayout filters=row(payments);
         String[] filterNames={"All","bKash","Nagad","Rocket"};
         for(int i=0;i<filterNames.length;i++){
@@ -266,7 +282,12 @@ public class Setup extends Activity {
         }
         activity=card(payments,surface,edge,5);
         label(activity,"Loading receipt activity…",14,muted,0);
-        section(settingsPage,"Connection & updates");
+        section(settingsPage,"Admin access");
+        LinearLayout admin=card(settingsPage,surface,edge,5);
+        adminState=label(admin,"",13,muted,500);
+        Button manage=button(admin,"Manage read-only access  ›",false);
+        manage.setOnClickListener(v->showAdminAccess());
+        section(settingsPage,"Forwarding & updates");
         LinearLayout settings=card(settingsPage,surface,edge,6);
         health=button(settings,"১. সার্ভার পরীক্ষা",false);
         key=new EditText(this);
@@ -312,15 +333,21 @@ public class Setup extends Activity {
     }
 
     private void selectPage(int page){
+        boolean changed=selectedPage!=page;
         selectedPage=page;
         for(int i=0;i<pages.length;i++){
             pages[i].setVisibility(i==page?View.VISIBLE:View.GONE);
             navLabels[i].setTextColor(i==page?accent:muted);
+            navLabels[i].setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(i==page?accent:muted));
             navLabels[i].setTypeface(Typeface.DEFAULT,i==page?Typeface.BOLD:Typeface.NORMAL);
             navLabels[i].setBackground(fill(i==page?(dark?0xff192b25:0xffe4f2eb):surface,10,0));
             navLabels[i].setSelected(i==page);
         }
         scroll.scrollTo(0,0);
+        if(changed&&pages[page].isLaidOut()){
+            pages[page].setAlpha(.75f);
+            pages[page].animate().alpha(1f).setDuration(140).start();
+        }
     }
 
     @Override protected void onResume() {
@@ -331,6 +358,7 @@ public class Setup extends Activity {
 
     private void refresh(){
         if(form==null || isDestroyed())return;
+        refreshAdminAccess();
         boolean live=Sync.enabled(this);
         SharedPreferences prefs=config(this);
         key.setVisibility(live?View.GONE:View.VISIBLE);
@@ -460,35 +488,327 @@ public class Setup extends Activity {
         }
     }
 
+    private ScrollView detailView(LinearLayout body) {
+        ScrollView view=new ScrollView(this);
+        view.setFillViewport(true);
+        view.setBackgroundColor(canvas);
+        view.addView(body);
+        return view;
+    }
+
+    private LinearLayout detailBody() {
+        LinearLayout panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18),dp(8),dp(18),dp(18));
+        panel.setBackgroundColor(canvas);
+        return panel;
+    }
+
+    private void showSecure(AlertDialog dialog) {
+        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+    }
+
+    private boolean requireAdminAccess() {
+        if(AdminApi.configured(this))return true;
+        showAdminAccess();
+        return false;
+    }
+
+    private void refreshAdminAccess() {
+        if(adminState!=null)adminState.setText(AdminApi.configured(this)?"Read-only code stored on this phone":
+            "Connect an admin code to view server-side order and account details.");
+    }
+
+    private void showAdminAccess() {
+        LinearLayout body=detailBody();
+        label(body,"In the bot’s private admin chat, send /smsadmin. Paste the 8-hour code here.",14,ink,500);
+        EditText input=new EditText(this);
+        input.setHint("Admin access code");
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        body.addView(input);
+        TextView feedback=label(body,"",13,muted,500);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Read-only admin access").setView(detailView(body))
+            .setPositiveButton("Connect",null).setNegativeButton("Close",null)
+            .setNeutralButton("Remove from phone",(d,i)->{AdminApi.disconnect(this);refreshAdminAccess();}).create();
+        showSecure(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
+            String token=input.getText().toString().trim();
+            if(!AdminApi.validToken(token)){feedback.setText("Use the code issued by /smsadmin.");return;}
+            input.setText("");
+            feedback.setText("Checking access…");
+            view.setEnabled(false);
+            executor.execute(()->{
+                try{
+                    new AdminApi(token).connect(this);
+                    runOnUiThread(()->{if(isDestroyed())return;refreshAdminAccess();if(dialog.isShowing())dialog.dismiss();});
+                }catch(Exception failed){
+                    runOnUiThread(()->{if(dialog.isShowing()){feedback.setText(AdminApi.message(failed));view.setEnabled(true);}});
+                }
+            });
+        });
+    }
+
+    private void showServerHistory() {
+        if(!requireAdminAccess())return;
+        LinearLayout content=detailBody();
+        label(content,"RECEIPTS BY CHANNEL",11,accent,750).setLetterSpacing(.08f);
+        label(content,"Server history uses the time each receipt reached the server.",13,muted,500);
+        Spinner provider=filter(content,new String[]{"All providers","bKash","Nagad","Rocket"});
+        Spinner status=filter(content,new String[]{"All outcomes","Verified","Manual review","Duplicate prevented"});
+        Spinner days=filter(content,new String[]{"Last 7 days","Last 24 hours","Last 30 days"});
+        Button reload=button(content,"Refresh receipts",false);
+        LinearLayout results=card(content,surface,edge,9);
+        Button more=button(content,"Load more",false);
+        more.setVisibility(View.GONE);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Server payments").setView(detailView(content))
+            .setNegativeButton("Close",null).create();
+        showSecure(dialog);
+        int[] request={0}, next={-1};
+        String[] filters={null};
+        java.util.function.IntConsumer load=offset->{
+            final int p=provider.getSelectedItemPosition(),st=status.getSelectedItemPosition(),d=days.getSelectedItemPosition();
+            if(p<0||st<0||d<0)return;
+            String active=p+":"+st+":"+d;
+            if(offset==0&&active.equals(filters[0]))return;
+            filters[0]=active;
+            final int ticket=++request[0];
+            if(offset==0){
+                results.removeAllViews();
+                label(results,"Loading server receipts…",13,muted,500);
+            }
+            more.setVisibility(View.GONE);
+            executor.execute(()->{
+                try{
+                    String[] statuses={null,"verified","review","duplicate"};
+                    JSONObject data=AdminApi.from(this).payments(p==0?null:PROVIDERS[p-1],statuses[st],new int[]{7,1,30}[d],offset);
+                    runOnUiThread(()->{
+                        if(!dialog.isShowing()||ticket!=request[0])return;
+                        if(offset==0)showServerTotals(results,data,p);
+                        JSONArray receipts=data.optJSONArray("items");
+                        if(offset==0&&(receipts==null||receipts.length()==0))label(results,"No server receipts match these filters.",14,muted,500);
+                        if(receipts!=null)for(int i=0;i<receipts.length();i++){
+                            JSONObject item=receipts.optJSONObject(i);
+                            if(item!=null)addServerReceipt(results,item);
+                        }
+                        next[0]=data.isNull("nextOffset")?-1:data.optInt("nextOffset",-1);
+                        more.setVisibility(next[0]>=0?View.VISIBLE:View.GONE);
+                    });
+                }catch(Exception failure){
+                    runOnUiThread(()->{
+                        if(dialog.isShowing()&&ticket==request[0]){
+                            if(offset==0)results.removeAllViews();
+                            label(results,AdminApi.message(failure),13,muted,500);
+
+                        }
+                    });
+                }
+            });
+        };
+        reload.setOnClickListener(v->{filters[0]=null;load.accept(0);});
+        more.setOnClickListener(v->{if(next[0]>=0)load.accept(next[0]);});
+        AdapterView.OnItemSelectedListener changed=new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){load.accept(0);}
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        };
+        for(Spinner spinner:new Spinner[]{provider,status,days})spinner.setOnItemSelectedListener(changed);
+    }
+
+    private Spinner filter(LinearLayout parent,String[] entries) {
+        Spinner spinner=new Spinner(this);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,entries);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setMinimumHeight(dp(44));
+        parent.addView(spinner,new LinearLayout.LayoutParams(-1,-2));
+        return spinner;
+    }
+
+    private void showServerTotals(LinearLayout box,JSONObject data,int provider) {
+        box.removeAllViews();
+        label(box,"CHANNEL TOTALS  ·  ALL OUTCOMES",11,accent,750).setLetterSpacing(.055f);
+        JSONArray totals=data.optJSONArray("totals");
+        if(totals!=null)for(int i=0;i<totals.length();i++){
+            JSONObject item=totals.optJSONObject(i);
+            if(item==null||(provider!=0&&!PROVIDERS[provider-1].equals(item.optString("provider"))))continue;
+            indicator(box,item.optString("provider")).setText(money(item.optLong("verifiedMinor"))+" verified");
+            label(box,item.optInt("verifiedCount")+" verified · "+item.optInt("receivedCount")+" received · "+
+                money(item.optLong("receivedMinor"))+" received",12,muted,0).setPadding(0,0,0,dp(8));
+        }
+        if(!data.optBoolean("complete",false))label(box,"The server returned a limited archive range. Totals may be incomplete.",12,muted,500);
+    }
+
+    private void addServerReceipt(LinearLayout box,JSONObject data) {
+        String provider=data.optString("provider"),key=data.optString("id");
+        long amount=data.isNull("amountMinor")?-1:data.optLong("amountMinor",-1);
+        long at=stamp(data,"receivedAt");
+        TextView entry=label(box,provider+"   "+(amount<0?"Amount unavailable":money(amount))+"   "+outcomeText(data.optString("status"))+
+            "\n"+(at>0?time(at):displayDate(data,"ingestedAt")+" · server received")+"   ›",13,ink,650);
+        entry.setPadding(0,dp(12),0,dp(12));
+        String receipt=data.isNull("receiptId")?key:data.optString("receiptId",key);
+        entry.setOnClickListener(v->showReceipt(new Outbox.Activity(receipt,provider,amount,at,data.optString("status")),key));
+    }
+
+    private void showRecoveryQueue() {
+        LinearLayout body=detailBody();
+        label(body,"Receipts stored on this phone and waiting for a durable server acknowledgement.",13,muted,500);
+        TextView loading=label(body,"Reading device queue…",14,ink,500);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Recovery queue").setView(detailView(body))
+            .setNegativeButton("Close",null).create();
+        showSecure(dialog);
+        disk.execute(()->{
+            try(Outbox db=new Outbox(this)){
+                int total=db.count();
+                var queue=db.recoveryQueue();
+                runOnUiThread(()->{
+                    if(!dialog.isShowing())return;
+                    loading.setText(total==0?"Queue is clear":total+" pending · "+queue.size()+" shown");
+                    String current=syncReason(config(this).getString("syncState",""));
+                    if(!current.isEmpty())label(body,current,13,muted,500);
+                    for(Outbox.QueueItem item:queue){
+                        LinearLayout cell=card(body,surface,edge,7);
+                        label(cell,(item.provider()==null?"Payment receipt":item.provider())+
+                            (item.amount()<0?"":"  ·  "+money(item.amount())),14,ink,700);
+                        label(cell,time(item.received())+"  ·  Attempts "+item.attempts(),12,muted,500);
+                    }
+                });
+            }catch(RuntimeException error){
+                runOnUiThread(()->{if(dialog.isShowing())loading.setText("Local database unavailable. Check device storage.");});
+            }
+        });
+    }
+
+    private static String syncReason(String state) {
+        return switch(state){
+            case "send_failed" -> "Last upload failed. The queue will retry.";
+            case "scan_failed" -> "Last inbox scan failed. Check SMS permission.";
+            case "database_failed" -> "The local queue could not be read. Check device storage.";
+            case "permission_denied" -> "SMS permission is off.";
+            default -> "";
+        };
+    }
+
+    private void showServerDiagnostics() {
+        if(!requireAdminAccess())return;
+        LinearLayout body=detailBody();
+        TextView status=label(body,"Loading the last server heartbeat…",14,muted,500);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Server diagnostics").setView(detailView(body))
+            .setNegativeButton("Close",null).create();
+        showSecure(dialog);
+        executor.execute(()->{
+            try{
+                JSONObject report=AdminApi.from(this).diagnostics();
+                runOnUiThread(()->{
+                    if(!dialog.isShowing())return;
+                    status.setText("Last report recorded by the server");
+                    indicator(body,"Last heartbeat").setText(displayDate(report,"lastHeartbeatAt"));
+                    indicator(body,"Pending at heartbeat").setText(value(report,"pending"));
+                    indicator(body,"Worker state").setText(value(report,"state").replace('_',' '));
+                });
+            }catch(Exception failure){runOnUiThread(()->{if(dialog.isShowing())status.setText(AdminApi.message(failure));});}
+        });
+    }
+
+    private static long stamp(JSONObject obj,String key) {
+        try{return Instant.parse(obj.optString(key)).toEpochMilli();}
+        catch(RuntimeException invalid){return 0;}
+    }
+
+    private String time(long stamp) {
+        return stamp>0?TIME.format(Instant.ofEpochMilli(stamp)):"Unavailable";
+    }
+
+    private String displayDate(JSONObject data,String key) {
+        return time(stamp(data,key));
+    }
+
+    private static String value(JSONObject data,String key) {
+        return data.isNull(key)?"Unavailable":data.optString(key,"Unavailable");
+    }
+
+    private void moneyField(LinearLayout panel,String name,JSONObject data,String key) {
+        double amount=data.optDouble(key,Double.NaN);
+        indicator(panel,name).setText(Double.isFinite(amount)?money(Math.round(amount*100)):"Unavailable");
+    }
+
+    private void renderAccount(LinearLayout body,JSONObject data) {
+        JSONObject account=data.optJSONObject("account"),order=data.optJSONObject("order"),due=data.optJSONObject("settlement");
+        if(account!=null){
+            indicator(body,"Account type").setText(value(account,"kind"));
+            indicator(body,"Account name").setText(value(account,"name"));
+            indicator(body,"Account ID").setText(value(account,"id"));
+        }else label(body,"No verified account is linked to this receipt.",13,muted,500);
+        if(order!=null){
+            indicator(body,"Order").setText(value(order,"id"));
+            indicator(body,"Order status").setText(value(order,"status"));
+            if(!order.isNull("deliveryStatus"))indicator(body,"Delivery status").setText(value(order,"deliveryStatus"));
+            JSONArray products=order.optJSONArray("products");
+            if(products!=null)for(int i=0;i<products.length();i++){
+                JSONObject product=products.optJSONObject(i);
+                if(product!=null)indicator(body,value(product,"name")).setText(value(product,"status"));
+            }
+            if((products==null||products.length()==0)&&!order.isNull("product"))indicator(body,"Product").setText(value(order,"product"));
+        }
+        if(due!=null){
+            indicator(body,"Due clearance").setText(value(due,"id"));
+            moneyField(body,"Previous due",due,"previousDue");
+            moneyField(body,"Payment received",due,"paid");
+            moneyField(body,"Due after this payment",due,"dueAfterPayment");
+            moneyField(body,"Current due",due,"currentDue");
+            JSONObject last=due.optJSONObject("lastPayment");
+            if(last!=null){moneyField(body,"Last payment",last,"amount");indicator(body,"Last payment date").setText(displayDate(last,"at"));}
+        }
+    }
+
     private void showReceipt(Outbox.Activity item){
+        showReceipt(item,item.id());
+    }
+
+    private void showReceipt(Outbox.Activity item,String serverKey){
         if(isDestroyed())return;
         LinearLayout container=new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(dp(18),dp(8),dp(18),dp(16));
         container.setBackgroundColor(canvas);
         LinearLayout hero=card(container,surface,edge,2);
-        label(hero,outcomeText(item.outcome()).toUpperCase(Locale.ROOT),11,
-            item.outcome().equals("verified")?accent:muted,700).setLetterSpacing(.07f);
-        label(hero,money(item.amount()),31,ink,750).setPadding(0,dp(8),0,dp(8));
-        label(hero,item.provider()+"  ·  "+DateTimeFormatter.ofPattern("dd MMM yyyy · h:mm:ss a",Locale.ENGLISH)
-            .withZone(DHAKA).format(Instant.ofEpochMilli(item.at())),13,muted,500);
+        TextView headline=label(hero,outcomeText(item.outcome()).toUpperCase(Locale.ROOT),11,
+            item.outcome().equals("verified")?accent:muted,700);
+        headline.setLetterSpacing(.07f);
+        label(hero,item.amount()<0?"Amount unavailable":money(item.amount()),31,ink,750).setPadding(0,dp(8),0,dp(8));
+        label(hero,item.provider()+"  ·  "+time(item.at()),13,muted,500);
         LinearLayout tabs=row(container);
         LinearLayout body=card(container,surface,edge,6);
         ScrollView detailScroll=new ScrollView(this);
         detailScroll.addView(container);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Transaction details")
             .setView(detailScroll).setNegativeButton("Close",null).create();
-        dialog.show();
-        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        showSecure(dialog);
         final Receipt[] receipt={null};
+        final JSONObject[] remote={null};
+        final String[] remoteMessage={AdminApi.configured(this)?"Loading server details…":"Connect read-only admin access in Settings."};
         final boolean[] loading={true};
         final int[] activeTab={0};
         Runnable render=()->{
             body.removeAllViews();
+            String current=remote[0]==null?item.outcome():remote[0].optString("status",item.outcome());
+            headline.setText(outcomeText(current).toUpperCase(Locale.ROOT));
+            headline.setTextColor("verified".equals(current)?accent:muted);
             if(activeTab[0]==0){
                 indicator(body,"Channel").setText(item.provider());
-                indicator(body,"Receipt status").setText(outcomeText(item.outcome()));
-                indicator(body,"SMS received (Dhaka)").setText(DateTimeFormatter.ofPattern("dd MMM yyyy · HH:mm:ss",Locale.ENGLISH).withZone(DHAKA).format(Instant.ofEpochMilli(item.at())));
+                indicator(body,"Receipt status").setText(outcomeText(current));
+                indicator(body,"SMS received (Dhaka)").setText(time(item.at()));
+                if(remote[0]!=null){
+                    indicator(body,"Server verified (Dhaka)").setText(displayDate(remote[0],"verifiedAt"));
+                    indicator(body,"Server received (Dhaka)").setText(displayDate(remote[0],"ingestedAt"));
+                    if(!remote[0].isNull("reviewReason"))indicator(body,"Review reason").setText(value(remote[0],"reviewReason"));
+                    if(receipt[0]==null){
+                        indicator(body,"Payment time in SMS").setText(value(remote[0],"paymentDateText"));
+                        indicator(body,"Transaction ID").setText(value(remote[0],"transactionId"));
+                    }
+                }
                 if(receipt[0]!=null){
                     Receipt r=receipt[0];
                     indicator(body,"Transaction ID").setText(r.transaction);
@@ -504,11 +824,21 @@ public class Setup extends Activity {
                 }else label(body,loading[0]?"Looking up the matching receipt…":"Original receipt unavailable in phone inbox.",13,muted,500);
             }else if(activeTab[0]==1){
                 label(body,"Customer / reseller",15,ink,700);
-                label(body,"Account, order and due details require an authorized server integration. No account identity is inferred from the SMS sender.",13,muted,500);
+                if(remote[0]!=null)renderAccount(body,remote[0]);
+                else label(body,remoteMessage[0],13,muted,500);
             }else if(activeTab[0]==2){
-                indicator(body,"Inbox receipt").setText("Recorded");
-                indicator(body,"Latest server outcome").setText(outcomeText(item.outcome()));
-                label(body,"Exact verification and settlement timestamps are not yet supplied by the server.",13,muted,500);
+                if(remote[0]==null)label(body,remoteMessage[0],13,muted,500);
+                else {
+                    JSONArray events=remote[0].optJSONArray("timeline");
+                    if(events!=null)for(int i=0;i<events.length();i++){
+                        JSONObject entry=events.optJSONObject(i);
+                        if(entry!=null)indicator(body,value(entry,"label")).setText(displayDate(entry,"at"));
+                    }
+                    long elapsed=remote[0].optLong("verificationDelayMs",-1);
+                    if(elapsed>=0)indicator(body,"Server arrival to verification").setText(String.format(
+                        Locale.ENGLISH,"%.2f s",elapsed/1000.0));
+                    else indicator(body,"Verification duration").setText("Unavailable");
+                }
             }else{
                 label(body,"ORIGINAL PAYMENT SMS",11,muted,700).setLetterSpacing(.06f);
                 label(body,receipt[0]!=null?receipt[0].text:loading[0]?"Looking up the matching receipt…":"Original receipt unavailable. It may have been deleted or SMS access is off.",14,ink,400).setTextIsSelectable(false);
@@ -528,6 +858,14 @@ public class Setup extends Activity {
             });
         }
         render.run();
+        if(AdminApi.configured(this))executor.execute(()->{
+            JSONObject data=null;String error=null;
+            try{data=AdminApi.from(this).detail(serverKey);}catch(Exception failure){error=AdminApi.message(failure);}
+            JSONObject result=data;String message=error;
+            runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){
+                remote[0]=result;remoteMessage[0]=message;render.run();
+            }});
+        });
         disk.execute(()->{
             Receipt found=null;
             try{if(Sync.canRead(this))found=Inbox.findReceipt(this,item.id(),item.provider(),item.at());}

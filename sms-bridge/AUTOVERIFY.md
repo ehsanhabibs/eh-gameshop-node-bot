@@ -1,0 +1,20 @@
+# EH SMS AutoVerify
+
+Install new versions as an update to `shop.eh.bridge`. The SMS forwarding settings, Keystore alias and outbox schema are shared with the existing app.
+
+## Read-only admin access
+
+In the bot’s private chat, an administrator can send `/smsadmin`. Paste the 8-hour code into **Settings → Read-only admin access**. Issuing a new code replaces the previous one. `/smsadmin_revoke` invalidates the current code immediately. Use **Payments → Server payment history** for provider totals and filters. Open a receipt and choose **Account** or **Activity** for its verified associations and recorded timestamps.
+
+The admin API trusts the current Telegram admin list and stores only a token hash and expiry. Codes do not authorize forwarding, payment settlement, Mini App actions or other bot commands. The SMS webhook credential cannot access these endpoints. The original receipt is shown only from the phone inbox when its identity and supported payment format match. Archived and legacy receipts can have missing fields.
+
+Server history filters use server arrival time. Overview totals use the phone’s local receipt history and the Dhaka calendar day. The current due is the effective reseller balance when details load. Previous due and due after payment come from the confirmed settlement entry.
+
+## GitHub release setup
+
+1. In GitHub, protect `main` and configure the `sms-autoverify-release` environment to deploy from protected branches. Set required reviewers, prevent self-review and disable administrator bypass. Only the release workflow from `main` requests this environment.
+2. Add the original PKCS#12 key in base64 as the environment secret `ANDROID_KEYSTORE_BASE64` and its password as `ANDROID_KEYSTORE_PASSWORD`. Keep the original encrypted backup in secure storage. The signing alias is `ehbridge`.
+3. Increase the Android version name and code, merge, then manually run **EH SMS AutoVerify Android** from `main`. A separate reviewer approves the signing job. The job checks the installed-app certificate and both signature schemes before publishing the signed APK and release manifest as release assets.
+4. Review the manifest attached to the GitHub Release and update `lib/sms-bridge-release.json` through the normal reviewed merge. After Railway deploys, verify `/bridge/update` returns the new file and that the app can verify the package signature before installation.
+
+CI runs without signing credentials on pull requests and branch pushes.

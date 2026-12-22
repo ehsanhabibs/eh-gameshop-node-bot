@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const express = require('express');
 const { MongoClient } = require('mongodb');
 const recovery = require('../lib/sms-recovery');
+const autoVerify = require('../lib/sms-autoverify-admin');
 const source = fs.readFileSync(require.resolve('../index'), 'utf8');
 const extract = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
@@ -16,10 +17,19 @@ async function handlers(db, data, secret) {
   app.use(express.json());
   const history = db.collection('sms_history');
   await recovery.loadArchive(data,history);
+  const state=db.collection('app_state');
+  const commands={};
+  autoVerify.mount({
+    app,bot:{command:(name,run)=>{commands[name]=run;}},adminIds:new Set(['1000']),
+    getSessions:()=>db.collection('sms_autoverify_admin_sessions'),
+    getSnapshot:async()=> (await state.findOne({_id:'main'},{readConcern:{level:'majority'}})).payload,
+    getArchive:()=>history,getSender:()=>''
+  });
   const context = {
-    app, data, express, crypto, Buffer, recovery,
+    app, data, express, crypto, Buffer, recovery, console,
+    require:require('node:module').createRequire(require.resolve('../index')),
     process: {env:{SMS_WEBHOOK_SECRET:secret}},
-    mongoCollection:db.collection('app_state'), mongoWriteChain:Promise.resolve(),
+    mongoCollection:state, mongoWriteChain:Promise.resolve(),
     smsActivity:require('../lib/sms-activity'), duePayment:require('../lib/reseller-due-payment'),
     sendDueClearanceMessages:async()=>{throw Error('Telegram unavailable');}
   };
@@ -33,9 +43,19 @@ async function handlers(db, data, secret) {
       body:JSON.stringify(body)
     });
     if(response.ok && body.receiptId)assert.equal(response.headers.get('x-receipt-id'),body.receiptId);
-    return {status:response.status,...await response.json()};
+    return {...await response.json(),status:response.status};
   }
-  return {post, close:()=>new Promise(resolve=>server.close(resolve)),
+  async function admin(route='payments',token) {
+    if(!token){
+      const ctx={from:{id:1000},chat:{id:1000,type:'private'},async reply(message){token=message.split('\n').at(-1);}};
+      await commands.smsadmin(ctx);
+    }
+    const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/sms-autoverify/admin/'+route,{
+      headers:{Authorization:'Bearer '+token}
+    });
+    return {...await response.json(),status:response.status};
+  }
+  return {post,admin,close:()=>new Promise(resolve=>server.close(resolve)),
     archive:()=>recovery.archive(data,history,context.saveData)};
 }
 
@@ -112,5 +132,15 @@ test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive
   await api.close();
   api=await handlers(db,snapshot,secret);
   for(const p of messages)assert.equal((await api.post(p)).action,'duplicate_payload');
+  assert.equal((await read()).ledger.length,5);
+  assert.equal((await api.admin('payments',secret)).status,401);
+  const archived=await api.admin('payments?provider=Rocket&status=verified');
+  assert.equal(archived.status,200);
+  assert.equal(archived.items[0].receiptId,rocket.receiptId);
+  const viewed=await api.admin('payments/'+rocket.id);
+  assert.equal(viewed.status,200);
+  assert.equal(viewed.settlement.paid,2150);
+  assert.equal(viewed.account.id,'R2');
+  assert.equal(viewed.text,undefined);
   assert.equal((await read()).ledger.length,5);
 });

@@ -1365,6 +1365,19 @@ const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
   }
 });
 require('./lib/sms-bridge-telegram').mount(bot,{data,isAdmin,save:saveData});
+require('./lib/sms-autoverify-admin').mount({
+ app,bot,adminIds:ADMIN_IDS,
+ getSessions:()=>mongoClient.db(process.env.MONGODB_DB||'eh_gameshop_fresh').collection('sms_autoverify_admin_sessions'),
+ getSnapshot:async view=>{
+  const projection=view==='bridge'?{'payload.smsBridge':1}:{'payload.smsActivityEvents':1};
+  if(view==='details')for(const field of ['orders','customers','resellers','dueClearanceRequests','ledger'])projection['payload.'+field]=1;
+  const row=await mongoCollection.findOne({_id:'main'},{projection,readConcern:{level:'majority'}});
+  if(!row?.payload)throw Error('Payment state unavailable');
+  return row.payload;
+ },
+ getArchive:()=>smsHistory,
+ getSender:()=>process.env.BKASH_SMS_SENDER||''
+});
 function webhookTokenMatches(req){
  const expected=String(process.env.SMS_WEBHOOK_SECRET||'');if(!expected)return false;
  const supplied=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'').trim();
