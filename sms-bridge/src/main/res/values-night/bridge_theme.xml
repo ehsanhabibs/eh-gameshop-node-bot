@@ -1,9 +1,12 @@
 <resources>
     <style name="BridgeTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#50D8B0</item>
+        <item name="android:colorAccent">#70DDB0</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#090B0F</item>
+        <item name="android:navigationBarColor">#14171D</item>
+        <item name="android:statusBarColor">#090B0F</item>
     </style>
 </resources>
