@@ -4,11 +4,13 @@ on:
     paths:
       - 'sms-bridge/**'
       - '.github/workflows/sms-autoverify-android.yml'
+      - 'lib/sms-bridge-release.json'
   push:
     branches: [main, feat/sms-autoverify-interface]
     paths:
       - 'sms-bridge/**'
       - '.github/workflows/sms-autoverify-android.yml'
+      - 'lib/sms-bridge-release.json'
   workflow_dispatch:
 
 permissions:
@@ -57,12 +59,15 @@ jobs:
       - name: Require protected main and independent GitHub environment review
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_INITIATOR: ${{ github.actor }}
         shell: bash
         run: |
           gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.protected' | grep -qx true
           gh api "repos/$GITHUB_REPOSITORY/environments/sms-autoverify-release" |
-            jq -e '.deployment_branch_policy.protected_branches == true and
-              any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length > 0))'
+            jq -e --arg actor "$RELEASE_INITIATOR" '.deployment_branch_policy.protected_branches == true and
+              any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and
+                any(.reviewers[]; .type == "Team" or
+                  (.type == "User" and (.reviewer.login | ascii_downcase) != ($actor | ascii_downcase))))'
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -91,6 +96,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --name autoverify-unsigned --dir "$RUNNER_TEMP/unsigned"
+      - name: Verify compatibility with the APK currently offered to users
+        shell: bash
+        run: |
+          manifest=lib/sms-bridge-release.json
+          signer=b5274d30b697720142b1aaaccab4ec4198f8397a3f9dd44133ef789a8cdf7cac
+          old_version="$(jq -er '.versionName | select(test("^[1-9][0-9]{0,2}\\.[0-9]{1,3}(\\.[0-9]{1,3})?$"))' "$manifest")"
+          old_apk="EH-SMS-Bridge-$old_version.apk"
+          url="$(jq -er '.url' "$manifest")"
+          [[ "$url" == "https://github.com/$GITHUB_REPOSITORY/releases/download/eh-sms-bridge-v$old_version/$old_apk" ||
+            "$url" == "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/tags/eh-sms-bridge-apk-v$old_version/sms-bridge/apk/$old_apk" ]]
+          digest="$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' "$manifest")"
+          test "$(jq -er '.signerSha256' "$manifest")" = "$signer"
+          test "$(jq -er '.packageId' "$manifest")" = shop.eh.bridge
+          curl --fail --silent --show-error --location --retry 3 --max-time 30 --max-filesize 25165824 \
+            --proto '=https' --proto-redir '=https' "$url" -o "$RUNNER_TEMP/previous.apk"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/previous.apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/previous.apk" >"$RUNNER_TEMP/previous-signature.txt"
+          grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/previous-signature.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $signer" "$RUNNER_TEMP/previous-signature.txt"
+          before="$("$tools/aapt" dump badging "$RUNNER_TEMP/previous.apk")"
+          after="$("$tools/aapt" dump badging "$RUNNER_TEMP"/unsigned/*-unsigned.apk)"
+          old_code="$(jq -er '.versionCode | select(type == "number" and .>=1 and .<=2100000000 and .==floor)' "$manifest")"
+          grep -F "package: name='shop.eh.bridge' versionCode='$old_code' versionName='$old_version'" <<< "$before"
+          new_code="$(sed -n "s/^package: name='shop.eh.bridge' versionCode='\([0-9]\+\)'.*/\1/p" <<< "$after")"
+          [[ "$new_code" =~ ^[1-9][0-9]{0,8}$ && "$new_code" -gt "$old_code" ]]
+          old_min="$(sed -n "s/^sdkVersion:'\([0-9]\+\)'$/\1/p" <<< "$before")"
+          new_min="$(sed -n "s/^sdkVersion:'\([0-9]\+\)'$/\1/p" <<< "$after")"
+          [[ "$old_min" =~ ^[0-9]+$ && "$new_min" =~ ^[0-9]+$ && "$new_min" -le "$old_min" ]]
       - name: Sign and verify against the installed-app certificate
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -136,6 +170,16 @@ jobs:
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$filename" \
             '{packageId:"shop.eh.bridge",versionName:$version,versionCode:$code,signerSha256:$signer,sha256:$sha,url:$url}' \
             >"$release/sms-bridge-release.json"
+          {
+            printf 'EH SMS AutoVerify %s (build %s)\n' "$version" "$code"
+            printf 'Workflow: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            printf 'Source commit: %s\n' "$GITHUB_SHA"
+            printf 'Application ID: shop.eh.bridge\n'
+            printf 'Published baseline: %s (build %s), original certificate verified\n' \
+              "$(jq -r .versionName lib/sms-bridge-release.json)" "$(jq -r .versionCode lib/sms-bridge-release.json)"
+            printf 'Signing certificate SHA-256: %s\nAPK SHA-256: %s\n' "$signer" "$sha"
+            printf 'Android regression tests, lint, APK alignment, and v2/v3 signatures passed.\n'
+          } >"$release/apk-verification.txt"
           printf 'AUTOVERIFY_RELEASE_TAG=%s\n' "$tag" >>"$GITHUB_ENV"
       - name: Publish versioned and verified APK
         env:
@@ -146,7 +190,16 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/$AUTOVERIFY_RELEASE_TAG"; then
             echo "::error::This version tag already exists. Publish only a new version."
             exit 1
+          else
+            test "$?" -eq 2
           fi
-          gh release create "$AUTOVERIFY_RELEASE_TAG" --target "$GITHUB_SHA" --title "EH SMS AutoVerify ${AUTOVERIFY_RELEASE_TAG#eh-sms-bridge-v}" \
+          gh release create "$AUTOVERIFY_RELEASE_TAG" --draft --latest=false --target "$GITHUB_SHA" \
+            --title "EH SMS AutoVerify ${AUTOVERIFY_RELEASE_TAG#eh-sms-bridge-v}" \
             --notes 'Approved Android release. The attached manifest contains the verified APK checksum.' \
-            "$release"/*.apk "$release/sms-bridge-release.json"
+            "$release"/*.apk "$release/sms-bridge-release.json" "$release/apk-verification.txt"
+          received="$(mktemp -d "$RUNNER_TEMP/autoverify-assets.XXXXXX")"
+          gh release download "$AUTOVERIFY_RELEASE_TAG" --dir "$received"
+          for asset in "$release"/*.apk "$release/sms-bridge-release.json" "$release/apk-verification.txt"; do
+            cmp "$asset" "$received/$(basename "$asset")"
+          done
+          gh release edit "$AUTOVERIFY_RELEASE_TAG" --draft=false --latest=false

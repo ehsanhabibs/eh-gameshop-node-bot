@@ -26,6 +26,20 @@ public class DashboardLayoutTest {
         verifyDashboard(Color.rgb(9,11,15));
     }
 
+    @Test @Config(qualifiers="w360dp-h740dp-night")
+    public void retainsPaymentsAndSelectedChannelAfterRecreation() {
+        try(var controller=Robolectric.buildActivity(Setup.class).setup()) {
+            View before=controller.get().findViewById(android.R.id.content);
+            tab(before,"Payments").performClick();
+            tab(before,"Filter Rocket").performClick();
+            controller.recreate();
+            View after=controller.get().findViewById(android.R.id.content);
+            assertTrue(tab(after,"Payments").isSelected());
+            assertTrue(tab(after,"Filter Rocket").isSelected());
+            assertFalse(tab(after,"Filter bKash").isSelected());
+        }
+    }
+
     private void verifyDashboard(int canvas) {
         try(var controller=Robolectric.buildActivity(Setup.class).setup()) {
             Setup screen=controller.get();

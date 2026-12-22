@@ -31,6 +31,8 @@ import org.json.JSONObject;
 public class Setup extends Activity {
     private static final ZoneId DHAKA=ZoneId.of("Asia/Dhaka");
     private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("dd MMM · h:mm a",Locale.ENGLISH).withZone(DHAKA);
+    private static final DateTimeFormatter DETAIL_TIME=DateTimeFormatter.ofPattern(
+        "dd MMM yyyy · HH:mm:ss",Locale.ENGLISH).withZone(DHAKA);
     private static final String[] PROVIDERS={"bKash","Nagad","Rocket"};
     private static final int[] BRANDS={0xffD12053,0xffED7024,0xff8B45B5};
     private static final int[] LOGOS={R.drawable.bkash_official,R.drawable.nagad_official,R.drawable.rocket_official};
@@ -45,6 +47,7 @@ public class Setup extends Activity {
     private ScrollView scroll;
     private final LinearLayout[] pages=new LinearLayout[4];
     private final TextView[] navLabels=new TextView[4];
+    private final TextView[] providerChips=new TextView[4];
     private final int[] pageIcons={R.drawable.tab_overview,R.drawable.tab_payments,R.drawable.tab_diagnostics,R.drawable.tab_settings};
     private final String[] pageNames={"Overview","Payments","Diagnostics","Settings"};
     private TextView systemState,scanStatus,adminState;
@@ -236,11 +239,11 @@ public class Setup extends Activity {
             counts[i]=label(provider,"— receipts",12,muted,0);
             amounts[i]=label(line,"৳ —",15,ink,700);
             final int filter=i+1;
-            line.setOnClickListener(v->{providerFilter=filter;selectPage(1);if(lastDashboard!=null)renderActivity(lastDashboard);});
+            line.setOnClickListener(v->{selectProvider(filter);selectPage(1);});
         }
 
         Button viewPayments=button(overview,"View payment activity  ›",false);
-        viewPayments.setOnClickListener(v->{providerFilter=0;selectPage(1);if(lastDashboard!=null)renderActivity(lastDashboard);});
+        viewPayments.setOnClickListener(v->{selectProvider(0);selectPage(1);});
         section(diagnosticsPage,"System health");
         LinearLayout connection=card(diagnosticsPage,surface,edge,5);
         net=indicator(connection,"Server");
@@ -274,11 +277,12 @@ public class Setup extends Activity {
             final int filter=i;
             TextView chip=new TextView(this);
             chip.setText(filterNames[i]);chip.setTextColor(ink);chip.setTextSize(12);
+            chip.setContentDescription("Filter "+filterNames[i]);
             chip.setGravity(Gravity.CENTER);chip.setMinHeight(dp(44));
             LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,-2,1);fp.setMarginEnd(dp(3));
             filters.addView(chip,fp);
-            chip.setBackground(fill(surface,10,edge));
-            chip.setOnClickListener(v->{providerFilter=filter;if(lastDashboard!=null)renderActivity(lastDashboard);});
+            providerChips[i]=chip;
+            chip.setOnClickListener(v->selectProvider(filter));
         }
         activity=card(payments,surface,edge,5);
         label(activity,"Loading receipt activity…",14,muted,0);
@@ -303,6 +307,7 @@ public class Setup extends Activity {
         stop=button(settings,"রসিদ পাঠানো বন্ধ করুন",false);
         update=button(settings,"Check for APK update",false);
         update.setOnClickListener(v->checkUpdate());
+        indicator(settings,"Installed version").setText(BuildConfig.VERSION_NAME+" ("+BuildConfig.VERSION_CODE+")");
         Button power=button(settings,"Android battery settings",false);
         power.setOnClickListener(v->{
             try{startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}
@@ -327,9 +332,28 @@ public class Setup extends Activity {
             result.setText("বন্ধ হয়েছে। আগের কিউ ফোনে আছে। চলমান অনুরোধ শেষ হতে পারে।");
             refresh();
         });
-        selectPage(Sync.enabled(this)?0:3);
+        selectProvider(state==null?0:state.getInt("provider"));
+        selectPage(state==null?(Sync.enabled(this)?0:3):state.getInt("tab"));
         config(this).registerOnSharedPreferenceChangeListener(changes);
         refresh();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt("tab",selectedPage);
+        state.putInt("provider",providerFilter);
+    }
+
+    private void selectProvider(int provider) {
+        providerFilter=provider;
+        for(int i=0;i<providerChips.length;i++){
+            boolean selected=i==provider;
+            TextView chip=providerChips[i];
+            chip.setSelected(selected);
+            chip.setTextColor(selected?accent:ink);
+            chip.setBackground(fill(selected?(dark?0xff192b25:0xffe4f2eb):surface,10,selected?accent:edge));
+        }
+        if(lastDashboard!=null)renderActivity(lastDashboard);
     }
 
     private void selectPage(int page){
@@ -703,13 +727,38 @@ public class Setup extends Activity {
                 JSONObject report=AdminApi.from(this).diagnostics();
                 runOnUiThread(()->{
                     if(!dialog.isShowing())return;
-                    status.setText("Last report recorded by the server");
-                    indicator(body,"Last heartbeat").setText(displayDate(report,"lastHeartbeatAt"));
+                    String connectivity=report.optString("connectivity");
+                    status.setText(switch(connectivity){
+                        case "recent" -> "The server received a recent heartbeat.";
+                        case "stale" -> "Heartbeat overdue. Check network and Android battery settings on the forwarding phone.";
+                        case "unreported" -> "The server has not recorded a heartbeat.";
+                        default -> "Last report recorded by the server";
+                    });
+                    indicator(body,"Last heartbeat (Dhaka)").setText(displayDate(report,"lastHeartbeatAt"));
+                    indicator(body,"Last inbox scan (Dhaka)").setText(displayDate(report,"lastScanAt"));
                     indicator(body,"Pending at heartbeat").setText(value(report,"pending"));
+                    if(!report.isNull("pendingSinceAt"))indicator(body,"Queue pending since").setText(displayDate(report,"pendingSinceAt"));
                     indicator(body,"Worker state").setText(value(report,"state").replace('_',' '));
+                    indicator(body,"Device build").setText(value(report,"build"));
+                    indicator(body,"SMS permission").setText(diagnosticFlag(report,"smsPermission","Allowed","Not granted"));
+                    indicator(body,"Background access").setText(diagnosticFlag(report,"backgroundRestricted","Restricted","Allowed"));
+                    indicator(body,"Battery optimization").setText(diagnosticFlag(report,"batteryOptimized","Enabled","Exempt"));
+                    indicator(body,"Unrecognized formats").setText(unknownFormats(report.optInt("formatMask",-1)));
                 });
             }catch(Exception failure){runOnUiThread(()->{if(dialog.isShowing())status.setText(AdminApi.message(failure));});}
         });
+    }
+
+    private static String diagnosticFlag(JSONObject data,String key,String yes,String no) {
+        Object reported=data.opt(key);
+        return reported instanceof Boolean?((Boolean)reported?yes:no):"Unavailable";
+    }
+
+    private static String unknownFormats(int mask) {
+        if(mask<0 || mask>7)return "Unavailable";
+        java.util.List<String> names=new java.util.ArrayList<>();
+        for(int i=0;i<PROVIDERS.length;i++)if((mask & (1<<i))!=0)names.add(PROVIDERS[i]);
+        return names.isEmpty()?"None reported":String.join(", ",names);
     }
 
     private static long stamp(JSONObject obj,String key) {
@@ -722,7 +771,11 @@ public class Setup extends Activity {
     }
 
     private String displayDate(JSONObject data,String key) {
-        return time(stamp(data,key));
+        return detailTime(stamp(data,key));
+    }
+
+    private static String detailTime(long stamp) {
+        return stamp>0?DETAIL_TIME.format(Instant.ofEpochMilli(stamp)):"Unavailable";
     }
 
     private static String value(JSONObject data,String key) {
@@ -745,10 +798,16 @@ public class Setup extends Activity {
             indicator(body,"Order").setText(value(order,"id"));
             indicator(body,"Order status").setText(value(order,"status"));
             if(!order.isNull("deliveryStatus"))indicator(body,"Delivery status").setText(value(order,"deliveryStatus"));
+            if(!order.isNull("deliveredAt"))indicator(body,"Delivered (Dhaka)").setText(displayDate(order,"deliveredAt"));
             JSONArray products=order.optJSONArray("products");
             if(products!=null)for(int i=0;i<products.length();i++){
                 JSONObject product=products.optJSONObject(i);
-                if(product!=null)indicator(body,value(product,"name")).setText(value(product,"status"));
+                if(product!=null){
+                    LinearLayout item=card(body,canvas,edge,6);
+                    label(item,value(product,"name"),14,ink,650);
+                    indicator(item,"Delivery status").setText(value(product,"status"));
+                    if(!product.isNull("deliveredAt"))indicator(item,"Delivered (Dhaka)").setText(displayDate(product,"deliveredAt"));
+                }
             }
             if((products==null||products.length()==0)&&!order.isNull("product"))indicator(body,"Product").setText(value(order,"product"));
         }
@@ -799,7 +858,7 @@ public class Setup extends Activity {
             if(activeTab[0]==0){
                 indicator(body,"Channel").setText(item.provider());
                 indicator(body,"Receipt status").setText(outcomeText(current));
-                indicator(body,"SMS received (Dhaka)").setText(time(item.at()));
+                indicator(body,"SMS received (Dhaka)").setText(detailTime(item.at()));
                 if(remote[0]!=null){
                     indicator(body,"Server verified (Dhaka)").setText(displayDate(remote[0],"verifiedAt"));
                     indicator(body,"Server received (Dhaka)").setText(displayDate(remote[0],"ingestedAt"));
@@ -807,6 +866,8 @@ public class Setup extends Activity {
                     if(receipt[0]==null){
                         indicator(body,"Payment time in SMS").setText(value(remote[0],"paymentDateText"));
                         indicator(body,"Transaction ID").setText(value(remote[0],"transactionId"));
+                        indicator(body,"Sender").setText(value(remote[0],"sender"));
+                        indicator(body,"SMS sent (Dhaka)").setText(displayDate(remote[0],"smsSentAt"));
                     }
                 }
                 if(receipt[0]!=null){
@@ -814,7 +875,7 @@ public class Setup extends Activity {
                     indicator(body,"Transaction ID").setText(r.transaction);
                     indicator(body,"Sender").setText(r.from);
                     indicator(body,"Transfer network").setText(java.util.regex.Pattern.compile("\\bNPSB\\b",2).matcher(r.text).find()?"NPSB":"Not stated");
-                    if(r.sent>0)indicator(body,"SMS sent (Dhaka)").setText(DateTimeFormatter.ofPattern("dd MMM yyyy · HH:mm:ss",Locale.ENGLISH).withZone(DHAKA).format(Instant.ofEpochMilli(r.sent)));
+                    if(r.sent>0)indicator(body,"SMS sent (Dhaka)").setText(detailTime(r.sent));
                     java.util.regex.Matcher bank=java.util.regex.Pattern.compile("(?im)^From: *([^\\r\\n]{1,90})$").matcher(r.text);
                     if(bank.find())indicator(body,"Origin bank").setText(bank.group(1).trim());
                     java.util.regex.Matcher balance=java.util.regex.Pattern.compile("(?i)\\b(?:New |Your A/C )?Balance *:?[ ]*Tk\\.? *([0-9,]+(?:\\.[0-9]{1,2})?)").matcher(r.text);

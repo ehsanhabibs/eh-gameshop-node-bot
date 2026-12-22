@@ -22,7 +22,7 @@ async function handlers(db, data, secret) {
   autoVerify.mount({
     app,bot:{command:(name,run)=>{commands[name]=run;}},adminIds:new Set(['1000']),
     getSessions:()=>db.collection('sms_autoverify_admin_sessions'),
-    getSnapshot:async()=> (await state.findOne({_id:'main'},{readConcern:{level:'majority'}})).payload,
+    getSnapshot:async view=> (await state.findOne({_id:'main'},{projection:autoVerify.snapshotProjection(view),readConcern:{level:'majority'}})).payload,
     getArchive:()=>history,getSender:()=>''
   });
   const context = {
@@ -143,4 +143,19 @@ test('HTTP to local MongoDB, parallel requests, storage acknowledgement, archive
   assert.equal(viewed.account.id,'R2');
   assert.equal(viewed.text,undefined);
   assert.equal((await read()).ledger.length,5);
+
+  // The read-only balance view must include delivery state from legacy YouTube orders.
+  const state=db.collection('app_state');
+  await state.updateOne({_id:'main'},{ $push:{'payload.ledger':{
+    resellerId:'R2',orderId:'YT-TEST',type:'SALE_DUE',debit:3000,credit:0
+  }},$set:{'payload.youtubeRequests':[{
+    id:'YT-TEST',sellerId:'R2',status:'Pending',items:[{price:3000,status:'Pending',password:'NEVER_EXPOSED'}]
+  }]}});
+  const pendingDelivery=await api.admin('payments/'+rocket.id);
+  assert.equal(pendingDelivery.settlement.currentDue,0);
+  assert.doesNotMatch(JSON.stringify(pendingDelivery),/NEVER_EXPOSED/);
+  await state.updateOne({_id:'main'},{$set:{
+    'payload.youtubeRequests.0.status':'Delivered','payload.youtubeRequests.0.items.0.status':'Delivered'
+  }});
+  assert.equal((await api.admin('payments/'+rocket.id)).settlement.currentDue,850);
 });
