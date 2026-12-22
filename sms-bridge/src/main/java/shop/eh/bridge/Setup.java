@@ -39,7 +39,14 @@ public class Setup extends Activity {
     private EditText key;
     private Button health,test,start,stop,sync,update;
     private TextView status,result,received,verified,net,sms,background,heartbeat,pending,date;
-    private LinearLayout form,activity;
+    private LinearLayout form,activity,header,nav;
+    private ScrollView scroll;
+    private final LinearLayout[] pages=new LinearLayout[4];
+    private final TextView[] navLabels=new TextView[4];
+    private final String[] pageNames={"Overview","Payments","Diagnostics","Settings"};
+    private TextView systemState,scanStatus;
+    private int selectedPage=0,providerFilter=0;
+    private Outbox.Dashboard lastDashboard;
     private final TextView[] amounts=new TextView[3];
     private final TextView[] counts=new TextView[3];
     private String checkedKey;
@@ -65,6 +72,7 @@ public class Setup extends Activity {
         line.setTextSize(size);
         line.setTextColor(color);
         line.setLineSpacing(dp(2),1);
+        line.setIncludeFontPadding(false);
         if(weight!=0)line.setTypeface(android.os.Build.VERSION.SDK_INT>=28?
             Typeface.create(Typeface.create("sans-serif",Typeface.NORMAL),weight,false):
             Typeface.create("sans-serif",weight>=650?Typeface.BOLD:Typeface.NORMAL));
@@ -93,7 +101,7 @@ public class Setup extends Activity {
     private LinearLayout card(LinearLayout parent,int color,int border,int margin) {
         LinearLayout box=new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(fill(color,20,border));
+        box.setBackground(fill(color,16,border));
         box.setPadding(dp(16),dp(13),dp(16),dp(13));
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
         params.topMargin=dp(margin);
@@ -101,9 +109,9 @@ public class Setup extends Activity {
         return box;
     }
 
-    private void section(String text){
-        TextView title=label(form,text,19,ink,700);
-        title.setPadding(0,dp(23),0,dp(4));
+    private void section(LinearLayout parent,String text){
+        TextView title=label(parent,text,18,ink,700);
+        title.setPadding(0,dp(20),0,dp(6));
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
     }
 
@@ -145,36 +153,69 @@ public class Setup extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        canvas=dark?0xff0d1816:0xffeff5f1;
-        surface=dark?0xff172522:0xfffcfefc;
-        ink=dark?0xffedf8f3:0xff142822;
-        muted=dark?0xffaec4bb:0xff4c665d;
-        edge=dark?0xff2b4038:0xffdce9e1;
-        accent=dark?0xff65ddb8:0xff12674e;
-        ScrollView scroll=new ScrollView(this);
-        scroll.setBackgroundColor(canvas);
-        scroll.setFillViewport(true);
-        form=new LinearLayout(this);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(18),dp(14),dp(18),dp(24));
-        scroll.addView(form);
-        scroll.setOnApplyWindowInsetsListener((view,insets)->{
-            form.setPadding(dp(18)+insets.getSystemWindowInsetLeft(),dp(14)+insets.getSystemWindowInsetTop(),
-                dp(18)+insets.getSystemWindowInsetRight(),dp(24)+insets.getSystemWindowInsetBottom());
+        canvas=dark?0xff090b0f:0xfff4f5f7;
+        surface=dark?0xff14171d:0xffffffff;
+        ink=dark?0xfff0f2f5:0xff18212d;
+        muted=dark?0xffa5aebb:0xff576372;
+        edge=dark?0xff282d36:0xffe1e5eb;
+        accent=dark?0xff70ddb0:0xff08735e;
+        LinearLayout root=new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(canvas);
+        root.setOnApplyWindowInsetsListener((view,insets)->{
+            root.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets;
         });
-        setContentView(scroll);
-
-        label(form,"EH GAMESHOP  •  SMS BRIDGE 1.3",12,accent,750).setLetterSpacing(.095f);
-        TextView title=label(form,"Payment Monitoring",27,ink,800);
+        setContentView(root);
+        header=new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(20),dp(16),dp(20),dp(12));
+        root.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        label(header,"EH GAMESHOP   /   PAYMENT INTELLIGENCE",10,accent,750).setLetterSpacing(.10f);
+        TextView title=label(header,"EH SMS AutoVerify",25,ink,750);
+        title.setPadding(0,dp(7),0,dp(6));
         if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
-        LinearLayout summary=card(form,0xff104132,0,15);
-        date=label(summary,"TODAY  ·  DHAKA",12,0xffb1dfcd,700);
-        label(summary,"Received in inbox",15,0xffe1f5ec,500);
-        received=label(summary,"৳ —",34,0xffffffff,750);
-        verified=label(summary,"৳ — verified by server",14,0xffb9f4de,650);
+        systemState=label(header,"Checking bridge status…",12,muted,500);
+        scroll=new ScrollView(this);
+        scroll.setFillViewport(true);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18),dp(2),dp(18),dp(20));
+        scroll.addView(form);
+        for(int i=0;i<pages.length;i++){
+            pages[i]=new LinearLayout(this);
+            pages[i].setOrientation(LinearLayout.VERTICAL);
+            form.addView(pages[i],new LinearLayout.LayoutParams(-1,-2));
+        }
+        nav=new LinearLayout(this);
+        nav.setPadding(dp(8),dp(4),dp(8),dp(4));
+        nav.setBackgroundColor(surface);
+        root.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+        for(int i=0;i<pages.length;i++){
+            final int index=i;
+            TextView tab=new TextView(this);
+            tab.setGravity(Gravity.CENTER);
+            tab.setText(pageNames[i]);
+            tab.setTextSize(12);
+            tab.setMinHeight(dp(50));
+            tab.setContentDescription(pageNames[i]);
+            nav.addView(tab,new LinearLayout.LayoutParams(0,-2,1));
+            navLabels[i]=tab;
+            tab.setOnClickListener(v->selectPage(index));
+        }
+        LinearLayout overview=pages[0],payments=pages[1],diagnosticsPage=pages[2],settingsPage=pages[3];
+        LinearLayout summary=card(overview,dark?0xff141d1c:0xff153c32,dark?0xff28443b:0,4);
+        date=label(summary,"TODAY  ·  DHAKA",11,0xffb5d9cb,700);
+        date.setLetterSpacing(.06f);
+        label(summary,"Received in inbox",13,0xffd1e4dd,500).setPadding(0,dp(14),0,dp(6));
+        received=label(summary,"৳ —",36,0xfff6fffb,750);
+        verified=label(summary,"৳ — verified by server",13,0xff90dfb9,650);
+        verified.setPadding(0,dp(12),0,dp(6));
 
-        LinearLayout breakdown=card(form,surface,edge,10);
+        section(overview,"Payment channels");
+        LinearLayout breakdown=card(overview,surface,edge,6);
         for(int i=0;i<PROVIDERS.length;i++) {
             LinearLayout line=row(breakdown);
             badge(line,LOGOS[i],BRANDS[i],38);
@@ -184,31 +225,49 @@ public class Setup extends Activity {
             label(provider,PROVIDERS[i],15,ink,700);
             counts[i]=label(provider,"— receipts",12,muted,0);
             amounts[i]=label(line,"৳ —",15,ink,700);
+            final int filter=i+1;
+            line.setOnClickListener(v->{providerFilter=filter;selectPage(1);if(lastDashboard!=null)renderActivity(lastDashboard);});
         }
 
-        section("Bridge status");
-        LinearLayout connection=card(form,surface,edge,5);
+        Button viewPayments=button(overview,"View payment activity  ›",false);
+        viewPayments.setOnClickListener(v->{providerFilter=0;selectPage(1);if(lastDashboard!=null)renderActivity(lastDashboard);});
+        section(diagnosticsPage,"System health");
+        LinearLayout connection=card(diagnosticsPage,surface,edge,5);
         net=indicator(connection,"Server");
         sms=indicator(connection,"SMS permission");
         background=indicator(connection,"Background service");
         heartbeat=indicator(connection,"Last heartbeat");
         pending=indicator(connection,"Pending receipts");
+        scanStatus=indicator(connection,"Last inbox scan");
         status=label(connection,"",13,accent,500);
         status.setPadding(0,dp(5),0,0);
-        sync=button(form,"Sync inbox",true);
+        sync=button(diagnosticsPage,"Sync inbox",true);
         sync.setOnClickListener(v->{
             Sync.start(this);
-            result.setText("ইনবক্স স্ক্যানের অনুরোধ দেওয়া হয়েছে। কিউ ও স্ক্যান ফল এখানেই দেখা যাবে।");
+            Toast.makeText(this,"Inbox scan requested",Toast.LENGTH_SHORT).show();
         });
 
-        Button diagnostics=button(form,"Payment diagnostics",false);
+        Button diagnostics=button(diagnosticsPage,"Run payment format diagnostics",false);
         diagnostics.setOnClickListener(v->showPaymentDiagnostics());
 
-        section("Payment activity");
-        activity=card(form,surface,edge,5);
-        label(activity,"রসিদের তথ্য লোড হচ্ছে…",14,muted,0);
-        section("Settings and diagnostics");
-        LinearLayout settings=card(form,surface,edge,6);
+        section(payments,"Recent payments");
+        label(payments,"Latest 30 receipts · tap for details",12,muted,500);
+        LinearLayout filters=row(payments);
+        String[] filterNames={"All","bKash","Nagad","Rocket"};
+        for(int i=0;i<filterNames.length;i++){
+            final int filter=i;
+            TextView chip=new TextView(this);
+            chip.setText(filterNames[i]);chip.setTextColor(ink);chip.setTextSize(12);
+            chip.setGravity(Gravity.CENTER);chip.setMinHeight(dp(44));
+            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,-2,1);fp.setMarginEnd(dp(3));
+            filters.addView(chip,fp);
+            chip.setBackground(fill(surface,10,edge));
+            chip.setOnClickListener(v->{providerFilter=filter;if(lastDashboard!=null)renderActivity(lastDashboard);});
+        }
+        activity=card(payments,surface,edge,5);
+        label(activity,"Loading receipt activity…",14,muted,0);
+        section(settingsPage,"Connection & updates");
+        LinearLayout settings=card(settingsPage,surface,edge,6);
         health=button(settings,"১. সার্ভার পরীক্ষা",false);
         key=new EditText(this);
         key.setHint("SMS_WEBHOOK_SECRET");
@@ -247,8 +306,21 @@ public class Setup extends Activity {
             result.setText("বন্ধ হয়েছে। আগের কিউ ফোনে আছে। চলমান অনুরোধ শেষ হতে পারে।");
             refresh();
         });
+        selectPage(Sync.enabled(this)?0:3);
         config(this).registerOnSharedPreferenceChangeListener(changes);
         refresh();
+    }
+
+    private void selectPage(int page){
+        selectedPage=page;
+        for(int i=0;i<pages.length;i++){
+            pages[i].setVisibility(i==page?View.VISIBLE:View.GONE);
+            navLabels[i].setTextColor(i==page?accent:muted);
+            navLabels[i].setTypeface(Typeface.DEFAULT,i==page?Typeface.BOLD:Typeface.NORMAL);
+            navLabels[i].setBackground(fill(i==page?(dark?0xff192b25:0xffe4f2eb):surface,10,0));
+            navLabels[i].setSelected(i==page);
+        }
+        scroll.scrollTo(0,0);
     }
 
     @Override protected void onResume() {
@@ -284,6 +356,10 @@ public class Setup extends Activity {
         background.setText(!live?"Off":restricted?"Restricted":optimized?"Scheduled · battery optimized":"Scheduled");
         heartbeat.setText(at>0?TIME.format(Instant.ofEpochMilli(at)):"—");
         pending.setText(Integer.toString(prefs.getInt("pending",0)));
+        long scanned=prefs.getLong("lastScan",0);
+        scanStatus.setText(scanned>0?TIME.format(Instant.ofEpochMilli(scanned)):"—");
+        systemState.setText(net.getText()+"   ·   "+(permitted?"SMS access allowed":"SMS access needed"));
+        systemState.setTextColor(live&&fresh&&permitted&&"ok".equals(connected)&&!restricted?accent:muted);
         String message=switch(prefs.getString("syncState","")) {
             case "permission_denied" -> "Android App Settings থেকে SMS অনুমতি দিন।";
             case "database_failed" -> "কিউ পড়া যায়নি। ফোনে খালি স্টোরেজ পরীক্ষা করুন।";
@@ -341,9 +417,28 @@ public class Setup extends Activity {
         received.setText(money(total));
         verified.setText(money(confirmed)+" verified by server");
         pending.setText(Integer.toString(snapshot.pending()));
+        lastDashboard=snapshot;
+        renderActivity(snapshot);
+    }
+
+    private String outcomeText(String outcome){
+        return switch(outcome){
+            case "verified" -> "Verified";
+            case "review" -> "Manual review";
+            case "duplicate" -> "Duplicate prevented";
+            case "retry" -> "Retry";
+            case "stored" -> "Awaiting status";
+            default -> "Pending";
+        };
+    }
+
+    private void renderActivity(Outbox.Dashboard snapshot){
         activity.removeAllViews();
-        if(snapshot.history().isEmpty())label(activity,"এখনও কোনো পেমেন্ট রসিদ নেই।",14,muted,0);
-        for(Outbox.Activity item:snapshot.history()) {
+        java.util.List<Outbox.Activity> filtered=snapshot.history().stream()
+            .filter(item->providerFilter==0||PROVIDERS[providerFilter-1].equals(item.provider())).toList();
+        label(activity,providerFilter==0?"ALL CHANNELS":PROVIDERS[providerFilter-1].toUpperCase(Locale.ROOT),11,muted,700).setPadding(0,dp(3),0,dp(8));
+        if(filtered.isEmpty())label(activity,"No matching recent receipts.",14,muted,0);
+        for(Outbox.Activity item:filtered) {
             LinearLayout line=row(activity);
             int brand=0;
             for(int i=0;i<3;i++)if(PROVIDERS[i].equals(item.provider()))brand=BRANDS[i];
@@ -353,20 +448,92 @@ public class Setup extends Activity {
             line.addView(provider,new LinearLayout.LayoutParams(0,-2,1));
             label(provider,item.provider()+"  "+money(item.amount()),14,ink,650);
             label(provider,TIME.format(Instant.ofEpochMilli(item.at())),11,muted,0);
-            String state=switch(item.outcome()) {
-                case "verified" -> "Verified";
-                case "review" -> "Manual Review";
-                case "duplicate" -> "Duplicate Prevented";
-                case "retry" -> "Retry";
-                case "stored" -> "Awaiting status";
-                default -> "Pending";
-            };
+            String state=outcomeText(item.outcome());
             TextView pill=label(line,state,11,item.outcome().equals("verified")?accent:muted,650);
             pill.setGravity(Gravity.CENTER);
             pill.setMaxWidth(dp(110));
             pill.setPadding(dp(8),dp(5),dp(8),dp(5));
-            pill.setBackground(fill(canvas,9,edge));
+            pill.setBackground(fill(canvas,9,0));
+            line.setMinimumHeight(dp(64));
+            line.setOnClickListener(v->showReceipt(item));
+            line.setContentDescription(item.provider()+" "+money(item.amount())+" "+state+". Open details");
         }
+    }
+
+    private void showReceipt(Outbox.Activity item){
+        if(isDestroyed())return;
+        LinearLayout container=new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(18),dp(8),dp(18),dp(16));
+        container.setBackgroundColor(canvas);
+        LinearLayout hero=card(container,surface,edge,2);
+        label(hero,outcomeText(item.outcome()).toUpperCase(Locale.ROOT),11,
+            item.outcome().equals("verified")?accent:muted,700).setLetterSpacing(.07f);
+        label(hero,money(item.amount()),31,ink,750).setPadding(0,dp(8),0,dp(8));
+        label(hero,item.provider()+"  ·  "+DateTimeFormatter.ofPattern("dd MMM yyyy · h:mm:ss a",Locale.ENGLISH)
+            .withZone(DHAKA).format(Instant.ofEpochMilli(item.at())),13,muted,500);
+        LinearLayout tabs=row(container);
+        LinearLayout body=card(container,surface,edge,6);
+        ScrollView detailScroll=new ScrollView(this);
+        detailScroll.addView(container);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Transaction details")
+            .setView(detailScroll).setNegativeButton("Close",null).create();
+        dialog.show();
+        final Receipt[] receipt={null};
+        final boolean[] loading={true};
+        final int[] activeTab={0};
+        Runnable render=()->{
+            body.removeAllViews();
+            if(activeTab[0]==0){
+                indicator(body,"Channel").setText(item.provider());
+                indicator(body,"Receipt status").setText(outcomeText(item.outcome()));
+                indicator(body,"SMS received (Dhaka)").setText(DateTimeFormatter.ofPattern("dd MMM yyyy · HH:mm:ss",Locale.ENGLISH).withZone(DHAKA).format(Instant.ofEpochMilli(item.at())));
+                if(receipt[0]!=null){
+                    Receipt r=receipt[0];
+                    indicator(body,"Transaction ID").setText(r.transaction);
+                    indicator(body,"Sender").setText(r.from);
+                    indicator(body,"Transfer network").setText(java.util.regex.Pattern.compile("\\bNPSB\\b",2).matcher(r.text).find()?"NPSB":"Not stated");
+                    if(r.sent>0)indicator(body,"SMS sent (Dhaka)").setText(DateTimeFormatter.ofPattern("dd MMM yyyy · HH:mm:ss",Locale.ENGLISH).withZone(DHAKA).format(Instant.ofEpochMilli(r.sent)));
+                    java.util.regex.Matcher bank=java.util.regex.Pattern.compile("(?im)^From: *([^\\r\\n]{1,90})$").matcher(r.text);
+                    if(bank.find())indicator(body,"Origin bank").setText(bank.group(1).trim());
+                    java.util.regex.Matcher balance=java.util.regex.Pattern.compile("(?i)\\b(?:New |Your A/C )?Balance *:?[ ]*Tk\\.? *([0-9,]+(?:\\.[0-9]{1,2})?)").matcher(r.text);
+                    if(balance.find())indicator(body,"Balance in SMS").setText("৳"+balance.group(1));
+                    java.util.regex.Matcher dateTime=java.util.regex.Pattern.compile("(?i)(?:\\d{1,2}[/\\-](?:\\d{1,2}|[a-z]{3})[/\\-]\\d{2,4}[ ,]+\\d{1,2}:\\d{2}(?::\\d{2})?(?: *[ap]m)?|\\d{1,2}:\\d{2}(?::\\d{2})?(?: *[ap]m)? +\\d{1,2}[/\\-](?:\\d{1,2}|[a-z]{3})[/\\-]\\d{2,4})").matcher(r.text);
+                    indicator(body,"Payment time in SMS").setText(dateTime.find()?dateTime.group():"Not stated");
+                }else label(body,loading[0]?"Looking up the matching receipt…":"Original receipt unavailable in phone inbox.",13,muted,500);
+            }else if(activeTab[0]==1){
+                label(body,"Customer / reseller",15,ink,700);
+                label(body,"Account, order and due details require an authorized server integration. No account identity is inferred from the SMS sender.",13,muted,500);
+            }else if(activeTab[0]==2){
+                indicator(body,"Inbox receipt").setText("Recorded");
+                indicator(body,"Latest server outcome").setText(outcomeText(item.outcome()));
+                label(body,"Exact verification and settlement timestamps are not yet supplied by the server.",13,muted,500);
+            }else{
+                label(body,"ORIGINAL PAYMENT SMS",11,muted,700).setLetterSpacing(.06f);
+                label(body,receipt[0]!=null?receipt[0].text:loading[0]?"Looking up the matching receipt…":"Original receipt unavailable. It may have been deleted or SMS access is off.",14,ink,400).setTextIsSelectable(false);
+            }
+        };
+        String[] tabNames={"Details","Account","Activity","SMS"};
+        for(int i=0;i<tabNames.length;i++){
+            final int index=i;
+            TextView tab=new TextView(this);
+            tab.setGravity(Gravity.CENTER);tab.setMinHeight(dp(44));tab.setTextSize(12);
+            tab.setText(tabNames[i]);tab.setTextColor(i==0?accent:muted);
+            tabs.addView(tab,new LinearLayout.LayoutParams(0,-2,1));
+            tab.setOnClickListener(v->{
+                activeTab[0]=index;
+                for(int n=0;n<tabs.getChildCount();n++)((TextView)tabs.getChildAt(n)).setTextColor(n==index?accent:muted);
+                render.run();
+            });
+        }
+        render.run();
+        disk.execute(()->{
+            Receipt found=null;
+            try{if(Sync.canRead(this))found=Inbox.findReceipt(this,item.id(),item.provider(),item.at());}
+            catch(RuntimeException ignored){}
+            Receipt matched=found;
+            runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){receipt[0]=matched;loading[0]=false;render.run();}});
+        });
     }
 
     private void showPaymentDiagnostics() {
@@ -428,7 +595,7 @@ public class Setup extends Activity {
                     update.setEnabled(true);
                     if(release==null){result.setText("এই ফোনে সর্বশেষ সংস্করণ আছে।");return;}
                     result.setText("নতুন সংস্করণ "+release.version()+" আছে।");
-                    new AlertDialog.Builder(this).setTitle("EH SMS Bridge "+release.version())
+                    new AlertDialog.Builder(this).setTitle("EH SMS AutoVerify "+release.version())
                         .setMessage("সাইনিং সার্টিফিকেট ও APK যাচাই করার পর Android ইনস্টল করার অনুমতি চাইবে।")
                         .setNegativeButton("পরে",null).setPositiveButton("ডাউনলোড",(d,i)->download(release)).show();
                 });
@@ -448,7 +615,7 @@ public class Setup extends Activity {
                     result.setText("সাইন করা APK যাচাই হয়েছে। Android-এর Update বোতাম ব্যবহার করুন।");
                     try { startActivity(install); }
                     catch(ActivityNotFoundException unavailable) { result.setText("এই ফোনে APK ইনস্টলার খোলা যায়নি।"); }
-                    catch(SecurityException blocked) { result.setText("Android সেটিংসে EH SMS Bridge থেকে APK আপডেটের অনুমতি দিন।"); }
+                    catch(SecurityException blocked) { result.setText("Android সেটিংসে EH SMS AutoVerify থেকে APK আপডেটের অনুমতি দিন।"); }
                 });
             } catch(Exception failed) { updateMessage("APK যাচাই ব্যর্থ। ইনস্টল শুরু হয়নি।"); }
         });
