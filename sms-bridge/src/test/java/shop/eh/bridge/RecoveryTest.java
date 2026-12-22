@@ -103,6 +103,27 @@ public class RecoveryTest {
         }
     }
 
+    @Test public void receiptDrillDownOnlyReturnsExactValidatedPayment() {
+        long now=System.currentTimeMillis();
+        Receipt expected=Receipt.read("16216",ROCKET,now,now-1);
+        MatrixCursor rows=new MatrixCursor(new String[]{"address","body","date","date_sent"});
+        rows.addRow(new Object[]{"16216","OTP: 1234",now,now});
+        rows.addRow(new Object[]{"Nagad",NAGAD,now,now});
+        rows.addRow(new Object[]{"16216",ROCKET,now,now-1});
+        Shadows.shadowOf(app.getContentResolver()).setCursor(Sms.Inbox.CONTENT_URI,new org.robolectric.fakes.BaseCursor(){
+            public boolean moveToNext(){return rows.moveToNext();}
+            public String getString(int i){return rows.getString(i);}
+            public long getLong(int i){return rows.getLong(i);}
+            public void close(){rows.close();}
+        });
+        Receipt found=Inbox.findReceipt(app,expected.id,"Rocket",now);
+        assertNotNull(found);
+        assertEquals(expected.id,found.id);
+        assertEquals(ROCKET,found.text);
+        assertNull(Inbox.findReceipt(app,"invalid","Rocket",now));
+        assertNull(Inbox.findReceipt(app,expected.id,"Unknown",now));
+    }
+
     @Test public void requiresBoundDurableAck() throws Exception {
         JSONObject reply=new JSONObject().put("ok",true).put("stored",true);
         assertFalse(Sync.acknowledged(200,null,null,reply));
