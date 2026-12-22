@@ -45,6 +45,20 @@ public class ReleaseTest {
         assertNull(Receipt.read("bKash","NPSB Transfer successful: Tk 500. TrxID EHNEW006.",123,0));
     }
 
+    @Test public void nagadBankToWalletReceiptUsesAmountAndRejectsUntrustedForms() {
+        String text="Tk 50.00 received from Ac. 2050**********000 via NPSB. \nFrom: Islami Bank Bangladesh PLC\nTxn ID: TEST534E\nBalance: Tk 65.25\n19/11/2026 09:54";
+        Receipt receipt=Receipt.read("Nagad",text,123,100);
+        assertNotNull(receipt);
+        assertEquals("Nagad",receipt.provider);
+        assertEquals("TEST534E",receipt.transaction);
+        assertEquals(5000,receipt.amountMinor);
+        assertEquals(text,receipt.text);
+        assertNull(Receipt.read("friend",text,123,100));
+        for(String bad:new String[]{text+" OTP 1234",text+" Txn ID: OTHER123",text+" extra text",text.replace("received from","sent to"),text.replace("50.00","50.001"),text.replace("via NPSB","via OTHER")})
+            assertNull(Receipt.read("Nagad",bad,123,100));
+        assertEquals(2,Receipt.unmatchedProvider("Nagad",text+" extra text"));
+    }
+
     @Test public void migrationPreservesQueueAndOpaqueSettingsAcrossRestart() {
         long now=System.currentTimeMillis();
         Receipt r=Receipt.read("16216",RecoveryTest.ROCKET,now,now-10);
