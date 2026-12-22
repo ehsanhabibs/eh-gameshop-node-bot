@@ -26,10 +26,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Install Android platform and verified Gradle distribution
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platforms;android-35 build-tools;35.0.0
+      - name: Install verified Gradle distribution
         shell: bash
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
           curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           echo "31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
@@ -82,6 +84,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: build-tools;35.0.0
       - name: Download tested unsigned artifact from this run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -102,7 +107,6 @@ jobs:
           printf '%s\n' "$ANDROID_KEYSTORE_PASSWORD" >"$key_dir/password"
           unset ANDROID_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD
 
-          sdkmanager 'build-tools;35.0.0' >/dev/null
           tools="$ANDROID_HOME/build-tools/35.0.0"
           apk=("$RUNNER_TEMP"/unsigned/*-unsigned.apk)
           test "${#apk[@]}" -eq 1 && test -f "${apk[0]}"
