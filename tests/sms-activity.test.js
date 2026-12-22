@@ -192,3 +192,21 @@ test('Nagad and Rocket match both payment targets; fee and balance never count a
  const now=Date.now();const receipts=[{from:'bKash',text:'You have received Tk 100.00. TrxID BKTEST123.',id:'BKTEST123',method:'bKash'},{from:'NAGAD',text:'Money Received.\nAmount: Tk 100.00\nSender: 01700000000\nTxnID: NGTEST123\nBalance: Tk 999.00',id:'NGTEST123',method:'Nagad'},{from:'16216',text:'Tk100.00 received from A/C:***111 Fee:Tk.90, Your A/C Balance: Tk133.87 TxnId:1234567890 Date:08-DEC-26 10:00:00 am.',id:'1234567890',method:'Rocket'}];
  for(const r of receipts){const p=sms.parsePaymentSms(r),order={id:'ORDER',customerId:'123456',orderType:'Subscription',paymentMethodAuto:true,transactionId:r.id,price:100,paymentStatus:'Pending Verification'},data={orders:[order],ledger:[],dueClearanceRequests:[],smsActivityEvents:[]};assert.equal(p.paymentMethod,r.method);assert.equal(sms.classifySms(data,r).action,'auto_verify');const event={id:'SMS',from:r.from,text:r.text,paymentMethod:r.method,transactionId:r.id,amountMinor:10000,receivedAt:new Date(now-1000).toISOString(),status:'Manual Review',waitingForSubmission:true};assert.equal(sms.findDeferredCustomerReceipt({...data,smsActivityEvents:[event]},order,{now}),event);const old={...order,paymentMethodAuto:false,paymentMethod:r.method==='bKash'?'Nagad':'bKash'};assert.equal(sms.classifySms({...data,orders:[old]},r).action,'auto_verify');assert.equal(sms.receiptMatchesTarget(old,event,'customer_order'),true);assert.equal(sms.classifySms({...data,orders:[{...order,price:101}]},r).action,'manual_review');assert.equal(sms.classifySms({...data,dueClearanceRequests:[{transactionId:r.id,status:'Pending',paymentMethod:'bKash',amount:100}]},r).action,'manual_review');assert.equal(sms.classifySms({...data,ledger:[{transactionId:r.id}]},r).action,'duplicate_transaction');assert.equal(sms.receiptMatchesTarget({...order,resellerId:'R1',amount:100,paymentMethod:'Unknown'},event,'reseller_due'),false);}
  });
+
+
+test('Nagad NPSB bank receipt uses received amount, not balance, and matches both payment flows safely',()=>{
+ const text="Tk 50.00 received from Ac. 2050**********000 via NPSB. \nFrom: Islami Bank Bangladesh PLC\nTxn ID: TEST534E\nBalance: Tk 65.25\n19/11/2026 09:54";
+ const payload=sample({from:'Nagad',text});
+ const p=sms.parsePaymentSms(payload);
+ assert.equal(p.paymentMethod,'Nagad');assert.equal(p.received,true);assert.equal(p.amountMinor,5000);assert.equal(p.transactionId,'TEST534E');assert.equal(p.payerPhone,null);
+ const order={id:'NPSB-TEST',paymentMethodAuto:true,transactionId:'TEST534E',paymentStatus:'Pending Verification',price:50};
+ const data={orders:[order],dueClearanceRequests:[],ledger:[],smsActivityEvents:[]};
+ assert.equal(sms.classifySms(data,payload).action,'auto_verify');
+ assert.equal(sms.classifySms({...data,orders:[{...order,price:65.25}]},payload).action,'manual_review');
+ assert.equal(sms.classifySms({...data,orders:[],dueClearanceRequests:[{id:'DUE-TEST',transactionOnly:true,transactionId:'TEST534E',status:'Pending'}]},payload).action,'auto_verify');
+ assert.equal(sms.classifySms({...data,ledger:[{transactionId:'TEST534E'}]},payload).action,'duplicate_transaction');
+ assert.equal(sms.classifySms(data,{...payload,from:'friend'}).action,'ignored_source');
+ for(const bad of [text+' OTP 1234',text+' Txn ID: OTHER123',text+' extra text',text.replace('received from','sent to'),text.replace('50.00','50.001'),text.replace('via NPSB','via OTHER'),text.replace('Bank Bangladesh','Other Bangladesh')]){
+   assert.notEqual(sms.classifySms(data,{...payload,text:bad}).action,'auto_verify');
+ }
+});
