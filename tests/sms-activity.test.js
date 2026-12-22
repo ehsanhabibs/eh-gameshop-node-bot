@@ -210,3 +210,15 @@ test('Nagad NPSB bank receipt uses received amount, not balance, and matches bot
    assert.notEqual(sms.classifySms(data,{...payload,text:bad}).action,'auto_verify');
  }
 });
+
+
+test('bKash proposed bank template uses authenticated wallet sender and complete receipt',()=>{
+ const text="Tk 50.00 received from Ac. 2050**********000 via NPSB.\nFrom: Example Bank PLC\nTxn ID: TESTBK53\nBalance: Tk 65.25\n19/11/2026 09:54",payload=sample({from:'bKash',text});
+ const order={id:'BANK-TEST',paymentMethodAuto:true,transactionId:'TESTBK53',paymentStatus:'Pending Verification',price:50};
+ const data={orders:[order],dueClearanceRequests:[],ledger:[],smsActivityEvents:[]};
+ assert.equal(sms.parsePaymentSms(payload).paymentMethod,'bKash');
+ assert.equal(sms.classifySms(data,payload).action,'auto_verify');
+ assert.equal(sms.classifySms({...data,orders:[{...order,price:65.25}]},payload).action,'manual_review');
+ assert.equal(sms.classifySms(data,{...payload,from:'friend'}).action,'ignored_source');
+ for(const bad of [text+' OTP 1234',text+' Txn ID: OTHER123',text+' unknown',text.replace('received from','sent to')])assert.notEqual(sms.classifySms(data,{...payload,text:bad}).action,'auto_verify');
+});
