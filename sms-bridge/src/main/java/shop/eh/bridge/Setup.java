@@ -55,6 +55,9 @@ public class Setup extends Activity {
     private String checkedKey;
     private boolean checking,dark;
     private int canvas,surface,ink,muted,edge,accent;
+    private TextView receiptCount,verifiedShare,queueMetric;
+    private ChannelChart channelChart;
+    private final TextView[] filterChips=new TextView[4];
 
     static SharedPreferences config(Context c) {
         return c.getSharedPreferences("private",MODE_PRIVATE);
@@ -88,7 +91,9 @@ public class Setup extends Activity {
         Button b=new Button(this);
         b.setText(title);
         b.setAllCaps(false);
-        b.setTextSize(14);
+        b.setTextSize(13);
+        b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        b.setStateListAnimator(null);
         b.setTextColor(primary?0xfff5fffb:ink);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x30ffffff),
@@ -104,7 +109,7 @@ public class Setup extends Activity {
     private LinearLayout card(LinearLayout parent,int color,int border,int margin) {
         LinearLayout box=new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(fill(color,16,border));
+        box.setBackground(fill(color,20,border));
         box.setPadding(dp(16),dp(13),dp(16),dp(13));
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
         params.topMargin=dp(margin);
@@ -154,7 +159,8 @@ public class Setup extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        dark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        String theme=config(this).getString("displayTheme","system");
+        dark="dark".equals(theme)||("system".equals(theme)&&(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES);
         canvas=dark?0xff090b0f:0xfff4f5f7;
         surface=dark?0xff14171d:0xffffffff;
         ink=dark?0xfff0f2f5:0xff18212d;
@@ -196,9 +202,11 @@ public class Setup extends Activity {
             form.addView(pages[i],new LinearLayout.LayoutParams(-1,-2));
         }
         nav=new LinearLayout(this);
-        nav.setPadding(dp(8),dp(4),dp(8),dp(4));
-        nav.setBackgroundColor(surface);
-        root.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+        nav.setPadding(dp(5),dp(5),dp(5),dp(5));
+        nav.setBackground(fill(surface,22,edge));
+        LinearLayout.LayoutParams navParams=new LinearLayout.LayoutParams(-1,-2);
+        navParams.setMargins(dp(12),dp(5),dp(12),dp(8));
+        root.addView(nav,navParams);
         for(int i=0;i<pages.length;i++){
             final int index=i;
             TextView tab=new TextView(this);
@@ -215,13 +223,28 @@ public class Setup extends Activity {
             tab.setOnClickListener(v->selectPage(index));
         }
         LinearLayout overview=pages[0],payments=pages[1],diagnosticsPage=pages[2],settingsPage=pages[3];
-        LinearLayout summary=card(overview,dark?0xff141d1c:0xff153c32,dark?0xff28443b:0,4);
+        LinearLayout summary=card(overview,0xff122b30,0,4);
+        GradientDrawable heroGradient=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{0xff142d35,0xff10251f,0xff143c32});
+        heroGradient.setCornerRadius(dp(24));
+        heroGradient.setStroke(dp(1),0xff31554b);
+        summary.setBackground(heroGradient);
+        summary.setPadding(dp(20),dp(18),dp(20),dp(18));
         date=label(summary,"TODAY  ·  DHAKA",11,0xffb5d9cb,700);
         date.setLetterSpacing(.06f);
         label(summary,"Received in inbox",13,0xffd1e4dd,500).setPadding(0,dp(14),0,dp(6));
-        received=label(summary,"৳ —",36,0xfff6fffb,750);
+        received=label(summary,"৳ —",38,0xfff6fffb,750);
+        received.setFontFeatureSettings("tnum");
         verified=label(summary,"৳ — verified by server",13,0xff90dfb9,650);
-        verified.setPadding(0,dp(12),0,dp(6));
+        verified.setPadding(0,dp(12),0,dp(10));
+        channelChart=new ChannelChart(this);
+        summary.addView(channelChart,new LinearLayout.LayoutParams(-1,dp(14)));
+        label(summary,"Share by payment channel",10,0xffb5d9cb,500).setPadding(0,dp(7),0,0);
+        LinearLayout metrics=row(overview);
+        metrics.setPadding(0,dp(12),0,0);
+        receiptCount=metric(metrics,"Receipts");
+        verifiedShare=metric(metrics,"Verified value");
+        queueMetric=metric(metrics,"Pending queue");
 
         section(overview,"Payment channels");
         LinearLayout breakdown=card(overview,surface,edge,6);
@@ -276,6 +299,7 @@ public class Setup extends Activity {
             chip.setGravity(Gravity.CENTER);chip.setMinHeight(dp(44));
             LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,-2,1);fp.setMarginEnd(dp(3));
             filters.addView(chip,fp);
+            filterChips[i]=chip;
             chip.setBackground(fill(surface,10,edge));
             chip.setOnClickListener(v->{providerFilter=filter;if(lastDashboard!=null)renderActivity(lastDashboard);});
         }
@@ -286,6 +310,21 @@ public class Setup extends Activity {
         adminState=label(admin,"",13,muted,500);
         Button manage=button(admin,"Manage read-only access  ›",false);
         manage.setOnClickListener(v->showAdminAccess());
+        section(settingsPage,"Appearance");
+        LinearLayout appearance=card(settingsPage,surface,edge,5);
+        label(appearance,"Color theme",14,ink,650);
+        label(appearance,"Choose a dashboard theme independent of your phone setting.",12,muted,400).setPadding(0,dp(5),0,dp(5));
+        Button themeButton=button(appearance,"Theme  ·  "+theme,false);
+        themeButton.setOnClickListener(v->{
+            String[] values={"system","dark","light"};
+            AlertDialog choose=new AlertDialog.Builder(this).setTitle("Appearance")
+                .setSingleChoiceItems(new String[]{"Follow system","Obsidian dark","Porcelain light"},
+                    "dark".equals(theme)?1:"light".equals(theme)?2:0,(dialog,index)->{
+                    config(this).edit().putString("displayTheme",values[index]).apply();
+                    dialog.dismiss();recreate();
+                }).setNegativeButton("Cancel",null).create();
+            showCaptureAware(choose,false);
+        });
         section(settingsPage,"Privacy & display");
         LinearLayout privacy=card(settingsPage,surface,edge,5);
         Switch capture=new Switch(this);
@@ -343,6 +382,49 @@ public class Setup extends Activity {
         selectPage(Sync.enabled(this)?0:3);
         config(this).registerOnSharedPreferenceChangeListener(changes);
         refresh();
+    }
+
+    private TextView metric(LinearLayout parent,String name){
+        LinearLayout tile=new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setBackground(fill(surface,16,edge));
+        tile.setPadding(dp(10),dp(13),dp(8),dp(13));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);
+        if(parent.getChildCount()>0)p.setMarginStart(dp(6));
+        parent.addView(tile,p);
+        TextView value=label(tile,"—",21,ink,750);
+        value.setFontFeatureSettings("tnum");
+        label(tile,name,10,muted,500).setPadding(0,dp(5),0,0);
+        return value;
+    }
+
+    private final class ChannelChart extends View {
+        private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final long[] values=new long[3];
+        ChannelChart(Context context){super(context);setContentDescription("Payment channel distribution: loading");}
+        void update(long[] amounts){
+            System.arraycopy(amounts,0,values,0,values.length);
+            setContentDescription("Payment channel distribution: bKash "+money(values[0])+", Nagad "+money(values[1])+", Rocket "+money(values[2]));
+            invalidate();
+        }
+        @Override protected void onDraw(android.graphics.Canvas c){
+            super.onDraw(c);
+            float w=getWidth(),h=getHeight();
+            if(w<=0||h<=0)return;
+            android.graphics.RectF track=new android.graphics.RectF(0,0,w,h);
+            paint.setColor(0xff39544d);c.drawRoundRect(track,h/2,h/2,paint);
+            double total=0;for(long n:values)total+=Math.max(0,n);
+            if(total<=0)return;
+            android.graphics.Path clip=new android.graphics.Path();
+            clip.addRoundRect(track,h/2,h/2,android.graphics.Path.Direction.CW);
+            c.save();c.clipPath(clip);
+            float x=0;
+            for(int i=0;i<values.length;i++){
+                float width=(float)(w*(Math.max(0,values[i])/total));
+                paint.setColor(BRANDS[i]);c.drawRect(x,0,Math.min(w,x+width),h,paint);x+=width;
+            }
+            c.restore();
+        }
     }
 
     private void selectPage(int page){
@@ -447,18 +529,24 @@ public class Setup extends Activity {
     private void renderDashboard(LocalDate day,Outbox.Dashboard snapshot) {
         if(isDestroyed())return;
         date.setText("TODAY  ·  "+day.format(DateTimeFormatter.ofPattern("d MMM",Locale.ENGLISH)).toUpperCase(Locale.ENGLISH)+"  ·  DHAKA");
-        long total=0,confirmed=0;
+        long total=0,confirmed=0,number=0;
+        long[] channelAmounts=new long[3];
         for(int i=0;i<3;i++) {
             String name=PROVIDERS[i];
             Outbox.Total provider=snapshot.totals().stream().filter(t->t.provider().equals(name))
                 .findFirst().orElse(new Outbox.Total(name,0,0,0));
             total+=provider.received();
             confirmed+=provider.verified();
+            number+=provider.count();channelAmounts[i]=provider.received();
             counts[i].setText(provider.count()==1?"1 receipt":provider.count()+" receipts");
             amounts[i].setText(money(provider.received()));
         }
         received.setText(money(total));
         verified.setText(money(confirmed)+" verified by server");
+        receiptCount.setText(Long.toString(number));
+        verifiedShare.setText(total>0?String.format(Locale.ENGLISH,"%.0f%%",100d*confirmed/total):"—");
+        queueMetric.setText(Integer.toString(snapshot.pending()));
+        channelChart.update(channelAmounts);
         pending.setText(Integer.toString(snapshot.pending()));
         lastDashboard=snapshot;
         renderActivity(snapshot);
@@ -477,6 +565,12 @@ public class Setup extends Activity {
 
     private void renderActivity(Outbox.Dashboard snapshot){
         activity.removeAllViews();
+        for(int i=0;i<filterChips.length;i++)if(filterChips[i]!=null){
+            boolean active=i==providerFilter;
+            filterChips[i].setTextColor(active?accent:muted);
+            filterChips[i].setSelected(active);
+            filterChips[i].setBackground(fill(active?(dark?0xff192b25:0xffe4f2eb):surface,12,active?accent:edge));
+        }
         java.util.List<Outbox.Activity> filtered=snapshot.history().stream()
             .filter(item->providerFilter==0||PROVIDERS[providerFilter-1].equals(item.provider())).collect(java.util.stream.Collectors.toList());
         label(activity,providerFilter==0?"ALL CHANNELS":PROVIDERS[providerFilter-1].toUpperCase(Locale.ROOT),11,muted,700).setPadding(0,dp(3),0,dp(8));
