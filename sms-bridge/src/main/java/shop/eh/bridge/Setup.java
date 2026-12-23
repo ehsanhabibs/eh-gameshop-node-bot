@@ -52,6 +52,8 @@ public class Setup extends Activity {
     private final String[] pageNames={"Overview","Payments","Diagnostics","Settings"};
     private TextView systemState,scanStatus,adminState;
     private int selectedPage=0,providerFilter=0;
+    private int secureDialogs,captureRevision;
+    private boolean captureBlocked=true;
     private Outbox.Dashboard lastDashboard;
     private final TextView[] amounts=new TextView[3];
     private final TextView[] counts=new TextView[3];
@@ -359,6 +361,7 @@ public class Setup extends Activity {
     private void selectPage(int page){
         boolean changed=selectedPage!=page;
         selectedPage=page;
+        updateCaptureProtection(key.getVisibility()==View.VISIBLE);
         for(int i=0;i<pages.length;i++){
             pages[i].setVisibility(i==page?View.VISIBLE:View.GONE);
             navLabels[i].setTextColor(i==page?accent:muted);
@@ -374,6 +377,31 @@ public class Setup extends Activity {
         }
     }
 
+    private void updateCaptureProtection(boolean forwardingKeyVisible) {
+        if(isDestroyed() || isFinishing())return;
+        boolean block=secureDialogs>0 || selectedPage==1 || (selectedPage==3 && forwardingKeyVisible);
+        if(captureBlocked==block)return;
+        captureBlocked=block;
+        int revision=++captureRevision;
+        if(block){
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            return;
+        }
+
+        // Keep the previous sensitive frame protected until the safe UI is drawn.
+        View decor=getWindow().getDecorView();
+        Runnable clear=()->{
+            if(revision==captureRevision && !isDestroyed())
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        };
+        if(android.os.Build.VERSION.SDK_INT>=29 && decor.isHardwareAccelerated()){
+            decor.getViewTreeObserver().registerFrameCommitCallback(()->decor.post(clear));
+            decor.invalidate();
+        }else{
+            decor.postOnAnimation(()->decor.postOnAnimation(clear));
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         refresh();
@@ -385,6 +413,7 @@ public class Setup extends Activity {
         refreshAdminAccess();
         boolean live=Sync.enabled(this);
         SharedPreferences prefs=config(this);
+        updateCaptureProtection(!live);
         key.setVisibility(live?View.GONE:View.VISIBLE);
         test.setVisibility(live?View.GONE:View.VISIBLE);
         health.setVisibility(live?View.GONE:View.VISIBLE);
@@ -530,6 +559,12 @@ public class Setup extends Activity {
 
     private void showSecure(AlertDialog dialog) {
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        secureDialogs++;
+        updateCaptureProtection(key.getVisibility()==View.VISIBLE);
+        dialog.setOnDismissListener(closed->{
+            secureDialogs--;
+            updateCaptureProtection(key.getVisibility()==View.VISIBLE);
+        });
         dialog.show();
     }
 

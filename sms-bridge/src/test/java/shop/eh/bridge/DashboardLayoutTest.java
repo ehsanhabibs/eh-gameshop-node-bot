@@ -1,15 +1,24 @@
 package shop.eh.bridge;
 
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.TextView;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.util.ReflectionHelpers;
 
 import static org.junit.Assert.*;
 
@@ -37,6 +46,68 @@ public class DashboardLayoutTest {
             assertTrue(tab(after,"Payments").isSelected());
             assertTrue(tab(after,"Filter Rocket").isSelected());
             assertFalse(tab(after,"Filter bKash").isSelected());
+            assertTrue(captureBlocked(controller.get().getWindow()));
+        }
+    }
+
+    @Test public void captureIsAvailableOnGeneralPagesButNotForPaymentsOrQueueDetails() {
+        try(var controller=Robolectric.buildActivity(Setup.class).setup()) {
+            Setup screen=controller.get();
+            View root=screen.findViewById(android.R.id.content);
+            Window window=screen.getWindow();
+            assertTrue(captureBlocked(window));
+            tab(root,"Overview").performClick();
+            advanceFrames(window);
+            assertFalse(captureBlocked(window));
+
+            tab(root,"Payments").performClick();
+            assertTrue(captureBlocked(window));
+            tab(root,"Diagnostics").performClick();
+            assertTrue(captureBlocked(window));
+            tab(root,"Payments").performClick();
+            advanceFrames(window);
+            assertTrue(captureBlocked(window));
+
+            tab(root,"Diagnostics").performClick();
+            advanceFrames(window);
+            assertFalse(captureBlocked(window));
+            text(root,"Run payment format diagnostics").performClick();
+            AlertDialog diagnostics=ShadowAlertDialog.getLatestAlertDialog();
+            assertFalse(captureBlocked(diagnostics.getWindow()));
+            diagnostics.dismiss();
+
+            text(root,"Recovery queue  ›").performClick();
+            AlertDialog queue=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(captureBlocked(queue.getWindow()));
+            assertTrue(captureBlocked(window));
+            queue.dismiss();
+            advanceFrames(window);
+            assertFalse(captureBlocked(window));
+        }
+    }
+
+    @Test public void keyEntryAndAdminAccessRemainProtected() {
+        try(var controller=Robolectric.buildActivity(Setup.class).setup()) {
+            Setup screen=controller.get();
+            View root=screen.findViewById(android.R.id.content);
+            Window window=screen.getWindow();
+            assertTrue(tab(root,"Settings").isSelected());
+            assertTrue(captureBlocked(window));
+
+            Setup.config(screen).edit().putBoolean("enabled",true).putString("sealed","test-ciphertext").commit();
+            advanceFrames(window);
+            assertFalse(captureBlocked(window));
+
+            text(root,"Manage read-only access  ›").performClick();
+            AlertDialog access=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(captureBlocked(access.getWindow()));
+            assertTrue(captureBlocked(window));
+            access.dismiss();
+            advanceFrames(window);
+            assertFalse(captureBlocked(window));
+
+            Setup.config(screen).edit().putBoolean("enabled",false).remove("sealed").commit();
+            assertTrue(captureBlocked(window));
         }
     }
 
@@ -61,11 +132,24 @@ public class DashboardLayoutTest {
             tab(root,"Payments").performClick();
             assertTrue(tab(root,"Payments").isSelected());
             assertFalse(text(root,"Received in inbox").isShown());
+            assertTrue(captureBlocked(screen.getWindow()));
             tab(root,"Diagnostics").performClick();
             assertTrue(text(root,"System health").isShown());
-            assertTrue((screen.getWindow().getAttributes().flags&
-                android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0);
         }
+    }
+
+    private static boolean captureBlocked(Window window) {
+        return (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0;
+    }
+
+    private static void advanceFrames(Window window) {
+        var main=Shadows.shadowOf(Looper.getMainLooper());
+        main.idle();
+        // Robolectric's renderer does not submit window frames to Android's compositor.
+        List<Runnable> callbacks=ReflectionHelpers.callInstanceMethod(
+            window.getDecorView().getViewTreeObserver(),"captureFrameCommitCallbacks");
+        if(callbacks!=null)callbacks.forEach(Runnable::run);
+        main.idleFor(96,TimeUnit.MILLISECONDS);
     }
 
     private TextView tab(View view,String target) {
