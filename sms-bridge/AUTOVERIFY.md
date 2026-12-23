@@ -12,9 +12,9 @@ Server history filters use server arrival time. Overview totals use the phone’
 
 ## GitHub release setup
 
-1. In GitHub, protect `main` and configure the `sms-autoverify-release` environment to deploy from protected branches. Set required reviewers, prevent self-review and disable administrator bypass. Only the release workflow from `main` requests this environment.
+1. Protect `main` with pull requests and require the `validate` check from Deployment validation. Keep the `sms-autoverify-release` environment restricted to protected branches with `ehsanhabibs` as its required reviewer. Disable Prevent self-review so the owner can approve the signing job they started. Keep administrator bypass disabled.
 2. Add the original PKCS#12 key in base64 as the environment secret `ANDROID_KEYSTORE_BASE64` and its password as `ANDROID_KEYSTORE_PASSWORD`. Keep the original encrypted backup in secure storage. The signing alias is `ehbridge`.
-3. Increase the Android version name and code, merge, then manually run **EH SMS AutoVerify Android** from `main`. A different authorized GitHub user approves the signing job. The job verifies the previous release against its published checksum, checks package and version compatibility, and verifies the original signing certificate and both signature schemes. It compares the APK and manifest downloaded from the draft before publishing. The release also contains an APK verification report.
+3. Increase the Android version name and code and merge the pull request after its automated checks pass. As `ehsanhabibs`, manually run **EH SMS AutoVerify Android** from `main`, then use **Review deployments → Approve and deploy** for the signing job. The job verifies the previous release against its published checksum, checks package and version compatibility, and verifies the original signing certificate and both signature schemes. It compares the APK and manifest downloaded from the draft before publishing. The release also contains an APK verification report.
 4. Review the manifest attached to the GitHub Release and update `lib/sms-bridge-release.json` through the normal reviewed merge. After Railway deploys, verify `/bridge/update` returns the new file and that the app can verify the package signature before installation.
 
-CI runs without signing credentials on pull requests and branch pushes.
+CI runs without signing credentials on pull requests and branch pushes. Subsequent releases use the existing protected environment secrets and the owner’s GitHub account.

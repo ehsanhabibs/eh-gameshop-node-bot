@@ -68,18 +68,25 @@ jobs:
       deployments: read
       actions: read
     steps:
-      - name: Require protected main and independent GitHub environment review
+      - name: Require the repository owner and manual GitHub environment approval
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_INITIATOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RELEASE_OWNER: ${{ github.repository_owner }}
         shell: bash
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.protected' | grep -qx true
+          [[ "$RELEASE_OWNER" == "ehsanhabibs" && "$RELEASE_INITIATOR" == "$RELEASE_OWNER" &&
+            "$TRIGGERING_ACTOR" == "$RELEASE_OWNER" ]]
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" |
+            jq -e '.protected == true and
+              (.protection.required_status_checks |
+                (.enforcement_level == "everyone" or .enforcement_level == "non_admins") and
+                (((.contexts // []) + [.checks[]?.context]) | index("validate") != null))'
           gh api "repos/$GITHUB_REPOSITORY/environments/sms-autoverify-release" |
-            jq -e --arg actor "$RELEASE_INITIATOR" '.deployment_branch_policy.protected_branches == true and
-              any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and
-                any(.reviewers[]; .type == "Team" or
-                  (.type == "User" and (.reviewer.login | ascii_downcase) != ($actor | ascii_downcase))))'
+            jq -e --arg owner "$RELEASE_OWNER" '.deployment_branch_policy.protected_branches == true and
+              any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == false and
+                (.reviewers | length == 1 and all(.[]; .type == "User" and .reviewer.login == $owner)))'
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
