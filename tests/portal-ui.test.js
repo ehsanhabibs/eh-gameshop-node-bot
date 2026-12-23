@@ -72,8 +72,8 @@ test('Customer checkout supports subscription orders, VPN provider selection, Fr
   assert.match(server,/createCustomerSubscriptionOrder/);
   assert.match(server,/This Transaction ID has already been submitted/);
   assert.match(server,/app\.post\(\"\/api\/admin\/orders\/:id\/payment\"/);
-  assert.match(server,/Weekly Membership\",price:155/);
-  assert.match(server,/Monthly Membership\",price:760/);
+  assert.match(server,/Weekly Membership\",price:160/);
+  assert.match(server,/Monthly Membership\",price:780/);
 });
 
 test('Mini App navigation only references implemented handlers', () => {
