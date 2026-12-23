@@ -18,11 +18,11 @@ test('Telegram command scopes separate administrators, active resellers, and oth
     10: { active: true }, 20: { active: true, creditAuthorized: true }, 30: { active: false, creditAuthorized: true }, 40: {active:true,creditAuthorized:false}
   }, error => { throw error; });
 
-  assert.deepEqual(commands.get('default'), ['start']);
-  assert.deepEqual(commands.get('all_private_chats'), ['start']);
+  assert.deepEqual(commands.get('default'), ['start', 'ff']);
+  assert.deepEqual(commands.get('all_private_chats'), ['start', 'ff']);
   assert.deepEqual(commands.get(10), ['start', 'topup', 'topuporders', 'addproduct', 'editproduct', 'serviceorders', 'sidebar', 'todayorders', 'inline', 'crlink', 'crhelp', 'crcheck', 'primelink', 'primelive', 'ytlink', 'invreplace', 'ythelp', 'invitestatus', 'invite', 'invitecancel', 'inviteauto', 'invitetest', 'repstatus', 'pradd', 'ren', 'rep', 'prrmv', 'crlive']);
   assert.deepEqual(commands.get(20), ['start', 'payment', 'due', 'order']);
-  assert.deepEqual(commands.get(30), ['start']);
-  assert.deepEqual(commands.get(40), ['start']);
+  assert.deepEqual(commands.get(30), ['start', 'ff']);
+  assert.deepEqual(commands.get(40), ['start', 'ff']);
   assert.deepEqual([...buttons], [[10, 'commands'], [20, 'commands'], [30, 'default'], [40,'default']]);
 });

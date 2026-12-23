@@ -81,7 +81,7 @@ function saveState() { /* reserved for future persistent conversation-state supp
 const freshMainData = () => ({
   schemaVersion: 3, nextStockId: 1, nextTicketId: 1001, nextOrderId: 1, nextReminderAccountId: 1,
   reminderAccounts: [], dueClearanceRequests: [], smsActivityEvents: [], stocks: [], orders: [], products: [], customers: {}, resellers: {}, tickets: [], ledger: [], youtubeAdminSelections: {},
-  settings: { expiredRepeatReminderEnabled: true, prices: { Prime: 80, YouTube: 120, VPN: 100, "Free Fire": 150 }, freeFirePackages: [{id:"ff-weekly",name:"Weekly Membership",price:155,active:true},{id:"ff-monthly",name:"Monthly Membership",price:760,active:true}], resellerTiers: ["Rate 1", "Rate 2", "Rate 3"] }
+  settings: { expiredRepeatReminderEnabled: true, prices: { Prime: 80, YouTube: 120, VPN: 100, "Free Fire": 150 }, freeFirePackages: [{id:"ff-weekly",name:"Weekly Membership",price:160,active:true},{id:"ff-monthly",name:"Monthly Membership",price:780,active:true}], resellerTiers: ["Rate 1", "Rate 2", "Rate 3"] }
 });
 let data = freshMainData();
 function saveData({ strict = false } = {}) {
@@ -131,11 +131,13 @@ async function connectMongoAndLoad() {
     migrateYoutubeRequests();
     data.youtubeAdminSelections = data.youtubeAdminSelections && typeof data.youtubeAdminSelections === "object" ? data.youtubeAdminSelections : {};
     if (data.settings.expiredRepeatReminderEnabled === undefined) data.settings.expiredRepeatReminderEnabled = true;
-    if (!Array.isArray(data.settings?.freeFirePackages)) data.settings.freeFirePackages=[{id:"ff-weekly",name:"Weekly Membership",price:155,active:true},{id:"ff-monthly",name:"Monthly Membership",price:760,active:true}];
-    await saveData(); // Persist legacy YouTube credential/OCR cleanup immediately.
+    if (!Array.isArray(data.settings?.freeFirePackages)) data.settings.freeFirePackages=[{id:"ff-weekly",name:"Weekly Membership",price:160,active:true},{id:"ff-monthly",name:"Monthly Membership",price:780,active:true}];
+    const membershipOfferChanged=topup.seedMembershipOffer(data);
+    await saveData({strict:membershipOfferChanged}); // Persist membership offer and legacy cleanup.
     console.log("MongoDB connected; existing EH Gameshop data loaded.");
     console.info('TOPUP_CATALOG_READY',JSON.stringify({total:topup.list(data,true).length,active:topup.list(data).length,groups:topup.groups(data).map(g=>({name:g.name,packages:g.items.map(p=>({name:p.name,price:Number(p.price)}))}))}));
   } else {
+    topup.seedMembershipOffer(data);
     await mongoCollection.updateOne(
       { _id: "main" },
       { $set: { payload: data, updatedAt: new Date() } },
@@ -229,7 +231,7 @@ async function notifyYoutubeResellerAdmins(parent,r){
 
 const unpaidCheckout=require("./lib/unpaid-checkout-expiry");
 const customerRichCheckout=require("./lib/customer-rich-checkout");
-bot.__ehCustomerRichHome=customerRichCheckout.register(bot,{data,isAdmin,getCatalog:()=>portalCatalog(),createOrder:(u,body)=>createCustomerCheckout(u,body,{native:true}),submitPayment:submitCustomerCheckoutPayment}).sendHome;
+bot.__ehCustomerRichHome=customerRichCheckout.register(bot,{data,isAdmin,getCatalog:()=>portalCatalog(),createOrder:(u,body)=>createCustomerCheckout(u,body,{native:true}),createFreeFireOrder:createNativeFreeFireCheckout,submitFreeFireUid:submitNativeFreeFireUid,submitPayment:submitCustomerCheckoutPayment}).sendHome;
 registerResellerSystem(bot, { data: data, saveData: saveData, isAdmin, whatsappLinkPilot, adminTopicTelegram:(key)=>adminTopics.telegram(key,bot.telegram), renderPreview: (...args) => renderPreview(...args), sendPreviewMessage: (...args) => sendPreviewMessage(...args), getCatalog: () => resellerProductCatalog(), submitProductRequest: async (uid,name)=>submitNewProductRequest(uid,name), submitDuePayment: submitSharedDuePayment, placeOrder: async ({resellerId,product,quantity,deliveryMode,catalogRef,quotedUnit,serviceTarget}) => { const r=data.resellers?.[String(resellerId)]; if(!r?.active||!r.creditAuthorized) throw Error('Active reseller credit access is required'); if(topup.isTopup(product.name))throw Error('Free Fire top-up is available only to customers.'); if(catalogRef){const current=catalogStock.resolve(catalogStock.extraProducts(resellerProductCatalog()),catalogRef);if(!current||current.name!==product.name||String(current.package)!==String(product.package)||Number(current.durationDays)!==Number(product.durationDays)||(current.fulfillmentType||'account')!==(product.fulfillmentType||'account')||Number(tierPrice(r,current.name,Number(current.price||0)))!==quotedUnit)throw Error('Catalog changed. Reopen /order.');product=current;}const base=Number(product.price||stockPrices[product.name]||0), unit=tierPrice(r,product.name,base); if(!(unit>0)) throw Error('Product price is not configured'); const manualService=serviceDelivery.resellerManual(product);if(!serviceDelivery.resellerAllowed(product))throw Error('This service is not available to resellers.');if(manualService&&(!catalogRef||sandbox.isOwner(resellerId)))throw Error('This service requires a live reseller catalog order.');const target=manualService?serviceDelivery.target(product,serviceTarget,quantity):'';const order=domain.createResellerCartOrder(data,{resellerId:String(resellerId),lines:[{product:product.name,quantity:Number(quantity),priceEach:unit,packageName:product.package||product.duration||'Standard',durationDays:Number(product.durationDays||30)}]}); if(manualService){serviceDelivery.attachReseller(order,product,target);await saveData({strict:true});for(const adminId of ADMIN_IDS)try{const sent=await adminTopics.telegram('orders',bot.telegram).callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:serviceOrderHtml(order)}});domain.trackTelegramMessage(order,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_service_delivery'});}catch(e){console.error('Reseller service order notice failed',order.id,e.message);}await saveData();return {order,due:domain.dueForReseller(data,resellerId),delivery:[]};} order.deliveryMode=(deliveryMode==='Manual'||direct.netflix(product.name))?'Manual':'Auto'; if(order.deliveryMode==='Manual'){order.status='Manual Delivery';for(const item of order.items)item.status='Manual Delivery';await saveData();}else{await saveData();} const delivery=order.deliveryMode==='Auto'?await deliverResellerAutoOrder(order):[];await notifyResellerAdmins(order,r,delivery,direct.kind(product.name,data)?[[{text:'OPEN DELIVERY',callback_data:'dd:open:'+order.id,style:'primary'}]]:undefined);return {order,due:sandbox.isOwner(resellerId)?sandbox.due(data,resellerId):domain.dueForReseller(data,resellerId),delivery};}, submitYoutubeRequest: async ({resellerId,type,emails,email,product}) => { const r=data.resellers?.[String(resellerId)]; if(!r?.active||!r.creditAuthorized) throw Error('Active reseller credit access is required'); const p=product||resellerProductCatalog().find(x=>String(x.name||'').toLowerCase().includes('youtube')); if(!p) throw Error('YouTube Premium product is not configured'); const unit=tierPrice(r,p.name,Number(p.price||stockPrices[p.name]||0)); if(!(unit>0)) throw Error('YouTube reseller price is not configured'); const sharedYoutube=require("./lib/shared-reseller-youtube-order"); const records=sharedYoutube.createResellerYoutubeRecords(data,{resellerId,type,emails,email,unit}); const parent=records.order; sharedYoutube.appendResellerYoutubeRecords(data,records); parent.deliveryMode=youtubeFamilyInvites.classifyOrder(parent); await saveData(); void youtubeFamilyInvites.startOrderProgress(parent); await notifyYoutubeResellerAdmins(parent,r);await youtubeFamilyInvites.refreshNotice(parent);return parent;} });
 
 const STATUS = {
@@ -343,7 +345,7 @@ async function sendPreviewMessage(chatId,rendered){
 }
 function orderStatusHtml(order){
  const items=(order.items||[]).map(i=>`<tr><td>${esc(i.product||order.product||'Item')}</td><td>${esc(i.packageName||'—')}</td><td><b>${esc(i.status||order.status||'Pending')}</b></td></tr>`).join('');
- return `<h2>🧾 EH GAMESHOP · ORDER UPDATE</h2><table bordered compact><tr><th>ORDER ID</th><td><code>${esc(order.id)}</code></td></tr><tr><th>PRODUCT</th><td>${esc(order.product||order.packageName||'Order')}</td></tr><tr><th>ORDER STATUS</th><td><b>${esc(order.status||'Pending')}</b></td></tr><tr><th>PAYMENT STATUS</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr></table>${items?`<h3>ORDER ITEMS</h3><table bordered compact><tr><th>PRODUCT</th><th>PACKAGE</th><th>STATUS</th></tr>${items}</table>`:''}<p>EH Gameshop · Your order status is kept up to date in this message.</p>${unpaidCheckout.lateClaimable(order)?'<p>Payment time expired. Do not pay again. If you already paid, submit your original Transaction ID for verification.</p><tg-button-row><tg-button type="callback_data" data="cc:late:'+esc(order.id)+'">ALREADY PAID?</tg-button></tg-button-row>':''}`;
+ return `<h2>🧾 EH GAMESHOP · ORDER UPDATE</h2><table bordered compact><tr><th>ORDER ID</th><td><code>${esc(order.id)}</code></td></tr><tr><th>PRODUCT</th><td>${esc(order.product||order.packageName||'Order')}</td></tr><tr><th>ORDER STATUS</th><td><b>${esc(order.status||'Pending')}</b></td></tr><tr><th>PAYMENT STATUS</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr></table>${items?`<h3>ORDER ITEMS</h3><table bordered compact><tr><th>PRODUCT</th><th>PACKAGE</th><th>STATUS</th></tr>${items}</table>`:''}<p>EH Gameshop · Your order status is kept up to date in this message.</p>${unpaidCheckout.lateClaimable(order)?'<p>Payment time expired. Do not pay again. If you already paid, submit your original Transaction ID for verification.</p><tg-button-row><tg-button type="callback_data" data="cc:late:'+esc(order.id)+'">ALREADY PAID?</tg-button></tg-button-row>':''}${topup.awaitingUid(order)?'<p>Payment verified. Submit your Player UID.</p><tg-button-row><tg-button type="callback_data" style="primary" data="cc:ffuid:'+esc(order.id)+'">SUBMIT PLAYER UID</tg-button></tg-button-row>':''}`;
 }
 function dueReviewHtml(request){
  const actions=duePayment.awaitingAuto(request)?'':request.status==='Pending'?`<tg-button-row>${request.transactionOnly?'':'<tg-button type="callback_data" style="success" data="duepay:confirm:'+esc(request.id)+'">CONFIRM PAYMENT</tg-button>'}<tg-button type="callback_data" style="danger" data="duepay:reject:${esc(request.id)}">REJECT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${request.status==='Confirmed'?'success':'danger'}">${esc(request.status)}</tg-button></tg-button-row>`;
@@ -374,7 +376,7 @@ async function syncDueClearanceMessages(request){
 function topupDeliveryHtml(order){
  const state=topup.deliveryState(order);
  const delivery=topup.delivery({name:order.packageName,quantity:order.deliveryQuantity,unit:order.deliveryUnit,category:order.packageCategory});
- const label=state==='ready'?'READY FOR TOP-UP':state==='notify'?'COMPLETED · NOTIFICATION PENDING':state==='completed'?'DELIVERED':state==='closed'?'CLOSED':'WAITING FOR VERIFIED PAYMENT';
+ const label=state==='ready'?'READY FOR TOP-UP':state==='notify'?'COMPLETED · NOTIFICATION PENDING':state==='completed'?'DELIVERED':state==='closed'?'CLOSED':state==='awaiting_uid'?'PAYMENT VERIFIED · WAITING FOR PLAYER UID':'WAITING FOR VERIFIED PAYMENT';
  const action=state==='ready'?'<tg-button-row><tg-button type="callback_data" style="success" data="ffdone:ask:'+esc(order.id)+'">CONFIRM DELIVERY</tg-button></tg-button-row>':state==='notify'?'<tg-button-row><tg-button type="callback_data" data="ffdone:yes:'+esc(order.id)+'">RETRY CUSTOMER NOTIFICATION</tg-button></tg-button-row>':'';
  return '<h2>🎮 FREE FIRE · DELIVERY MANAGEMENT</h2><table bordered compact><tr><th>ORDER</th><td><code>'+esc(order.id)+'</code></td></tr><tr><th>CUSTOMER</th><td>'+esc(order.customerName||'Customer')+'</td></tr><tr><th>PLAYER UID</th><td><code>'+esc(order.uid)+'</code></td></tr><tr><th>CATEGORY</th><td>'+esc(order.packageCategory||'—')+'</td></tr><tr><th>PACKAGE</th><td>'+esc(order.packageName)+'</td></tr><tr><th>DELIVERY</th><td>'+esc(delivery)+'</td></tr><tr><th>AMOUNT</th><td>৳'+esc(order.price)+'</td></tr><tr><th>PAYMENT</th><td>'+esc(order.paymentStatus)+'</td></tr><tr><th>STATUS</th><td><b>'+label+'</b></td></tr></table>'+(state==='ready'?'<p>Purchase this exact package for the Player UID above. Confirm delivery only after the top-up succeeds.</p>':'')+action;
 }
@@ -1663,6 +1665,36 @@ async function syncStockTelegramMessages(stock,{profileRenames=[]}={}){
 app.get("/api/me",(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});const id=String(u.id),admin=ADMIN_IDS.has(id),r=data.resellers?.[id];res.json({ok:true,user:{id,name:[u.first_name,u.last_name].filter(Boolean).join(" "),username:u.username||"",role:resellerAccess.role(data,id,admin)}});});
 app.get("/api/freefire/packages",(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});if(u.role!=="customer")return res.status(403).json({ok:false,error:"Customer account required for this flow"});res.set('Cache-Control','no-store');const groups=topup.customerGroups(data);console.info('CUSTOMER_TOPUP_CATALOG',JSON.stringify({packages:groups.reduce((n,g)=>n+g.items.length,0),categories:groups.map(g=>({name:g.name,count:g.items.length}))}));return res.json({ok:true,items:groups.flatMap(g=>g.items),categories:groups.map(g=>g.name),groups});});
 app.post("/api/freefire/orders",async(req,res)=>{const u=webUser(req);if(!u)return res.status(401).json({ok:false,error:"Telegram authentication required"});const id=String(u.id);if(ADMIN_IDS.has(id)||resellerAccess.enabled(data.resellers?.[id]))return res.status(403).json({ok:false,error:"Customer account required for this flow"});const pkg=topup.list(data).find(x=>x.id===String(req.body?.packageId));if(!pkg)return res.status(400).json({ok:false,error:"Package is unavailable"});if(req.body?.quotedPrice!==undefined&&(Number(req.body.quotedPrice)!==Number(pkg.price)||req.body.quotedPackage!==topup.fingerprint(pkg)))return res.status(409).json({ok:false,error:"Package or price changed. Reopen the top-up list."});try{const order=topup.snapshot(domain.createFreeFireOrder(data,{customerId:id,customerName:[u.first_name,u.last_name].filter(Boolean).join(" "),uid:req.body?.uid,packageId:pkg.id,packageName:pkg.name,price:pkg.price}),pkg);await saveData();await ensureOrderStatusMessage(order,id);return res.status(201).json({ok:true,order:{id:order.id,status:order.status,price:order.price}});}catch(e){return res.status(400).json({ok:false,error:e.message});}});
+async function createNativeFreeFireCheckout(u,body){
+ const reply=(status,body)=>({status,body}),id=String(u.id);
+ if(resellerAccess.role(data,id,ADMIN_IDS.has(id))!=="customer")return reply(403,{ok:false,error:"Customer account required"});
+ const pkg=topup.list(data).find(x=>x.id===String(body?.packageId));
+ if(!pkg||Number(body.quotedPrice)!==Number(pkg.price)||body.quotedPackage!==topup.fingerprint(pkg))return reply(409,{ok:false,error:"Package or price changed. Reopen /ff."});
+ try{
+  const order=topup.snapshot(domain.createFreeFireOrder(data,{customerId:id,customerName:[u.first_name,u.last_name].filter(Boolean).join(" "),deferUid:true,packageId:pkg.id,packageName:pkg.name,price:pkg.price}),pkg);
+  Object.assign(order,{source:"customer_telegram",deliveryMode:"Manual",paymentMethodAuto:true,paymentExpiresAt:new Date(unpaidCheckout.deadline(order)).toISOString()});
+  try{await saveData({strict:true});}catch(e){data.orders=data.orders.filter(x=>x!==order);throw e;}
+  try{await ensureOrderStatusMessage(order,id);}catch(e){console.error("Free Fire checkout status notification failed",order.id);}
+  return reply(201,{ok:true,order:{id:order.id,status:order.status,price:order.price,orderType:order.orderType}});
+ }catch(e){return reply(400,{ok:false,error:e.message});}
+}
+const nativeFreeFireUidLocks=new Set();
+async function submitNativeFreeFireUid(u,orderId,uid){
+ const reply=(status,body)=>({status,body}),id=String(u.id);
+ if(resellerAccess.role(data,id,ADMIN_IDS.has(id))!=="customer")return reply(403,{ok:false,error:"Customer account required"});
+ const order=(data.orders||[]).find(o=>o.id===orderId&&String(o.customerId)===id&&!o.resellerId);
+ if(!order||!topup.awaitingUid(order)||nativeFreeFireUidLocks.has(orderId))return reply(409,{ok:false,error:"Order is not awaiting your Player UID."});
+ nativeFreeFireUidLocks.add(orderId);
+ const item=order.items[0],old={...order,history:order.history?[...order.history]:undefined},oldItem={...item};
+ try{
+  topup.attachPaidUid(order,id,uid);recordOrderEvent(order,"FREE_FIRE_UID_SUBMITTED",id,{uid:order.uid});
+  try{await saveData({strict:true});}catch(e){for(const k of Object.keys(order))delete order[k];Object.assign(order,old);for(const k of Object.keys(item))delete item[k];Object.assign(item,oldItem);throw e;}
+  try{await ensureOrderStatusMessage(order,id);await notifyAdminPaymentReview(order);await syncOrderTelegramMessages(order);}catch(e){console.error("Free Fire UID status sync failed",order.id);}
+  for(const adminId of ADMIN_IDS){try{const sent=await adminTopics.telegram('orders',bot.telegram).callApi('sendRichMessage',{chat_id:Number(adminId),rich_message:{html:topupDeliveryHtml(order)}});domain.trackTelegramMessage(order,{chatId:sent.chat.id,messageId:sent.message_id,kind:'admin_topup_delivery'});}catch(e){console.error("Free Fire UID admin notification failed",order.id);}}
+  await saveData();
+  return reply(200,{ok:true});
+ }catch(e){return reply(409,{ok:false,error:e.message});}finally{nativeFreeFireUidLocks.delete(orderId);}
+}
 async function createCustomerCheckout(u,body,{native=false}={}){const reply=(status,body)=>({status,body});
 
  const id=String(u.id);if(ADMIN_IDS.has(id)||resellerAccess.enabled(data.resellers?.[id]))return reply(403,{ok:false,error:"Customer account required for this flow"});
@@ -1694,6 +1726,7 @@ async function completeTopup(order){
  if(!order||order.orderType!=='Free Fire Top-up')throw Error('Free Fire order not found');
  if(order.paymentStatus!=='Verified'&&!(order.resellerId&&order.paymentStatus==='Due'&&(data.ledger||[]).some(l=>l.orderId===order.id&&String(l.resellerId)===String(order.resellerId)&&l.type==='SALE_DUE')))throw Error('Verify payment or approved reseller credit first.');
  if(['Rejected','Cancelled','Canceled','Refunded'].includes(order.status))throw Error('Order is closed.');
+ if(order.uidAfterPayment&&(!topup.validUid(order.uid)||order.items?.[0]?.uid!==order.uid))throw Error('Customer must submit Player UID after verified payment.');
  if(topupCompletionLocks.has(order.id))throw Error('Completion is in progress.');
  topupCompletionLocks.add(order.id);
  try{
