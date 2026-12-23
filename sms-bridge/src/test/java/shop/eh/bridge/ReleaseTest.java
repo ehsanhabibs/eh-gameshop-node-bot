@@ -128,6 +128,17 @@ public class ReleaseTest {
         assertFalse(Monitor.acceptCommand(app,prefs,command.put("expiresAt",now-1),now));
     }
 
+    @Test public void officialReleaseUpgradesTheInstalledV14App() throws Exception {
+        JSONObject manifest=new JSONObject().put("packageId",app.getPackageName())
+            .put("versionCode",BuildConfig.VERSION_CODE).put("versionName",BuildConfig.VERSION_NAME)
+            .put("signerSha256",UpdateCheck.SIGNER).put("sha256","a".repeat(64))
+            .put("url","https://github.com/ehsanhabibs/eh-gameshop-node-bot/releases/download/eh-sms-bridge-v"+
+                BuildConfig.VERSION_NAME+"/EH-SMS-Bridge-"+BuildConfig.VERSION_NAME+".apk");
+        assertEquals("shop.eh.bridge",app.getPackageName());
+        assertEquals(BuildConfig.VERSION_CODE,UpdateCheck.parse(manifest,5).code());
+        assertNull(UpdateCheck.parse(manifest,BuildConfig.VERSION_CODE));
+    }
+
     @Test public void updateManifestCanNeverDowngradeOrChangePackageSignerOrHost() throws Exception {
         JSONObject info=new JSONObject().put("packageId","shop.eh.bridge").put("versionCode",3)
             .put("versionName","1.2").put("signerSha256",UpdateCheck.SIGNER)

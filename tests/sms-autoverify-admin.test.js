@@ -3,7 +3,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const express=require('express');
-const {mount,detail,reduceHistory}=require('../lib/sms-autoverify-admin');
+const {mount,detail,reduceHistory,diagnostics}=require('../lib/sms-autoverify-admin');
 
 const received=Date.parse('2026-12-18T04:06:00Z');
 const ingested='2026-12-18T04:07:00.000Z';
@@ -18,15 +18,15 @@ test('verified receipt detail projects the linked order and real clocks',()=>{
   const data={customers:{'1000':{name:'Test Customer',phone:'PRIVATE_PHONE'}},orders:[{
     id:rocket.linkedId,customerId:'1000',paymentVerificationEventId:rocket.id,status:'Completed',
     paymentVerifiedAt:'2026-12-18T04:07:03.000Z',paymentSubmittedAt:'2026-12-18T04:04:00.000Z',
-    items:[{name:'Test subscription',status:'Delivered',password:'PRIVATE_PASSWORD'}]
+    items:[{name:'Test subscription',status:'Delivered',deliveredAt:'2026-12-18T04:08:01.000Z',password:'PRIVATE_PASSWORD'}]
   }]};
   const out=detail(data,rocket,'');
   assert.deepEqual(out.account,{id:'1000',kind:'Customer',name:'Test Customer'});
-  assert.deepEqual(out.order.products,[{name:'Test subscription',status:'Delivered'}]);
+  assert.deepEqual(out.order.products,[{name:'Test subscription',status:'Delivered',deliveredAt:'2026-12-18T04:08:01.000Z'}]);
   assert.equal(out.paymentDateText,'18-DEC-2026 10:05:00 AM');
   assert.equal(out.receivedAt,'2026-12-18T04:06:00.000Z');
   assert.equal(out.verificationDelayMs,3000);
-  assert.deepEqual(out.timeline.map(x=>x.label),['Reference submitted','SMS received','Server received','Server verified']);
+  assert.deepEqual(out.timeline.map(x=>x.label),['Reference submitted','SMS received','Server received','Server verified','Delivered · Test subscription']);
   assert.doesNotMatch(JSON.stringify(out),/PRIVATE_|A\/C|Balance/);
   assert.equal(detail(data,{...rocket,status:'Manual Review'},'').account,undefined);
   assert.equal(detail(data,{...rocket,id:'SMS-1766000000000-abc124'},'').account,undefined);
@@ -64,6 +64,27 @@ test('reseller detail reads confirmed request amounts and the current effective 
     lastPayment:{amount:100,at:'2026-12-18T07:30:00.000Z'}
   });
   assert.equal(detail(data,{...event,transactionId:'OTHERREF'},'').settlement,undefined);
+});
+
+test('protected diagnostics reports stale heartbeats and only allowlisted health fields',()=>{
+  const now=Date.parse(ingested);
+  const report=diagnostics({
+    lastSeen:now-46*60000,lastScan:now-48*60000,pending:2,pendingSince:now-50*60000,state:'send_failed',
+    smsPermission:true,backgroundRestricted:true,batteryOptimized:false,formatMask:4,build:6,
+    deviceId:'PRIVATE_IDENTIFIER',command:{id:'PRIVATE_COMMAND'},alert:{data:'PRIVATE_ALERT'}
+  },now);
+  assert.equal(report.connectivity,'stale');
+  assert.equal(report.lastScanAt,new Date(now-48*60000).toISOString());
+  assert.equal(report.pendingSinceAt,new Date(now-50*60000).toISOString());
+  assert.equal(report.smsPermission,true);
+  assert.equal(report.formatMask,4);
+  assert.equal(report.batteryOptimized,false);
+  assert.doesNotMatch(JSON.stringify(report),/PRIVATE/);
+  const legacy=diagnostics({lastSeen:now-45000,state:'ok',pending:0},now);
+  assert.equal(legacy.connectivity,'recent');
+  assert.equal(legacy.backgroundRestricted,null);
+  assert.equal(legacy.pendingSinceAt,null);
+  assert.equal(diagnostics(null,now).connectivity,'unreported');
 });
 
 test('archive history removes duplicate event IDs and excludes duplicate settlements from totals',()=>{
