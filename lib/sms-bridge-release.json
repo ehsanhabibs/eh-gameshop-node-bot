@@ -1,8 +1,8 @@
 {
   "packageId": "shop.eh.bridge",
-  "versionName": "1.4",
-  "versionCode": 5,
+  "versionName": "1.5",
+  "versionCode": 6,
   "signerSha256": "b5274d30b697720142b1aaaccab4ec4198f8397a3f9dd44133ef789a8cdf7cac",
-  "sha256": "e9ab9efb3d054d2483a1a83721048120382994767367fd8b8ada31733e29ff67",
-  "url": "https://raw.githubusercontent.com/ehsanhabibs/eh-gameshop-node-bot/refs/tags/eh-sms-bridge-apk-v1.4/sms-bridge/apk/EH-SMS-Bridge-1.4.apk"
+  "sha256": "d739ec6af9ebc30278e63201db4513bc2c6291e748563d7776f2e644b3c29f55",
+  "url": "https://github.com/ehsanhabibs/eh-gameshop-node-bot/releases/download/eh-sms-bridge-v1.5/EH-SMS-Bridge-1.5.apk"
 }
