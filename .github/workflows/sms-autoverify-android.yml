@@ -39,7 +39,19 @@ jobs:
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
       - name: Build unsigned APK and run Android regression and lint checks
         working-directory: sms-bridge
-        run: '"$RUNNER_TEMP/gradle-8.10.2/bin/gradle" --no-daemon test assembleRelease lintRelease'
+        shell: bash
+        run: |
+          build_log="$RUNNER_TEMP/autoverify-gradle.log"
+          for attempt in 1 2 3; do
+            if "$RUNNER_TEMP/gradle-8.10.2/bin/gradle" --no-daemon test assembleRelease lintRelease 2>&1 | tee "$build_log"; then
+              exit 0
+            fi
+            if [[ "$attempt" -eq 3 ]] || ! grep -Eq "Could not GET 'https://[^']+'. Received status code (429|502|503|504) from server" "$build_log"; then
+              exit 1
+            fi
+            echo "::warning::A dependency server temporarily rejected the build request. Retrying dependency resolution."
+            sleep "$((attempt * 45))"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: autoverify-unsigned
