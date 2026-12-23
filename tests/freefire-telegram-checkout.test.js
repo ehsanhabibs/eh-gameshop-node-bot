@@ -39,3 +39,12 @@ test('FF command isolates packages, validates UID and quote, prevents duplicate 
   domain.markFreeFirePurchaseCompleted(o,o.items[0].id);assert.equal(topup.deliveryState(o),'notify');
  }finally{if(old===undefined)delete process.env.BKASH_NUMBER;else process.env.BKASH_NUMBER=old;}
 });
+
+test('one-time membership offer updates existing rows without duplicates or future price resets',()=>{
+ const data={settings:{freeFirePackages:[{id:'custom-week',name:'Weekly Membership',price:155,active:false},{id:'other',name:'100 Diamonds',price:80,active:true}]}};
+ assert.equal(topup.seedMembershipOffer(data),true);
+ assert.deepEqual(topup.list(data).map(p=>[p.name,p.price]),[['Weekly Membership',160],['100 Diamonds',80],['Monthly Membership',780]]);
+ data.settings.freeFirePackages[0].price=165;
+ assert.equal(topup.seedMembershipOffer(data),false);
+ assert.equal(data.settings.freeFirePackages[0].price,165);
+});
