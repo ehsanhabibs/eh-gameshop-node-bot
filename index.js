@@ -81,7 +81,7 @@ function saveState() { /* reserved for future persistent conversation-state supp
 const freshMainData = () => ({
   schemaVersion: 3, nextStockId: 1, nextTicketId: 1001, nextOrderId: 1, nextReminderAccountId: 1,
   reminderAccounts: [], dueClearanceRequests: [], smsActivityEvents: [], stocks: [], orders: [], products: [], customers: {}, resellers: {}, tickets: [], ledger: [], youtubeAdminSelections: {},
-  settings: { expiredRepeatReminderEnabled: true, prices: { Prime: 80, YouTube: 120, VPN: 100, "Free Fire": 150 }, freeFirePackages: [{id:"ff-weekly",name:"Weekly Membership",price:155,active:true},{id:"ff-monthly",name:"Monthly Membership",price:760,active:true}], resellerTiers: ["Rate 1", "Rate 2", "Rate 3"] }
+  settings: { expiredRepeatReminderEnabled: true, prices: { Prime: 80, YouTube: 120, VPN: 100, "Free Fire": 150 }, freeFirePackages: [{id:"ff-weekly",name:"Weekly Membership",price:160,active:true},{id:"ff-monthly",name:"Monthly Membership",price:780,active:true}], resellerTiers: ["Rate 1", "Rate 2", "Rate 3"] }
 });
 let data = freshMainData();
 function saveData({ strict = false } = {}) {
@@ -131,11 +131,13 @@ async function connectMongoAndLoad() {
     migrateYoutubeRequests();
     data.youtubeAdminSelections = data.youtubeAdminSelections && typeof data.youtubeAdminSelections === "object" ? data.youtubeAdminSelections : {};
     if (data.settings.expiredRepeatReminderEnabled === undefined) data.settings.expiredRepeatReminderEnabled = true;
-    if (!Array.isArray(data.settings?.freeFirePackages)) data.settings.freeFirePackages=[{id:"ff-weekly",name:"Weekly Membership",price:155,active:true},{id:"ff-monthly",name:"Monthly Membership",price:760,active:true}];
-    await saveData(); // Persist legacy YouTube credential/OCR cleanup immediately.
+    if (!Array.isArray(data.settings?.freeFirePackages)) data.settings.freeFirePackages=[{id:"ff-weekly",name:"Weekly Membership",price:160,active:true},{id:"ff-monthly",name:"Monthly Membership",price:780,active:true}];
+    const membershipOfferChanged=topup.seedMembershipOffer(data);
+    await saveData({strict:membershipOfferChanged}); // Persist membership offer and legacy cleanup.
     console.log("MongoDB connected; existing EH Gameshop data loaded.");
     console.info('TOPUP_CATALOG_READY',JSON.stringify({total:topup.list(data,true).length,active:topup.list(data).length,groups:topup.groups(data).map(g=>({name:g.name,packages:g.items.map(p=>({name:p.name,price:Number(p.price)}))}))}));
   } else {
+    topup.seedMembershipOffer(data);
     await mongoCollection.updateOne(
       { _id: "main" },
       { $set: { payload: data, updatedAt: new Date() } },
