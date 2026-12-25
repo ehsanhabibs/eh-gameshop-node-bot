@@ -2275,12 +2275,18 @@ async function run() {
         const snapshot=await scanWithNormalBrowser(job.email);
         const synced=await report({code:'profileSync',snapshot});
         stopUnless(synced?.ok&&Array.isArray(synced.targets)&&Array.isArray(synced.roster)&&Array.isArray(synced.unresolved),'STOCK_SYNC_FAILED');
+        const newSlot=(target)=>job.mode==='add'&&!target.oldName;
         stopUnless(!synced.unresolved.length&&synced.targets.length===job.targets.length&&
-          synced.targets.every((t,i)=>t.profileId===job.targets[i].profileId&&profileEditRoute.test(t.expectedRoute||'')),
+          synced.targets.every((t,i)=>t.profileId===job.targets[i].profileId&&
+            (newSlot(job.targets[i])?!t.expectedRoute:profileEditRoute.test(t.expectedRoute||''))),
           'PROFILE_IDENTITY_UNCONFIRMED');
-        job={...job,targets:synced.targets,roster:synced.roster,identitySynced:true};
+        const names=job.mode==='pin'?(synced.names||job.names):job.names;
+        stopUnless(Array.isArray(names)&&names.length===job.names.length&&
+          (job.mode!=='pin'||names.every((name,i)=>name===synced.targets[i].oldName)),
+          'PROFILE_IDENTITY_UNCONFIRMED');
+        job={...job,names,targets:synced.targets,roster:synced.roster,identitySynced:true};
       }catch(error){
-        return {outcome:'stopped',reason:failureCode(error,'PRE_RENAME_SYNC_FAILED')};
+        return {outcome:'stopped',reason:failureCode(error,'PRE_PROFILE_SYNC_FAILED')};
       }
     }
     const rename = isRename(job.mode);
