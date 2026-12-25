@@ -220,16 +220,28 @@ async function enterLogin(page,{knownLogin,verification,read,delay,fresh=false,t
  await page.goto('https://www.crunchyroll.com/',{waitUntil:'domcontentloaded',timeout:20000});
  let dismissed=false,clicked=false,direct=false;
  let deadline=Date.now()+20000;
- while(Date.now()<deadline){
+ while(true){
   url=await check();
+  const expired=Date.now()>=deadline;
   if(knownLogin(url)){
    if(hasLoginContext(url,knownLogin)||await activeLoginForm(page,read)){trace('CR_LOGIN_STEP_CONTEXT_READY');return;}
+   if(expired)break;
    await delay(300);continue;
   }
   if(url.origin!=='https://www.crunchyroll.com')throw Error('CRUNCHYROLL_LOGIN_FORM_UNEXPECTED');
   const visible=l=>l.filter({visible:true});
   const notice=visible(page.getByText(/please be alert to potential phishing attempts/i));
   const noticeCount=await read(notice.count());
+  // Handle expiry inside the loop, including time elapsed between iterations.
+  // Never navigate past an unresolved notice, verification, or a clicked login.
+  if(expired){
+   if(direct||clicked||noticeCount)break;
+   direct=true;trace('CR_LOGIN_STEP_OFFICIAL_LOGIN');
+   await check();
+   await page.goto('https://www.crunchyroll.com/login',{waitUntil:'domcontentloaded',timeout:20000});
+   deadline=Date.now()+15000;
+   continue;
+  }
   if(noticeCount){
    const next=visible(page.getByRole('button',{name:/^continue$/i}));
    if(noticeCount===1&&!dismissed&&await read(next.count())===1){
@@ -261,14 +273,7 @@ async function enterLogin(page,{knownLogin,verification,read,delay,fresh=false,t
    }
   }
   await delay(300);
-  // Only if the home page has no recognized action, try the official web login URL once.
-  // The same first-party origin, form, identity and verification checks still apply.
-  if(Date.now()>=deadline&&!direct&&!clicked&&!noticeCount){
-   direct=true;trace('CR_LOGIN_STEP_OFFICIAL_LOGIN');
-   await check();
-   await page.goto('https://www.crunchyroll.com/login',{waitUntil:'domcontentloaded',timeout:20000});
-   deadline=Date.now()+15000;
-  }
+
  }
  throw Error(direct?'CRUNCHYROLL_LOGIN_FORM_MISSING':clicked?'CRUNCHYROLL_LOGIN_NAVIGATION_TIMEOUT':'CRUNCHYROLL_HOME_LOGIN_MISSING');
 }

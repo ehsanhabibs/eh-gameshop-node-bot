@@ -308,3 +308,25 @@ test('a queued PIN entry takes the target route before generic primary profile r
  const wait=worker.indexOf('await checkAccount(findQueuedPinEntry)',liveProbe);
  assert.ok(liveProbe>=0&&liveProbe<wait&&wait<claim);
 });
+
+
+test('homepage deadline boundary falls back once without skipping a notice or verification',async()=>{
+ const oldNow=Date.now;
+ try{
+  for(const mode of ['normal','notice','verification','missing-form']){
+   let now=0,url='https://www.crunchyroll.com/discover';const events=[];
+   const loc=n=>({filter(){return this},or(other){return loc(n+other.n)},n,count:async()=>n});
+   const page={url:()=>url,goto:async address=>{events.push(address);url=address.endsWith('/login')?'https://sso.crunchyroll.com/login':address},
+    getByText:()=>loc(mode==='notice'?1:0),getByRole:()=>loc(0),
+    locator:selector=>loc(mode!=='missing-form'&&url.includes('sso.')&&selector.includes('type="email"')?1:0)};
+   Date.now=()=>now++;
+   const run=()=>enterLogin(page,{knownLogin:u=>u.origin==='https://sso.crunchyroll.com'&&u.pathname==='/login',
+    verification:async()=>mode==='verification'&&now>=20000,read:x=>x,
+    delay:async ms=>{now=now<20000?19999:now+ms},trace:x=>events.push(x)});
+   if(mode==='normal')await run();
+   else await assert.rejects(run(),mode==='notice'?/CRUNCHYROLL_HOME_LOGIN_MISSING/:mode==='verification'?/VERIFICATION_REQUIRED/:/CRUNCHYROLL_LOGIN_FORM_MISSING/);
+   assert.equal(events.filter(x=>x==='https://www.crunchyroll.com/login').length,mode==='normal'||mode==='missing-form'?1:0);
+   if(mode==='normal')assert.ok(events.includes('CR_LOGIN_STEP_CONTEXT_READY'));
+  }
+ }finally{Date.now=oldNow;}
+});
