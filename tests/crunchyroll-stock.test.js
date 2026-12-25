@@ -950,6 +950,10 @@ test('combined Name & PIN resumes only unfinished PIN profiles and retains compl
   const rename=await claim();
   assert.equal(rename.mode,'rename');
   assert.equal(rename.syncBeforeRename,true);
+  const snapshot={email:account.email,profiles:account.profiles.map(p=>({name:p.profile,route:p.crProfileRoute,primary:p.primary}))};
+  assert.equal((await call('result',{id:rename.id,claimId:rename.claimId,outcome:'success',changes:[]})).code,409);
+  const synced=await call('progress',{id:rename.id,claimId:rename.claimId,code:'profileSync',snapshot});
+  assert.deepEqual(synced.body.unresolved,[]);
   const changes=rename.targets.map((target,index)=>({profileId:target.profileId,name:rename.names[index],
     primary:index===0,profileRoute:target.expectedRoute}));
   assert.equal((await call('result',{id:rename.id,claimId:rename.claimId,outcome:'success',changes})).body.status,'done');
@@ -982,4 +986,24 @@ test('combined Name & PIN resumes only unfinished PIN profiles and retains compl
   if(previousToken===undefined)delete process.env.CRUNCHYROLL_WORKER_TOKEN;
   else process.env.CRUNCHYROLL_WORKER_TOKEN=previousToken;
  }
+});
+
+test('first sync is mandatory for fresh stock actions and verified targets avoid repeat scans',()=>{
+ const {requiresProfileSync}=require('../lib/crunchyroll-stock');
+ const account={...stock(),profiles:stock().profiles.map((p,i)=>({...p,crProfileRoute:'/profiles/manage/fixture'+i,crIdentityEmail:'new@example.test',primary:i===0}))};
+ const actions=['rename','pin','replace','remove','add'].map(mode=>({mode,targets:mode==='add'?[{profileId:'new'}]:[{profileId:'p0',oldName:'Alicia'}]}));
+ for(const job of actions)assert.equal(requiresProfileSync(job,account),true);
+ account.crProfileSync={at:new Date().toISOString(),liveCount:5,accountEmail:account.email};
+ for(const job of actions)assert.equal(requiresProfileSync(job,account),false);
+ account.profiles[0].crSyncUnconfirmed=true;
+ for(const job of actions)assert.equal(requiresProfileSync(job,account),true);
+ account.profiles[0].crSyncUnconfirmed=false;
+ account.profiles[1].crSyncMissing=true;
+ assert.equal(requiresProfileSync(actions[1],account),false);
+ assert.equal(requiresProfileSync(actions[4],account),true);
+ account.profiles[1].crSyncMissing=false;
+ account.email='different@example.test';
+ assert.equal(requiresProfileSync(actions[1],account),true);
+ assert.equal(requiresProfileSync({...actions[1],setupParentId:'earlier'},account),false);
+ assert.equal(requiresProfileSync({mode:'rename-live',targets:[{liveName:'fixture'}]},account),false);
 });
