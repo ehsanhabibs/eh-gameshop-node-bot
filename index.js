@@ -13,6 +13,7 @@ const resellerStore=require('./lib/reseller-store-ui');
 const resellerMembership=require('./lib/reseller-membership');
 const topup=require("./lib/topup-catalog");
 const domain = require("./lib/domain");
+const {extractField}=require('./lib/smart-input');
 const { syncTrackedMessages } = require("./lib/telegram-message-sync");
 const { editRichMessageOrSend } = require("./lib/rich-message-navigation");
 const recovery = require('./lib/sms-recovery');
@@ -1122,8 +1123,14 @@ bot.on("text", async (ctx, next) => {
   const flow = stockFlows.get(ctx.from.id);
   if (!flow) return next();
   if (!await requireAdmin(ctx)) { stockFlows.delete(ctx.from.id); return; }
-  const input = String(ctx.message.text || "").trim();
+  let input = String(ctx.message.text || "").trim();
   if (input.startsWith("/")) return next();
+  const kind=flow.mode==="accountUpdate"?(flow.step==="stockId"?"stock":(flow.action==="renew"||flow.action==="newcycle")?"date":null):
+    flow.mode==="linkCustomer"&&flow.step==="customerExpiry"?"date":
+    flow.mode==="setprice"||flow.step==="customPrice"||flow.mode==="vpnCatalogAdd"&&flow.step==="price"?"amount":
+    flow.step==="expiry"?"date":null;
+  if(kind){const parsed=extractField(kind,input);if(parsed!==null)input=parsed;else if(/[:：=\n]/.test(input))return ctx.reply("একটি স্পষ্ট "+kind+" পাঠাও। একাধিক বা ভুল তথ্য থাকলে বট অনুমান করবে না।");}
+  if(flow.step==="email"&&flow.mode!=="accountUpdate"){const parsed=extractField("email",input);if(parsed!==null)input=parsed;else if(/[:：=\n]/.test(input))return ctx.reply("একটি সঠিক Email / ID পাঠাও।");}
   if(flow.mode==='vpnCatalogAdd'){
     if(ctx.chat?.type!=='private'||String(flow.chatId)!==String(ctx.chat.id))return next();
     if(flow.step==='brand'){
@@ -2206,7 +2213,7 @@ bot.action(/^custdel:send:([a-f0-9]{24})$/,async ctx=>{
  try{if(String(item.stockId)!==String(st.id)||String(item.stockProfileId)!==String(p.id))await assignFulfillment(o,item,st,p,ctx.from.id);await deliverFulfillment(o,item,ctx.from.id);return ctx.reply('✅ Customer delivery completed · '+item.id);}catch(e){return ctx.reply(e.message);}
 });
 
-bot.command('deliverorder',ctx=>customerDeliveryMenu(ctx,String(ctx.message?.text||'').trim().split(/\s+/)[1]));
+bot.command('deliverorder',ctx=>{if(!directAdmin(ctx))return;const value=String(ctx.message?.text||'').replace(/^\/deliverorder(?:@\w+)?\s*/i,'').trim();if(!value)return customerDeliveryMenu(ctx);const exact=(data.orders||[]).find(o=>String(o.id)===value||String(o.orderCode)===value);const id=exact?value:extractField('order',value);return id?customerDeliveryMenu(ctx,id):ctx.reply('Send one Order ID, e.g. /deliverorder EHG-7K4P9Q2M');});
 bot.action(/^custdel:open:([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();return customerDeliveryMenu(ctx,ctx.match[1]);});
 bot.action('custdel:reseller',async ctx=>{await ctx.answerCbQuery();return openDirectDelivery(ctx);});
 bot.hears('📦 MANUAL DELIVERY',ctx=>customerDeliveryMenu(ctx));

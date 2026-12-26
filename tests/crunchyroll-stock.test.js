@@ -1007,3 +1007,17 @@ test('first sync is mandatory for fresh stock actions and verified targets avoid
  assert.equal(requiresProfileSync({...actions[1],setupParentId:'earlier'},account),false);
  assert.equal(requiresProfileSync({mode:'rename-live',targets:[{liveName:'fixture'}]},account),false);
 });
+
+test('copied profile inputs accept numbered lines and selected name-PIN rows without numbers',()=>{
+ const account={...stock(),originalExpiry:'2099-12-31'};
+ account.profiles=account.profiles.map(p=>({...p,status:'Available'}));
+ const a=buildPlan(account,'1. Nova 0427\n2) Mira 1234',[],'rename-pin');
+ assert.deepEqual(a.names,['Nova','Mira']);assert.deepEqual(a.targets.map(p=>p.slot),[1,2]);
+ const b=buildPlan(account,'Nova 0427\nMira 1234',[],'rename-pin',false,['p1','p3']);
+ assert.deepEqual(b.targets.map(p=>p.slot),[2,4]);assert.deepEqual(b.setupPins,['0427','1234']);
+ assert.throws(()=>buildPlan(account,'Nova 0427',[],'rename-pin'),/নির্বাচিত Profile/);
+ const c=buildPlan(account,'MANAGE PROFILE PIN\nAlicia\nInstructions\nEXAMPLE (edit before sending)\n1. Alicia 0427',[],'pin');
+ assert.deepEqual(c.names,['Alicia']);assert.deepEqual(c.profilePins,['0427']);
+ const d=buildPlan({...account,profiles:account.profiles.slice(0,2)},'1. Nova 4827\n2. Mira 0427',[],'add');
+ assert.deepEqual(d.names,['Nova','Mira']);
+});
