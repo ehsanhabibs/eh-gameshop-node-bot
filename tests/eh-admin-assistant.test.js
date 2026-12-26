@@ -1,0 +1,42 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {query,readStock,renderStock,publicHints,geminiClassifier,createAssistant}=require('../lib/eh-admin-assistant');
+const stock={id:'STK-0014',product:'Crunchyroll',originalExpiry:'2099-01-01',email:'private@example.test',password:'SECRET_PASSWORD',profiles:[
+ {id:'p1',profile:'Nova',pin:'7777',status:'Available'},
+ {id:'p2',profile:'Mira',pin:'8888',status:'Running',customerId:'secret-customer',customerExpiry:'2026-12-01'},
+ {id:'p3',profile:'Kenzo',customerId:'another-customer',status:'Running',customerExpiry:'2099-01-01'}]};
+test('Bangla questions, context and ambiguous references',()=>{
+ assert.deepEqual(query('স্টক ১৪ এর কয়টা প্রোফাইল আছে?'),{kind:'stock',id:'STK-0014',intent:'profiles'});
+ assert.deepEqual(query('এর মধ্যে কয়টা এক্সপায়ার হয়েছে?','STK-0014'),{kind:'stock',id:'STK-0014',intent:'expired'});
+ assert.equal(query('সব স্টকের মেয়াদ দেখাও').kind,'all');
+ assert.equal(query('STK-0014 ও STK-0015 দেখাও').kind,'ambiguous');
+ assert.equal(query('STK-0014 এর PIN পরিবর্তন করো').kind,'blocked');
+ assert.equal(query('PROFILE_PIN_ENTRY_IDENTITY_REQUIRED কেন').kind,'error');
+});
+test('answers computed locally, no credentials or mutations',()=>{
+ const before=structuredClone(stock),s=readStock(stock,'2026-12-26');
+ assert.deepEqual([s.total,s.expired,s.available,s.assigned],[3,1,1,2]);
+ const msg=renderStock(stock,'expired','2026-12-26');
+ assert.match(msg,/Mira/);assert.doesNotMatch(msg,/SECRET_PASSWORD|7777|8888|private@example|secret-customer|Kenzo/);
+ assert.deepEqual(stock,before);
+});
+test('optional model receives only public hint words and never raw text',async()=>{
+ let calls=0,request;
+ const fetcher=async(url,options)=>{calls++;request=options;return {ok:true,json:async()=>({candidates:[{content:{parts:[{text:'{"intent":"summary"}'}]}}]})}};
+ const off=geminiClassifier({env:{},fetcher});assert.equal(await off('কেমন'),null);assert.equal(calls,0);
+ const on=geminiClassifier({env:{EH_AI_GEMINI_ENABLED:'true',EH_AI_GEMINI_FREE_KEY:'test-key'},fetcher,clock:()=>Date.parse('2026-12-26')});
+ assert.equal(await on('STK-0014 private@example.test SECRET_PASSWORD কেমন'),'summary');
+ assert.doesNotMatch(request.body,/STK-0014|private@example|SECRET_PASSWORD/);
+ assert.deepEqual(publicHints('STK-0014 secret@example.test কেমন'),['summary']);
+ assert.equal(await on('কেমন'),null);assert.equal(calls,1);
+});
+test('private admin only, followup context and ordinary flows preserved',async()=>{
+ const replies=[];let next=0,flow=false;
+ const run=createAssistant({getStocks:()=>[stock],isAdmin:c=>c.from.id===1,hasFlow:()=>flow,clock:()=>Date.parse('2026-12-26T12:00:00Z'),classifier:async()=>null});
+ const call=(text,id=1,type='private')=>run({from:{id},chat:{type},message:{text},reply:async v=>replies.push(v)},async()=>next++);
+ await call('/ai স্টক ১৪ কয়টা প্রোফাইল',2);await call('/ai স্টক ১৪ কয়টা প্রোফাইল',1,'group');assert.equal(replies.length,0);assert.equal(next,2);
+ await call('/ai স্টক ১৪ কয়টা প্রোফাইল');assert.match(replies.at(-1),/মোট প্রোফাইল: 3/);
+ await call('এর মধ্যে কয়টা এক্সপায়ার হয়েছে?');assert.match(replies.at(-1),/Mira/);
+ flow=true;await call('Nova 0427');assert.equal(next,3);flow=false;
+ await call('/aiexit');await call('এর কয়টা আছে?');assert.equal(next,4);
+});
