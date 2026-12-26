@@ -1,0 +1,122 @@
+'use strict';
+
+const { setTimeout: delay } = require('node:timers/promises');
+
+const primeHome = 'https://www.primevideo.com/';
+const primeHosts = new Set(['www.primevideo.com', 'primevideo.com']);
+const amazonHosts = new Set(['www.amazon.com', 'www.amazon.co.uk', 'www.amazon.ca', 'www.amazon.de', 'www.amazon.in', 'www.amazon.com.au']);
+const accountFlow = /^\/ap\/(?:signin|cvf|mfa|challenge|verify)(?:\/|$)/;
+
+function secureUrl(value, base) {
+  try {
+    const url = new URL(value, base);
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port) return url;
+  } catch { /* Invalid URLs cannot receive credentials. */ }
+  return null;
+}
+
+function isSignIn(url) {
+  return url && (amazonHosts.has(url.hostname) || primeHosts.has(url.hostname)) &&
+    /^\/ap\/signin\/?$/.test(url.pathname);
+}
+
+async function oneVisible(locator) {
+  const visible = locator.filter({ visible: true });
+  return await visible.count() === 1 ? visible : null;
+}
+
+async function submitField(field, value, buttonSelector, signInOrigin, email) {
+  const form = field.locator('xpath=ancestor::form[1]');
+  const action = await form.getAttribute('action');
+  const destination = secureUrl(action || signInOrigin.href, signInOrigin);
+  if (!isSignIn(destination) || destination.origin !== signInOrigin.origin) throw Error('PRIME_SIGN_IN_FORM_UNSAFE');
+  const submit = await oneVisible(form.locator(buttonSelector));
+  if (!submit) throw Error('PRIME_SIGN_IN_CONTINUE_UNAVAILABLE');
+  const actionOverride = await submit.getAttribute('formaction');
+  if (actionOverride) {
+    const override = secureUrl(actionOverride, signInOrigin);
+    if (!isSignIn(override) || override.origin !== signInOrigin.origin) throw Error('PRIME_SIGN_IN_FORM_UNSAFE');
+  }
+  if (new URL(field.page().url()).href !== signInOrigin.href) throw Error('PRIME_SIGN_IN_PAGE_CHANGED');
+  if (email) {
+    const account = await oneVisible(form.locator('#ap_email, #ap_email_login'));
+    if (!account) throw Error('PRIME_SIGN_IN_ACCOUNT_FIELD_MISSING');
+    await account.fill(email);
+  }
+  await field.fill(value);
+  if (!await submit.isEnabled()) throw Error('PRIME_SIGN_IN_CONTINUE_UNAVAILABLE');
+  await submit.click({ timeout: 10000 });
+}
+
+async function openPrimeStockSession(browser, credentials, {
+  onStatus = async () => {},
+  signInTimeoutMs = 30000,
+  approvalTimeoutMs = 240000,
+} = {}) {
+  const { email, password } = credentials || {};
+  if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      typeof password !== 'string' || !password) throw Error('PRIME_STOCK_CREDENTIALS_REQUIRED');
+
+  // Start with an empty session so authentication cannot select a previous Stock.
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(primeHome, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
+    const links = page.getByRole('link', { name: /^sign in$/i }).filter({ visible: true });
+    await links.first().waitFor({ state: 'visible', timeout: signInTimeoutMs });
+    const destinations = await links.evaluateAll(nodes => nodes.map(node => node.href));
+    const unique = [...new Set(destinations)];
+    const start = unique.length === 1 ? secureUrl(unique[0]) : null;
+    if (!start || !primeHosts.has(start.hostname) || !/^\/(?:region\/[a-z]+\/)?auth-redirect\/?$/.test(start.pathname)) {
+      throw Error('PRIME_SIGN_IN_ENTRY_UNSAFE');
+    }
+    await page.goto(start.href, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
+    let deadline = Date.now() + signInTimeoutMs;
+    let emailSubmitted = false;
+    let passwordSubmitted = false;
+    let awaitingApproval = false;
+    while (Date.now() < deadline) {
+      const url = secureUrl(page.url());
+      if (!url || (!primeHosts.has(url.hostname) && !amazonHosts.has(url.hostname))) throw Error('PRIME_SIGN_IN_UNEXPECTED_ORIGIN');
+      const picker = page.getByText(/^who['’]s watching\??$/i, { exact: true }).filter({ visible: true });
+      if (passwordSubmitted && primeHosts.has(url.hostname) && !accountFlow.test(url.pathname) && await picker.count() === 1) {
+        await onStatus('signed_in');
+        return { context, page };
+      }
+
+      if (accountFlow.test(url.pathname)) {
+        const approval = page.locator('#auth-mfa-otpcode, input[name="otpCode"], input[autocomplete="one-time-code"]')
+          .or(page.getByText(/^(?:enter (?:your )?(?:one-time password|verification code)|approve (?:this|the) sign-in|two-step verification)$/i))
+          .filter({ visible: true });
+        if (await approval.count()) {
+          if (!awaitingApproval) {
+            awaitingApproval = true;
+            deadline = Date.now() + approvalTimeoutMs;
+            await onStatus('awaiting_approval', page);
+          }
+        } else if (isSignIn(url) && !awaitingApproval) {
+          const id = await oneVisible(page.locator('#ap_email, #ap_email_login'));
+          const secret = await oneVisible(page.locator('#ap_password'));
+          const error = await page.locator('#auth-error-message-box').filter({ visible: true }).count();
+          if (error) throw Error('PRIME_SIGN_IN_REJECTED');
+          if (secret && !passwordSubmitted) {
+            if (!id && !emailSubmitted) throw Error('PRIME_SIGN_IN_ACCOUNT_FIELD_MISSING');
+            await submitField(secret, password, '#signInSubmit, button[type="submit"]', url, id && !emailSubmitted ? email : undefined);
+            passwordSubmitted = true;
+          } else if (id && !secret && !emailSubmitted) {
+            await submitField(id, email, '#continue, input[type="submit"], button[type="submit"]', url);
+            emailSubmitted = true;
+          }
+        }
+      }
+      await delay(250);
+    }
+    throw Error(awaitingApproval ? 'PRIME_SIGN_IN_APPROVAL_TIMEOUT' : 'PRIME_SIGN_IN_UNCONFIRMED');
+  } catch (error) {
+    await context.close().catch(() => {});
+    const reason = /^PRIME_[A-Z0-9_]+$/.test(error?.message || '') ? error.message : 'PRIME_SIGN_IN_BROWSER_FAILED';
+    throw Error(reason);
+  }
+}
+
+module.exports = { openPrimeStockSession };
