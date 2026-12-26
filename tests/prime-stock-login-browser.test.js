@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -29,6 +29,7 @@ async function fixture({ otp = false, unsafe = false } = {}) {
             html = `<script>location.href='${amazon}/ap/signin?step=email'</script>`;
           }
           if (url.origin === amazon && url.pathname === '/ap/signin') {
+            if (noFields) return route.fulfill({ status: 202, contentType: 'text/html', body: '<title>Sign-In</title>' });
             const step = url.searchParams.get('step');
             if (request.method() === 'POST') {
               submitted.push(Object.fromEntries(new URLSearchParams(request.postData())));
@@ -97,6 +98,20 @@ test('signs into the selected Stock in a fresh context and waits for the owner a
       assert.deepEqual(result, { outcome: 'verified', name: 'Temporary test profile' });
     } finally { await browser.close(); }
   }
+});
+
+test('reports a sign-in response without fields and sends no credentials', { skip: !executablePath }, async () => {
+  const { browser, wrapped, submitted } = await fixture({ noFields: true });
+  const stages = [];
+  try {
+    await assert.rejects(openPrimeStockSession(wrapped, credentials, {
+      signInTimeoutMs: 2200,
+      report: stage => stages.push(stage),
+    }), /PRIME_SIGN_IN_FIELDS_NOT_FOUND/);
+    assert.ok(stages.includes('NAVIGATION AMAZON SIGN_IN 202'));
+    assert.ok(stages.includes('FORM NO_RECOGNIZED_FIELDS'));
+    assert.deepEqual(submitted, []);
+  } finally { await browser.close(); }
 });
 
 test('does not fill or send the password if the form targets a different origin', { skip: !executablePath }, async () => {

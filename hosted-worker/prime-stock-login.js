@@ -50,6 +50,7 @@ async function submitField(field, value, buttonSelector, signInOrigin, email) {
 
 async function openPrimeStockSession(browser, credentials, {
   onStatus = async () => {},
+  report = () => {},
   signInTimeoutMs = 30000,
   approvalTimeoutMs = 240000,
 } = {}) {
@@ -61,9 +62,28 @@ async function openPrimeStockSession(browser, credentials, {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
-    await page.goto(primeHome, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
+    page.on('response', response => {
+      const url = secureUrl(response.url());
+      const request = response.request();
+      if (!url || !request.isNavigationRequest()) return;
+      try {
+        if (request.frame() !== page.mainFrame()) return;
+      } catch {
+        return;
+      }
+      const service = primeHosts.has(url.hostname) ? 'PRIME_VIDEO' : amazonHosts.has(url.hostname) ? 'AMAZON' : 'OTHER';
+      const screen = isSignIn(url) ? 'SIGN_IN' : accountFlow.test(url.pathname) ? 'VERIFICATION' : 'OTHER';
+      report(`NAVIGATION ${service} ${screen} ${response.status()}`);
+    });
+    const home = await page.goto(primeHome, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
+    if (home && home.status() >= 400) throw Error('PRIME_HOME_HTTP_ERROR');
     const links = page.getByRole('link', { name: /^sign in$/i }).filter({ visible: true });
-    await links.first().waitFor({ state: 'visible', timeout: signInTimeoutMs });
+    try {
+      await links.first().waitFor({ state: 'visible', timeout: signInTimeoutMs });
+    } catch (error) {
+      if (error?.name !== 'TimeoutError') throw error;
+      throw Error('PRIME_SIGN_IN_ENTRY_MISSING');
+    }
     const destinations = await links.evaluateAll(nodes => nodes.map(node => node.href));
     const entries = destinations.map(value => secureUrl(value));
     const start = entries[0];
@@ -71,17 +91,22 @@ async function openPrimeStockSession(browser, credentials, {
         entries.some(url => !url || url.origin !== start.origin || url.pathname !== start.pathname)) {
       throw Error('PRIME_SIGN_IN_ENTRY_UNSAFE');
     }
-    await page.goto(start.href, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
+    report('ENTRY_FOUND');
+    const entry = await page.goto(start.href, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
+    if (entry && entry.status() >= 400) throw Error('PRIME_SIGN_IN_HTTP_ERROR');
     let deadline = Date.now() + signInTimeoutMs;
     let emailSubmitted = false;
     let passwordSubmitted = false;
     let awaitingApproval = false;
+    let reachedSignIn = false;
+    let screen;
     while (Date.now() < deadline) {
       const url = secureUrl(page.url());
       if (!url || (!primeHosts.has(url.hostname) && !amazonHosts.has(url.hostname))) throw Error('PRIME_SIGN_IN_UNEXPECTED_ORIGIN');
       const picker = page.getByText(/^who['’]s watching\??$/i, { exact: true }).filter({ visible: true });
       if (passwordSubmitted && primeHosts.has(url.hostname) && !accountFlow.test(url.pathname) && await picker.count() === 1) {
         await onStatus('signed_in');
+        report('PROFILE_PICKER_VERIFIED');
         return { context, page };
       }
 
@@ -92,27 +117,39 @@ async function openPrimeStockSession(browser, credentials, {
         if (await approval.count() || ((emailSubmitted || passwordSubmitted) && !isSignIn(url))) {
           if (!awaitingApproval) {
             awaitingApproval = true;
+            report('OWNER_APPROVAL_REQUIRED');
             deadline = Date.now() + approvalTimeoutMs;
             await onStatus('awaiting_approval', page);
           }
         } else if (isSignIn(url) && !awaitingApproval) {
+          reachedSignIn = true;
           const id = await oneVisible(page.locator('#ap_email, #ap_email_login'));
           const secret = await oneVisible(page.locator('#ap_password'));
+          const currentScreen = secret ? (id ? 'EMAIL_AND_PASSWORD' : 'PASSWORD') : id ? 'EMAIL' : 'NO_RECOGNIZED_FIELDS';
+          if (currentScreen !== screen) {
+            screen = currentScreen;
+            report('FORM '+screen);
+          }
           const error = await page.locator('#auth-error-message-box').filter({ visible: true }).count();
           if (error) throw Error('PRIME_SIGN_IN_REJECTED');
           if (secret && !passwordSubmitted) {
             if (!id && !emailSubmitted) throw Error('PRIME_SIGN_IN_ACCOUNT_FIELD_MISSING');
             await submitField(secret, password, '#signInSubmit, button[type="submit"]', url, id && !emailSubmitted ? email : undefined);
             passwordSubmitted = true;
+            report('PASSWORD_SUBMITTED');
           } else if (id && !secret && !emailSubmitted) {
             await submitField(id, email, '#continue, input[type="submit"], button[type="submit"]', url);
             emailSubmitted = true;
+            report('EMAIL_SUBMITTED');
           }
         }
       }
       await delay(250);
     }
-    throw Error(awaitingApproval ? 'PRIME_SIGN_IN_APPROVAL_TIMEOUT' : 'PRIME_SIGN_IN_UNCONFIRMED');
+    if (awaitingApproval) throw Error('PRIME_SIGN_IN_APPROVAL_TIMEOUT');
+    if (passwordSubmitted) throw Error('PRIME_PROFILE_PICKER_UNCONFIRMED');
+    if (emailSubmitted) throw Error('PRIME_PASSWORD_FORM_NOT_REACHED');
+    throw Error(reachedSignIn ? 'PRIME_SIGN_IN_FIELDS_NOT_FOUND' : 'PRIME_SIGN_IN_PAGE_NOT_REACHED');
   } catch (error) {
     await context.close().catch(() => {});
     const reason = /^PRIME_[A-Z0-9_]+$/.test(error?.message || '') ? error.message : 'PRIME_SIGN_IN_BROWSER_FAILED';
