@@ -2213,7 +2213,7 @@ bot.action(/^custdel:send:([a-f0-9]{24})$/,async ctx=>{
  try{if(String(item.stockId)!==String(st.id)||String(item.stockProfileId)!==String(p.id))await assignFulfillment(o,item,st,p,ctx.from.id);await deliverFulfillment(o,item,ctx.from.id);return ctx.reply('✅ Customer delivery completed · '+item.id);}catch(e){return ctx.reply(e.message);}
 });
 
-bot.command('deliverorder',ctx=>{const value=String(ctx.message?.text||'').replace(/^\/deliverorder(?:@\w+)?\s*/i,'');const id=extractField('order',value);return id?customerDeliveryMenu(ctx,id):ctx.reply('Send one Order ID, e.g. /deliverorder EHG-7K4P9Q2M');});
+bot.command('deliverorder',ctx=>{if(!directAdmin(ctx))return;const value=String(ctx.message?.text||'').replace(/^\/deliverorder(?:@\w+)?\s*/i,'').trim();if(!value)return customerDeliveryMenu(ctx);const exact=(data.orders||[]).find(o=>String(o.id)===value||String(o.orderCode)===value);const id=exact?value:extractField('order',value);return id?customerDeliveryMenu(ctx,id):ctx.reply('Send one Order ID, e.g. /deliverorder EHG-7K4P9Q2M');});
 bot.action(/^custdel:open:([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();return customerDeliveryMenu(ctx,ctx.match[1]);});
 bot.action('custdel:reseller',async ctx=>{await ctx.answerCbQuery();return openDirectDelivery(ctx);});
 bot.hears('📦 MANUAL DELIVERY',ctx=>customerDeliveryMenu(ctx));
