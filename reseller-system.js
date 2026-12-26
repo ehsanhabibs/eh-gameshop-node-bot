@@ -1,3 +1,4 @@
+const {extractField}=require('./lib/smart-input');
 'use strict';
 const {productText,productStyle,POWERED_BY}=require('./lib/telegram-text-symbols');
 const {loadingHtml}=require('./lib/live-operation-feedback');
@@ -849,7 +850,8 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   const dueTrxInFlight=new Set();
   async function submitTrx(ctx,input){
     if(!submitDuePayment)return ctx.reply('Payment service unavailable.');
-    if(!/^[A-Z0-9]{4,100}$/i.test(input))return ctx.reply('Enter the Transaction ID only.');
+    input=extractField('transaction',input);
+    if(!input||!/^[A-Z0-9]{4,100}$/i.test(input))return ctx.reply('Send one valid Transaction ID.');
     const owner=String(ctx.from.id);
     if(/^EHTEST0[1234]$/i.test(input))return ctx.reply('This ID is reserved for the admin payment preview.');
     if(dueTrxInFlight.has(owner))return;
