@@ -954,6 +954,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const prime = require('../scripts/prime-profile-name-worker');
       browser = await require('playwright').chromium.connectOverCDP('http://127.0.0.1:'+chromeDebugPort,{timeout:10000});
       const opened = await openPrimeStockSession(browser, credentials, {
+        report: event => console.log('PRIME_STOCK_LOGIN '+event),
         onStatus: async (status, page) => {
           if (status === 'awaiting_approval') {
             run.state = 'awaiting_approval';
