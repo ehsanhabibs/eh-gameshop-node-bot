@@ -1,0 +1,108 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { openPrimeStockSession } = require('../hosted-worker/prime-stock-login');
+const { controller } = require('../scripts/prime-profile-name-worker');
+
+const executablePath = process.env.PRIME_TEST_CHROMIUM;
+const amazon = 'https://www.amazon.co.uk';
+const prime = 'https://www.primevideo.com';
+const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
+
+async function fixture({ otp = false, unsafe = false } = {}) {
+  const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  const submitted = [];
+  return {
+    submitted,
+    browser,
+    wrapped: {
+      async newContext() {
+        const context = await browser.newContext();
+        await context.route('**/*', async route => {
+          const request = route.request();
+          const url = new URL(request.url());
+          let html = '';
+          if (url.origin === prime && url.pathname === '/') html = '<a href="/auth-redirect">Sign In</a>';
+          if (url.origin === prime && url.pathname === '/auth-redirect') {
+            html = `<script>location.href='${amazon}/ap/signin?step=email'</script>`;
+          }
+          if (url.origin === amazon && url.pathname === '/ap/signin') {
+            const step = url.searchParams.get('step');
+            if (request.method() === 'POST') {
+              submitted.push(Object.fromEntries(new URLSearchParams(request.postData())));
+            }
+            if (step === 'email') {
+              html = '<form action="/ap/signin?step=password" method="post"><input id="ap_email" name="email"><button id="continue">Continue</button></form>';
+            }
+            if (step === 'password') {
+              const action = unsafe ? 'https://example.test/ap/signin' : '/ap/signin?step=complete';
+              html = `<form action="${action}" method="post"><input id="ap_password" name="password" type="password"><button id="signInSubmit">Sign in</button></form>`;
+            }
+            if (step === 'complete' && otp) {
+              html = '<form method="post" action="/ap/mfa"><input id="auth-mfa-otpcode" name="otpCode" autocomplete="one-time-code"><button>Verify</button></form>';
+            } else if (step === 'complete') {
+              html = `<script>location.href='${prime}/profiles'</script>`;
+            }
+          }
+          if (url.origin === amazon && url.pathname === '/ap/mfa') {
+            submitted.push(Object.fromEntries(new URLSearchParams(request.postData())));
+            html = `<script>location.href='${prime}/profiles'</script>`;
+          }
+          if (url.origin === prime && url.pathname === '/profiles') {
+            html = "<h1>Who's watching?</h1><a href='/manage'>Edit profile</a>";
+          }
+          if (url.origin === prime && url.pathname === '/manage') html = '<h1>Manage profiles</h1><a href="/add">Add new</a>';
+          if (url.origin === prime && url.pathname === '/add') {
+            html = '<h1>New profile</h1><form action="/save" method="post"><input placeholder="Enter name" name="name"><button>Save changes</button></form>';
+          }
+          if (url.origin === prime && url.pathname === '/save' && request.method() === 'POST') {
+            const name = new URLSearchParams(request.postData()).get('name');
+            assert.equal(name, 'Temporary test profile');
+            html = "<h1>Who's watching?</h1><p>Temporary test profile</p>";
+          }
+          if (!html) return route.abort();
+          return route.fulfill({ contentType: 'text/html', body: html });
+        });
+        return context;
+      },
+    },
+  };
+}
+
+test('signs into the selected Stock in a fresh context and waits for the owner at OTP', { skip: !executablePath }, async () => {
+  for (const otp of [false, true]) {
+    const { browser, wrapped, submitted } = await fixture({ otp });
+    try {
+      const states = [];
+      const session = await openPrimeStockSession(wrapped, credentials, {
+        signInTimeoutMs: 8000,
+        approvalTimeoutMs: 8000,
+        async onStatus(state, page) {
+          states.push(state);
+          if (state === 'awaiting_approval') {
+            assert.deepEqual(submitted, [{ email: credentials.email }, { password: credentials.password }]);
+            await page.locator('#auth-mfa-otpcode').fill('123456');
+            await page.getByRole('button', { name: 'Verify' }).click();
+          }
+        },
+      });
+      assert.equal(new URL(session.page.url()).pathname, '/profiles');
+      assert.deepEqual(states, otp ? ['awaiting_approval', 'signed_in'] : ['signed_in']);
+      assert.deepEqual(submitted.slice(0, 2), [{ email: credentials.email }, { password: credentials.password }]);
+      const result = await controller(session.page, {
+        verifyAccount: async candidate => candidate === session.page && candidate.context() === session.context,
+      }).createNamedProfile({ approved: true, name: 'Temporary test profile' });
+      assert.deepEqual(result, { outcome: 'verified', name: 'Temporary test profile' });
+    } finally { await browser.close(); }
+  }
+});
+
+test('does not fill or send the password if the form targets a different origin', { skip: !executablePath }, async () => {
+  const { browser, wrapped, submitted } = await fixture({ unsafe: true });
+  try {
+    await assert.rejects(openPrimeStockSession(wrapped, credentials), /PRIME_SIGN_IN_FORM_UNSAFE/);
+    assert.deepEqual(submitted, [{ email: credentials.email }]);
+  } finally { await browser.close(); }
+});

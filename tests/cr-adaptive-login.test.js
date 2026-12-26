@@ -157,7 +157,7 @@ test('read-only desktop has a separate admin-only websocket and server-side inpu
  const route=gateway.slice(gateway.indexOf("if(route==='/live-desktop'"),gateway.indexOf("if (route === '/viewer'"));
  assert.ok(route.includes('if(!session.admin)'));
  assert.ok(!route.includes('drainChild'));
- assert.ok(gateway.includes("if(session.admin&&(handoffAt||priorityActive()))"));
+ assert.ok(gateway.includes("if(session.admin&&(handoffAt||priorityActive()||freshLoginInProgress))"));
 });
 test('operation timeout does not mark a healthy tab crashed and recovery reads without repeated login',()=>{
  const fs=require('node:fs'),path=require('node:path');
