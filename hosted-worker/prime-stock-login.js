@@ -65,9 +65,10 @@ async function openPrimeStockSession(browser, credentials, {
     const links = page.getByRole('link', { name: /^sign in$/i }).filter({ visible: true });
     await links.first().waitFor({ state: 'visible', timeout: signInTimeoutMs });
     const destinations = await links.evaluateAll(nodes => nodes.map(node => node.href));
-    const unique = [...new Set(destinations)];
-    const start = unique.length === 1 ? secureUrl(unique[0]) : null;
-    if (!start || !primeHosts.has(start.hostname) || !/^\/(?:region\/[a-z]+\/)?auth-redirect\/?$/.test(start.pathname)) {
+    const entries = destinations.map(value => secureUrl(value));
+    const start = entries[0];
+    if (!start || !primeHosts.has(start.hostname) || !/^\/(?:region\/[a-z]+\/)?auth-redirect\/?$/.test(start.pathname) ||
+        entries.some(url => !url || url.origin !== start.origin || url.pathname !== start.pathname)) {
       throw Error('PRIME_SIGN_IN_ENTRY_UNSAFE');
     }
     await page.goto(start.href, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
@@ -88,7 +89,7 @@ async function openPrimeStockSession(browser, credentials, {
         const approval = page.locator('#auth-mfa-otpcode, input[name="otpCode"], input[autocomplete="one-time-code"]')
           .or(page.getByText(/^(?:enter (?:your )?(?:one-time password|verification code)|approve (?:this|the) sign-in|two-step verification)$/i))
           .filter({ visible: true });
-        if (await approval.count()) {
+        if (await approval.count() || ((emailSubmitted || passwordSubmitted) && !isSignIn(url))) {
           if (!awaitingApproval) {
             awaitingApproval = true;
             deadline = Date.now() + approvalTimeoutMs;

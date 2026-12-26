@@ -945,6 +945,43 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     return { error: result.status };
   }
 
+  const primeStockCreates = new Map();
+
+  async function runPrimeStockCreate(run, credentials) {
+    let browser, context;
+    try {
+      const { openPrimeStockSession } = require('./prime-stock-login');
+      const prime = require('../scripts/prime-profile-name-worker');
+      browser = await require('playwright').chromium.connectOverCDP('http://127.0.0.1:'+chromeDebugPort,{timeout:10000});
+      const opened = await openPrimeStockSession(browser, credentials, {
+        onStatus: async (status, page) => {
+          if (status === 'awaiting_approval') {
+            run.state = 'awaiting_approval';
+            await page.bringToFront();
+          } else {
+            run.state = 'creating';
+          }
+        },
+      });
+      context = opened.context;
+      const page = opened.page;
+      const result = await prime.controller(page, {
+        verifyAccount: async candidate => candidate === page && candidate.context() === context && !candidate.isClosed(),
+        report: async event => console.log('PRIME_PROFILE_STAGE '+event),
+      }).createNamedProfile({ name: credentials.name, approved: true });
+      run.state = result.outcome === 'verified' ? 'done' : 'review';
+      run.reason = result.reason || '';
+    } catch (error) {
+      run.state = 'review';
+      run.reason = /^PRIME_[A-Z0-9_]+$/.test(error?.message || '') ? error.message : 'PRIME_STOCK_CREATE_UNCONFIRMED';
+    } finally {
+      if (context) await context.close().catch(() => {});
+      if (browser) await browser.close().catch(() => {});
+      modeChanging = false;
+      console.log('PRIME_STOCK_CREATE_RESULT '+run.state+(run.reason ? ' '+run.reason : ''));
+    }
+  }
+
   const server = http.createServer((req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -984,6 +1021,26 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify({ stockId, status, paused, workerOnline: Boolean(worker), canStop: statusInfo().canStop }));
+      }
+      if (route==='/prime-stock' && req.method==='GET') {
+        return html(res,200,'<h1>Amazon Prime · নতুন প্রোফাইল</h1><p id="prime-stock-status" role="status">কাজ শুরু হচ্ছে…</p>'+
+          '<a id="prime-stock-approval" class="button primary" href="'+escapeHtml(desktopPath)+'" target="_blank" rel="noopener" hidden>Amazon যাচাই খুলুন</a>'+
+          '<script>(async()=>{const status=document.getElementById("prime-stock-status"),approval=document.getElementById("prime-stock-approval");'+
+          'const [access,job]=location.hash.slice(1).split("&");history.replaceState(null,"","/prime-stock");'+
+          'const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||"");let task=valid(job)?job:sessionStorage.getItem("eh-prime-create");'+
+          'const post=(path,body)=>fetch(path,{method:"POST",body:new URLSearchParams(body)});'+
+          'if(!valid(task)){status.textContent="Telegram থেকে কাজের লিংকটি খুলুন।";return;}'+
+          'if(valid(job)){let response=await post("/prime-stock/start",{task});'+
+          'if(response.status===401&&valid(access)){const login=await post("/access",{ticket:access});if(login.ok)response=await post("/prime-stock/start",{task});}'+
+          'if(!response.ok){status.textContent=response.status===409?"Runner ব্যস্ত। কিছুক্ষণ পর Telegram-এর একই লিংক আবার খুলুন।":"কাজ শুরু হয়নি। Telegram থেকে নতুন লিংক নিন।";return;}'+
+          'sessionStorage.setItem("eh-prime-create",task);}'+
+          'async function watch(){const response=await post("/prime-stock/status",{task});if(!response.ok){status.textContent="কাজের ফল পাওয়া যায়নি। আবার পাঠানোর আগে Prime-এর প্রোফাইল তালিকা দেখুন।";return;}'+
+          'const run=await response.json();approval.hidden=run.state!=="awaiting_approval";'+
+          'if(run.state==="done"){status.textContent=run.name+" প্রোফাইল তৈরি হয়েছে।";return;}'+
+          'if(run.state==="review"){status.textContent="ফল যাচাই বাকি · "+run.reason;return;}'+
+          'status.textContent=run.state==="awaiting_approval"?"Amazon যাচাই খুলে OTP দিন। Runner এখান থেকেই এগোবে।":run.state==="creating"?"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…":"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
+          'setTimeout(()=>watch().catch(()=>{status.textContent="Runner সংযোগ বিচ্ছিন্ন। এই পেজ রিফ্রেশ করুন।";}),2200);}await watch();'+
+          '})().catch(()=>{document.getElementById("prime-stock-status").textContent="Runner সংযোগ বিচ্ছিন্ন। Telegram-এর কাজের লিংক আবার খুলুন।";});</script>');
       }
       if(route==='/prime-access'&&req.method==='GET'){
         return html(res,200,'<h1>Amazon Prime · Profile management</h1><p id="access-status">Verifying secure Telegram link…</p>'+
@@ -1066,6 +1123,40 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           return redirect(res,desktopPath);
         }catch(error){console.warn('SERVICE_LOGIN_FAILED '+(error.message==='DRAIN_TIMEOUT'?'DRAIN_TIMEOUT':'BROWSER_UNAVAILABLE'));return html(res,503,'<h1>Login tab unavailable</h1><p>Dashboard থেকে আবার Login চেষ্টা করুন অথবা Resume automatic queue চাপুন।</p><a class="button" href="/">Back</a>');}
         finally{clearTimeout(timer);freshLoginInProgress=false;modeChanging=false;}
+      }
+      if ((route==='/prime-stock/start'||route==='/prime-stock/status')&&req.method==='POST') {
+        if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
+        const task=(await body(req)).get('task');
+        if(!/^[\w-]{43}$/.test(task||''))return res.writeHead(400).end();
+        const existing=primeStockCreates.get(task);
+        if(existing){
+          if(existing.admin!==session.admin||existing.expires<=Date.now())return res.writeHead(404).end();
+          if(route.endsWith('/start'))return res.writeHead(202).end();
+          res.writeHead(200,{'Content-Type':'application/json'});
+          return res.end(JSON.stringify({state:existing.state,name:existing.name,reason:existing.reason}));
+        }
+        if(route.endsWith('/status'))return res.writeHead(404).end();
+        if((exclusiveMode&&exclusiveMode!=='prime')||exclusiveRun||modeChanging||worker||familyWorker||
+           switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||
+           priorityActive()||handoffAt||desktop()!=='DESKTOP_RUNNING'||!storageReady())return res.writeHead(409).end();
+        modeChanging=true;
+        try{
+          const info=await desktopAccess({action:'prime-create',ticket:session.admin,jobTicket:task});
+          if(info.error){modeChanging=false;return res.writeHead(info.error).end();}
+          const prime=require('../scripts/prime-profile-name-worker');
+          if(!prime.validName(info.name)||typeof info.email!=='string'||typeof info.password!=='string'){
+            modeChanging=false;
+            return res.writeHead(422).end();
+          }
+          for(const [id,run] of primeStockCreates)if(run.expires<=Date.now())primeStockCreates.delete(id);
+          const run={admin:session.admin,state:'signing_in',name:info.name,expires:Date.now()+15*60*1000};
+          primeStockCreates.set(task,run);
+          void runPrimeStockCreate(run,info);
+          return res.writeHead(202).end();
+        }catch{
+          modeChanging=false;
+          return res.writeHead(503).end();
+        }
       }
       if(route==='/prime/profile/create'&&req.method==='POST'){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
