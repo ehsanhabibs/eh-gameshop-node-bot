@@ -61,3 +61,17 @@ test('reverse stock reference and safe natural question',()=>{
  assert.equal(safeQuestion('stock 5 private@example.test'),null);
  assert.doesNotMatch(safeQuestion('stock 5 SecretName details'),/SecretName|5/);
 });
+
+test('business tools route product and family questions and calculate safely',()=>{
+ const b=require('../lib/eh-ai-business-tools');
+ const data={stocks:[{product:'Crunchyroll'}],products:[],youtubeFamilyInvites:[{state:'queued'},{state:'sent'},{state:'queued',sandbox:true}]};
+ assert.deepEqual(b.route('Crunchyroll e koyta stock ache',data),{tool:'product_stock',product:'Crunchyroll'});
+ assert.deepEqual(b.route('YouTube family invite koyta pending ache',data),{tool:'youtube'});
+ assert.match(b.render({tool:'youtube'},data),/Queued\/sending jobs: 1/);
+ assert.match(b.calculator('780 × 12'),/9,360/);
+ assert.match(b.calculator('8500 এর 15% কত'),/1,275/);
+ assert.match(b.calculator('5000 থেকে 1250 বাদ দাও'),/3,750/);
+ assert.match(b.calculator('2+3*4'),/14$/);
+ assert.match(b.calculator('1/0'),/বৈধ নয়/);
+ assert.equal(b.calculator('process.exit()'),null);
+});
