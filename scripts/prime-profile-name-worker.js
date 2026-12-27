@@ -7,7 +7,7 @@ const validName=s=>typeof s==='string'&&s.trim()===s&&s.length>0&&s.length<=60&&
 const validPin=pin=>typeof pin==='string'&&/^\d{5}$/.test(pin);
 const isPrimePage=url=>{try{const u=new URL(url);return u.protocol==='https:'&&['www.primevideo.com','primevideo.com'].includes(u.hostname)&&!u.username&&!u.password;}catch{return false;}};
 const maleAvatarLabel=/\b(?:male|boy|elrond|arondir|durin|elendil|isildur|gil-galad|the stranger|gandalf)\b/i;
-const profileEditLink='a[href*="step=editing"]';
+const profileEditIcon='(self::button or self::a or @role="button") and (.//*[local-name()="svg"] or @aria-label="Edit profile")';
 function controller(page,{verifyAccount,report=async()=>{}}={}){
  if(typeof verifyAccount!=='function')throw Error('PRIME_ACCOUNT_VERIFIER_REQUIRED');
  const visible=l=>l.filter({visible:true});
@@ -89,9 +89,17 @@ function controller(page,{verifyAccount,report=async()=>{}}={}){
    const card=label.locator('xpath=ancestor-or-self::*[not(self::body or self::html or self::main) and (self::a[contains(@href,"step=editing")] or .//a[contains(@href,"step=editing")])][1]');
    const pencil=visible(card.locator('xpath=self::a[contains(@href,"step=editing")] | .//a[contains(@href,"step=editing")]'));
    const explicit=role(`Edit ${name}`).or(role(`Edit ${name}`,'link'));
+   const iconCard=label.locator(`xpath=ancestor-or-self::*[not(self::body or self::html or self::main) and (self::*[${profileEditIcon}] or .//*[${profileEditIcon}])][1]`);
+   const icon=visible(iconCard.locator(`xpath=self::*[${profileEditIcon}] | .//*[${profileEditIcon}]`));
    const tile=role(name).or(role(name,'link'));
-   const target=await pencil.count()===1?pencil:await explicit.count()===1?explicit:tile;
-   if(await target.count()!==1)throw Error('PRIME_PIN_PROFILE_EDIT_CONTROL_UNAVAILABLE');
+   let target;
+   for(const option of [pencil,explicit,icon,tile]){
+     if(await option.count()===1){target=option;break;}
+   }
+   if(!target){
+     await report(`profile_pin_edit_controls ${await pencil.count()} ${await explicit.count()} ${await icon.count()} ${await tile.count()}`);
+     throw Error('PRIME_PIN_PROFILE_EDIT_CONTROL_UNAVAILABLE');
+   }
    if(await target.getAttribute('href')){
      const destination=await target.evaluate(el=>el.href);
      if(!isPrimePage(destination)||new URL(destination).origin!==new URL(page.url()).origin)throw Error('PRIME_PIN_PROFILE_EDIT_TARGET_UNSAFE');
@@ -100,6 +108,10 @@ function controller(page,{verifyAccount,report=async()=>{}}={}){
    await target.click({timeout:8000});
    const pinRowLabel=text('Profile PIN and locks');
    await pinRowLabel.waitFor({timeout:8000});
+   await guard();
+   const editableNames=visible(page.locator('input:not([type]), input[type="text"]'));
+   const values=await editableNames.evaluateAll(inputs=>inputs.map(input=>input.value));
+   if(values.filter(value=>normalize(value)===normalize(name)).length!==1)throw Error('PRIME_PIN_PROFILE_EDITOR_MISMATCH');
    return pinRowLabel;
  }
 
