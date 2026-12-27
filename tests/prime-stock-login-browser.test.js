@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -27,7 +27,9 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
           const request = route.request();
           const url = new URL(request.url());
           let html = '';
-          if (url.origin === prime && url.pathname === '/') html = '<a href="/auth-redirect">Sign In</a>';
+          if (url.origin === prime && url.pathname === '/') {
+            html = url.searchParams.has('tr') ? '<h1>Prime Video homepage</h1>' : '<a href="/auth-redirect">Sign In</a>';
+          }
           if (url.origin === prime && url.pathname === '/auth-redirect') {
             html = `<script>location.href='${amazon}/ap/signin?step=${shopping ? 'shopping' : 'email'}'</script>`;
           }
@@ -58,7 +60,7 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
             if (step === 'complete' && otp) {
               html = '<form method="post" action="/ap/mfa"><input id="auth-mfa-otpcode" name="otpCode" autocomplete="one-time-code"><button>Verify</button></form>';
             } else if (step === 'complete') {
-              html = `<script>location.href='${prime}${recorded ? '/region/eu/storefront?tr=us' : '/profiles'}'</script>`;
+              html = `<script>location.href='${prime}${returnTo || (recorded ? '/region/eu/storefront?tr=us' : '/profiles')}'</script>`;
             }
           }
           if (url.origin === amazon && url.pathname === '/ap/mfa') {
@@ -66,9 +68,11 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
             html = `<script>location.href='${prime}/profiles'</script>`;
           }
           if (url.origin === prime && url.pathname === '/profiles') {
-            html = "<h1>Who's watching?</h1><a href='/manage'>Edit profile</a>";
+            html = signedOutAfterLookup
+              ? `<script>location.href='${amazon}/ap/signin?step=email'</script>`
+              : "<h1>Who's watching?</h1><a href='/manage'>Edit profile</a>";
           }
-          if (recorded && url.origin === prime && url.pathname === '/region/eu/storefront') {
+          if (recorded && url.origin === prime && ['/region/eu/storefront','/region/eu/ref=atv_auth'].includes(url.pathname)) {
             html = '<h1>Prime Video homepage</h1>';
           }
           if (recorded && url.origin === prime && url.pathname === '/region/eu/profiles') {
@@ -121,6 +125,38 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
     },
   };
 }
+
+test('opens the profile list after non-storefront Prime login returns', { skip: !executablePath }, async () => {
+  for (const { returnTo, expectedPath, recorded } of [
+    { returnTo: '/?tr=us', expectedPath: '/profiles' },
+    { returnTo: '/region/eu/ref=atv_auth?tr=us', expectedPath: '/region/eu/profiles', recorded: true },
+  ]) {
+    const { browser, wrapped } = await fixture({ returnTo, recorded });
+    try {
+      const states = [];
+      const session = await openPrimeStockSession(wrapped, credentials, {
+        signInTimeoutMs: 8000, async onStatus(state) { states.push(state); },
+      });
+      const url = new URL(session.page.url());
+      assert.equal(url.pathname, expectedPath);
+      assert.equal(url.searchParams.get('step'), 'manage');
+      assert.equal(url.searchParams.get('tr'), 'us');
+      assert.deepEqual(states, ['signed_in']);
+    } finally { await browser.close(); }
+  }
+});
+
+test('does not verify the session or resubmit credentials if the profile list redirects to sign-in', { skip: !executablePath }, async () => {
+  const { browser, wrapped, submitted } = await fixture({ returnTo: '/?tr=us', signedOutAfterLookup: true });
+  try {
+    const states = [];
+    await assert.rejects(openPrimeStockSession(wrapped, credentials, {
+      signInTimeoutMs: 8000, async onStatus(state) { states.push(state); },
+    }), /PRIME_SESSION_NOT_ESTABLISHED/);
+    assert.deepEqual(states, []);
+    assert.deepEqual(submitted, [{ email: credentials.email }, { password: credentials.password }]);
+  } finally { await browser.close(); }
+});
 
 test('follows the recorded storefront, avatar, new-profile PIN and profile-lock screens', { skip: !executablePath }, async () => {
   const { browser, wrapped, profileActions } = await fixture({ recorded: true });
