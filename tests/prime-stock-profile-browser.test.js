@@ -10,7 +10,7 @@ const prime = 'https://www.primevideo.com';
 const amazon = 'https://www.amazon.es';
 const credentials = { email: 'stock@example.test', password: 'fixture-password' };
 
-async function profileFixture({ locked = true, hasPin = true, useAccount = true } = {}, fn) {
+async function profileFixture({ locked = true, hasPin = true, useAccount = true, removal = 'normal' } = {}, fn) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   try {
@@ -43,7 +43,8 @@ async function profileFixture({ locked = true, hasPin = true, useAccount = true 
         }
       }
       if (url.origin === prime) switch (url.pathname) {
-        case '/': html = picker(); break;
+        case '/':
+        case '/profiles': html = picker(); break;
         case '/manage': html = '<h1>Manage profiles</h1><article><span>My Love</span> <a aria-label="Edit My Love" href="/editor">Edit</a></article>'; break;
         case '/editor': html = authorized ? editor : localGate(); break;
         case '/enter-account': html = dialog('Enter Account PIN','account-gate','<a href="/editor">Use Profile PIN</a>'); break;
@@ -79,12 +80,13 @@ async function profileFixture({ locked = true, hasPin = true, useAccount = true 
           html = '<p role="status">Settings successfully saved</p>'+picker();
           break;
         case '/remove-confirm':
-          html = editor+'<div role="dialog"><h2>Remove profile</h2><form action="/remove" method="post"><button>Remove profile</button></form><a href="/editor">Keep profile</a></div>';
+          html = editor+'<div role="dialog"><h2>Remove profile</h2><form action="/remove" method="post"><button'+
+            (removal==='disabled'?' disabled':'')+'>Remove profile</button></form><a href="/editor">Keep profile</a></div>';
           break;
         case '/remove':
           exists = false;
           writes.push('remove');
-          html = '<p role="status">You’ve removed My Love’s profile.</p>'+picker();
+          html = removal==='stale-editor' ? editor : '<p role="status">You’ve removed My Love’s profile.</p>'+picker();
           break;
       }
       return html ? route.fulfill({ contentType:'text/html',body:html }) : route.abort();
@@ -162,5 +164,32 @@ test('Prime live-only removal uses the supplied current PIN without returning it
     assert.equal(result.pin,'');
     assert.deepEqual(writes,['profile-gate','remove']);
     assert.equal(state().exists,false);
+  });
+});
+
+test('Prime retries only the profile-list verification when the removal is saved but the editor stays open', { skip:!executablePath }, async () => {
+  const { runPrimeProfileAction } = require('../hosted-worker/prime-stock-batch');
+  await profileFixture({locked:false,removal:'stale-editor'},async (page,writes,state) => {
+    const stages=[];
+    await page.goto(prime+'/profiles?step=manage&tr=us');
+    const result=await runPrimeProfileAction(page,{action:'remove-live'},{name:'My Love',pin:'',profilePin:''},
+      {verifyAccount:async()=>true,report:stage=>stages.push(stage),onStatus:async()=>{}});
+    assert.equal(result.outcome,'verified');
+    assert.deepEqual(writes,['remove']);
+    assert.equal(state().exists,false);
+    assert.ok(stages.includes('profile_removed_after_readback'));
+    assert.equal(new URL(page.url()).searchParams.get('tr'),'us');
+  });
+});
+
+test('A disabled Prime removal confirmation is reported before any irreversible submission', { skip:!executablePath }, async () => {
+  const { runPrimeProfileAction } = require('../hosted-worker/prime-stock-batch');
+  await profileFixture({locked:false,removal:'disabled'},async (page,writes,state) => {
+    const result=await runPrimeProfileAction(page,{action:'remove-live'},{name:'My Love',pin:'',profilePin:''},
+      {verifyAccount:async()=>true,report(){},onStatus:async()=>{}});
+    assert.equal(result.reason,'PRIME_PROFILE_REMOVE_CONFIRM_DISABLED');
+    assert.equal(result.mutationPossible,false);
+    assert.deepEqual(writes,[]);
+    assert.equal(state().exists,true);
   });
 });
