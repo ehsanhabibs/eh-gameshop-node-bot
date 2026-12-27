@@ -81,6 +81,21 @@ async function submitField(field, value, step, signInOrigin, report, email) {
   return destination;
 }
 
+async function fitDesktopWindow(context, page, report) {
+  let session;
+  try {
+    session = await context.newCDPSession(page);
+    const { windowId } = await session.send('Browser.getWindowForTarget');
+    await session.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'maximized' } });
+    await page.bringToFront();
+    report('AUTOMATION_WINDOW_MAXIMIZED');
+  } catch {
+    report('AUTOMATION_WINDOW_MAXIMIZE_UNAVAILABLE');
+  } finally {
+    if (session) await session.detach().catch(() => {});
+  }
+}
+
 async function openPrimeStockSession(browser, credentials, {
   onStatus = async () => {},
   report = () => {},
@@ -91,10 +106,11 @@ async function openPrimeStockSession(browser, credentials, {
   if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
       typeof password !== 'string' || !password) throw Error('PRIME_STOCK_CREDENTIALS_REQUIRED');
 
-  // Start with an empty session so authentication cannot select a previous Stock.
-  const context = await browser.newContext();
+  // Isolate the account, but use the real Chrome window size shown on the desktop.
+  const context = await browser.newContext({ viewport: null });
   try {
     const page = await context.newPage();
+    await fitDesktopWindow(context, page, report);
     let navigationFailed = false;
     let primeDocument;
     page.on('response', response => {

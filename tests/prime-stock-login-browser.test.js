@@ -21,8 +21,8 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
     profileActions,
     browser,
     wrapped: {
-      async newContext() {
-        const context = await browser.newContext();
+      async newContext(options) {
+        const context = await browser.newContext(options);
         await context.route('**/*', async route => {
           const request = route.request();
           const url = new URL(request.url());
@@ -162,6 +162,12 @@ test('follows the recorded storefront, avatar, new-profile PIN and profile-lock 
   const { browser, wrapped, profileActions } = await fixture({ recorded: true });
   try {
     const session = await openPrimeStockSession(wrapped, credentials, { signInTimeoutMs: 8000 });
+    assert.equal(session.page.viewportSize(), null);
+    const cdp = await session.context.newCDPSession(session.page);
+    try {
+      const { bounds } = await cdp.send('Browser.getWindowForTarget');
+      assert.equal(bounds.windowState, 'maximized');
+    } finally { await cdp.detach(); }
     const url = new URL(session.page.url());
     assert.equal(url.pathname, '/region/eu/profiles');
     assert.equal(url.searchParams.get('tr'), 'us');
