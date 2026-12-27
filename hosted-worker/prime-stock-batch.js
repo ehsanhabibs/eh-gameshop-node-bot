@@ -1,0 +1,95 @@
+'use strict';
+
+const { controller, isPrimePage } = require('../scripts/prime-profile-name-worker');
+const { reauthenticatePrimeProfile } = require('./prime-stock-login');
+
+const preMutationSkips = new Set([
+  'PRIME_NAME_ALREADY_EXISTS',
+  'PRIME_PIN_PROFILE_NOT_UNIQUE',
+  'PRIME_PRIMARY_PROFILE_PROTECTED',
+  'PRIME_PROFILE_PIN_REQUIRED',
+  'PRIME_PROFILE_PIN_NOT_ACCEPTED',
+]);
+
+const failureCode = error => /^PRIME_[A-Z0-9_]{1,80}$/.test(error?.message || '')
+  ? error.message : 'PRIME_STOCK_ACTION_UNCONFIRMED';
+
+function profileList(page) {
+  return page.getByText(/^(?:who['’]s watching\?|manage profiles)$/i).filter({ visible:true });
+}
+
+function profileListUrl(value) {
+  if (!isPrimePage(value)) throw Error('PRIME_PROFILE_LIST_UNEXPECTED_ORIGIN');
+  const url = new URL(value);
+  if (url.port || !/^\/(?:region\/[a-z]+\/)?profiles\/?$/.test(url.pathname)) throw Error('PRIME_PROFILE_LIST_UNEXPECTED_ROUTE');
+  const destination = new URL(url.pathname,url.origin);
+  destination.searchParams.set('step','manage');
+  const territory = url.searchParams.get('tr');
+  if (/^[a-z]{2}$/i.test(territory || '')) destination.searchParams.set('tr',territory);
+  return destination;
+}
+
+async function restoreProfileList(page, destination) {
+  if (page.isClosed()) throw Error('PRIME_PROFILE_TAB_CLOSED');
+  if (await profileList(page).count() === 1 && new URL(page.url()).origin === destination.origin) return;
+  const response = await page.goto(destination.href,{waitUntil:'domcontentloaded',timeout:12000});
+  if (response && !response.ok()) throw Error('PRIME_PROFILE_LIST_HTTP_ERROR');
+  await profileList(page).waitFor({timeout:10000});
+  if (new URL(page.url()).origin !== destination.origin) throw Error('PRIME_PROFILE_LIST_UNEXPECTED_ORIGIN');
+}
+
+async function runPrimeProfileAction(page, credentials, target, {
+  verifyAccount, accountPin, onStatus, report, onPinFormHelp,
+}) {
+  let mutationPossible = false;
+  let profileCreated = false;
+  const worker = controller(page,{
+    verifyAccount, accountPin, profilePin:target.profilePin,
+    reauthenticate:(candidate,expected) => reauthenticatePrimeProfile(candidate,expected,credentials,{report,onStatus}),
+    onMutation:async () => { mutationPossible = true; },
+    onPinFormHelp,
+    report:async event => {
+      if (event === 'profile_name_verified') profileCreated = true;
+      report(event);
+    },
+  });
+  try {
+    const { action } = credentials;
+    const { name, pin } = target;
+    const result = action === 'add'
+      ? await worker.createNamedProfile({name,pin,approved:true,avatar:true})
+      : await worker.updateNamedProfile({name,pin,action});
+    return { outcome:result.outcome, reason:result.reason || '', mutationPossible, profileCreated,
+      pin:result.outcome === 'verified' ? pin : '' };
+  } catch (error) {
+    return { outcome:'review', reason:failureCode(error), mutationPossible, profileCreated, pin:'' };
+  }
+}
+
+async function runPrimeProfileBatch(opened, credentials, pins, options) {
+  const { context, page } = opened;
+  const destination = profileListUrl(page.url());
+  const results = [];
+  let reason = '';
+  for (let index = 0; index < credentials.names.length; index++) {
+    if (index) {
+      try { await restoreProfileList(page,destination); }
+      catch (error) { reason = failureCode(error); break; }
+    }
+    options.onProgress(index);
+    const target = {name:credentials.names[index], pin:pins[index], profilePin:credentials.profilePins[index]};
+    const result = await runPrimeProfileAction(page,credentials,target,{
+      ...options,
+      verifyAccount:async candidate => candidate === page && candidate.context() === context &&
+        !candidate.isClosed() && new URL(candidate.url()).origin === destination.origin,
+    });
+    results.push({index,...result});
+    if (result.outcome !== 'verified' && (result.mutationPossible || !preMutationSkips.has(result.reason))) {
+      reason = result.reason;
+      break;
+    }
+  }
+  return {results,reason};
+}
+
+module.exports = { runPrimeProfileAction, runPrimeProfileBatch, failureCode };
