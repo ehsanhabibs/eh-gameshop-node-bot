@@ -25,17 +25,22 @@ async function oneVisible(locator) {
   return await visible.count() === 1 ? visible : null;
 }
 
-async function submitField(field, value, buttonSelector, signInOrigin, email) {
+async function submitField(field, value, buttonSelector, signInOrigin, report, email) {
   const form = field.locator('xpath=ancestor::form[1]');
-  const action = await form.getAttribute('action');
-  const destination = secureUrl(action || signInOrigin.href, signInOrigin);
-  if (!isSignIn(destination) || destination.origin !== signInOrigin.origin) throw Error('PRIME_SIGN_IN_FORM_UNSAFE');
   const submit = await oneVisible(form.locator(buttonSelector));
   if (!submit) throw Error('PRIME_SIGN_IN_CONTINUE_UNAVAILABLE');
-  const actionOverride = await submit.getAttribute('formaction');
-  if (actionOverride) {
-    const override = secureUrl(actionOverride, signInOrigin);
-    if (!isSignIn(override) || override.origin !== signInOrigin.origin) throw Error('PRIME_SIGN_IN_FORM_UNSAFE');
+  const target = await submit.evaluate(button => ({
+    action: button.hasAttribute('formaction') ? button.formAction : button.form?.action,
+    method: button.hasAttribute('formmethod') ? button.formMethod : button.form?.method,
+  }));
+  const destination = secureUrl(target.action);
+  const approvedHost = destination && (amazonHosts.has(destination.hostname) || primeHosts.has(destination.hostname));
+  const route = approvedHost && /^\/(?:ap|ax)\/[a-z-]{1,24}\/?$/i.test(destination.pathname) ? destination.pathname : 'other';
+  const host = approvedHost ? destination.hostname : 'unrecognized';
+  const method = target.method === 'post' ? 'POST' : target.method === 'get' ? 'GET' : 'OTHER';
+  report(`FORM_TARGET ${host} ${route} ${method}`);
+  if (method !== 'POST' || !isSignIn(destination) || destination.origin !== signInOrigin.origin) {
+    throw Error('PRIME_SIGN_IN_FORM_UNSAFE');
   }
   if (new URL(field.page().url()).href !== signInOrigin.href) throw Error('PRIME_SIGN_IN_PAGE_CHANGED');
   if (email) {
@@ -160,11 +165,11 @@ async function openPrimeStockSession(browser, credentials, {
           if (error) throw Error('PRIME_SIGN_IN_REJECTED');
           if (secret && !passwordSubmitted) {
             if (!id && !emailSubmitted) throw Error('PRIME_SIGN_IN_ACCOUNT_FIELD_MISSING');
-            await submitField(secret, password, '#signInSubmit, button[type="submit"]', url, id && !emailSubmitted ? email : undefined);
+            await submitField(secret, password, '#signInSubmit, button[type="submit"]', url, report, id && !emailSubmitted ? email : undefined);
             passwordSubmitted = true;
             report('PASSWORD_SUBMITTED');
           } else if (id && !secret && !emailSubmitted) {
-            await submitField(id, email, '#continue, input[type="submit"], button[type="submit"]', url);
+            await submitField(id, email, '#continue, input[type="submit"], button[type="submit"]', url, report);
             emailSubmitted = true;
             report('EMAIL_SUBMITTED');
           }

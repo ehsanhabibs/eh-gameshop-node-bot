@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -38,7 +38,9 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
               html = '<p>Click the button below to continue shopping</p><form><input type="hidden" name="step" value="email"><input type="submit" value="Continue shopping"></form>';
             }
             if (step === 'email') {
-              html = '<form action="/ap/signin?step=password" method="post"><input id="ap_email" name="email"><button id="continue">Continue</button></form>';
+              html = continueOverride
+                ? '<form action="/unused" method="post"><input id="ap_email" name="email"><button id="continue" formaction="/ap/signin?step=password">Continue</button></form>'
+                : '<form action="/ap/signin?step=password" method="post"><input id="ap_email" name="email"><button id="continue">Continue</button></form>';
             }
             if (step === 'password') {
               const action = unsafe ? 'https://example.test/ap/signin' : '/ap/signin?step=complete';
@@ -77,7 +79,7 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
 
 test('signs into the selected Stock in a fresh context and waits for the owner at OTP', { skip: !executablePath }, async () => {
   for (const otp of [false, true]) {
-    const { browser, wrapped, submitted } = await fixture({ otp });
+    const { browser, wrapped, submitted } = await fixture({ otp, continueOverride: !otp });
     try {
       const states = [];
       const session = await openPrimeStockSession(wrapped, credentials, {
