@@ -947,7 +947,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
 
   const primeStockCreates = new Map();
 
-  async function runPrimeStockCreate(run, credentials) {
+  async function runPrimeStockCreate(run, credentials, pin) {
     let browser, context;
     try {
       const { openPrimeStockSession } = require('./prime-stock-login');
@@ -969,9 +969,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const result = await prime.controller(page, {
         verifyAccount: async candidate => candidate === page && candidate.context() === context && !candidate.isClosed(),
         report: async event => console.log('PRIME_PROFILE_STAGE '+event),
-      }).createNamedProfile({ name: credentials.name, approved: true });
+      }).createNamedProfile({ name: credentials.name, approved: true, avatar: true, pin });
       run.state = result.outcome === 'verified' ? 'done' : 'review';
       run.reason = result.reason || '';
+      run.profileCreated = result.profileCreated === true;
+      run.pinConfigured = run.state === 'done' && Boolean(pin);
     } catch (error) {
       run.state = 'review';
       run.reason = /^PRIME_[A-Z0-9_]+$/.test(error?.message || '') ? error.message : 'PRIME_STOCK_CREATE_UNCONFIRMED';
@@ -1024,23 +1026,28 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return res.end(JSON.stringify({ stockId, status, paused, workerOnline: Boolean(worker), canStop: statusInfo().canStop }));
       }
       if (route==='/prime-stock' && req.method==='GET') {
-        return html(res,200,'<h1>Amazon Prime · নতুন প্রোফাইল</h1><p id="prime-stock-status" role="status">কাজ শুরু হচ্ছে…</p>'+
+        return html(res,200,'<h1>Amazon Prime · নতুন প্রোফাইল</h1><p id="prime-stock-status" role="status"></p>'+
+          '<form id="prime-stock-form" hidden><label for="prime-stock-pin">৫ সংখ্যার Profile PIN (ঐচ্ছিক)</label>'+
+          '<input id="prime-stock-pin" type="password" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" autocomplete="off">'+
+          '<button class="button primary" type="submit">প্রোফাইল তৈরি করো</button></form>'+
           '<a id="prime-stock-approval" class="button primary" href="'+escapeHtml(desktopPath)+'" target="_blank" rel="noopener" hidden>Amazon যাচাই খুলুন</a>'+
           '<script>(async()=>{const status=document.getElementById("prime-stock-status"),approval=document.getElementById("prime-stock-approval");'+
+          'const form=document.getElementById("prime-stock-form"),pinInput=document.getElementById("prime-stock-pin");'+
           'const [access,job]=location.hash.slice(1).split("&");history.replaceState(null,"","/prime-stock");'+
           'const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||"");let task=valid(job)?job:sessionStorage.getItem("eh-prime-create");'+
           'const post=(path,body)=>fetch(path,{method:"POST",body:new URLSearchParams(body)});'+
           'if(!valid(task)){status.textContent="Telegram থেকে কাজের লিংকটি খুলুন।";return;}'+
-          'if(valid(job)){let response=await post("/prime-stock/start",{task});'+
-          'if(response.status===401&&valid(access)){const login=await post("/access",{ticket:access});if(login.ok)response=await post("/prime-stock/start",{task});}'+
-          'if(!response.ok){status.textContent=response.status===409?"Runner ব্যস্ত। কিছুক্ষণ পর Telegram-এর একই লিংক আবার খুলুন।":"কাজ শুরু হয়নি। Telegram থেকে নতুন লিংক নিন।";return;}'+
-          'sessionStorage.setItem("eh-prime-create",task);}'+
           'async function watch(){const response=await post("/prime-stock/status",{task});if(!response.ok){status.textContent="কাজের ফল পাওয়া যায়নি। আবার পাঠানোর আগে Prime-এর প্রোফাইল তালিকা দেখুন।";return;}'+
           'const run=await response.json();approval.hidden=!["awaiting_approval","awaiting_continue"].includes(run.state);'+
-          'if(run.state==="done"){status.textContent=run.name+" প্রোফাইল তৈরি হয়েছে।";return;}'+
-          'if(run.state==="review"){status.textContent="ফল যাচাই বাকি · "+run.reason;return;}'+
+          'if(run.state==="done"){status.textContent=run.name+" প্রোফাইল ও অ্যাভাটার তৈরি হয়েছে।"+(run.pinConfigured?" PIN ও Profile lock সেট হয়েছে।":"");return;}'+
+          'if(run.state==="review"){status.textContent=(run.profileCreated?"প্রোফাইল তৈরি হয়েছে। PIN বা লক যাচাই বাকি · ":"ফল যাচাই বাকি · ")+run.reason;return;}'+
           'status.textContent=run.state==="awaiting_continue"?"Amazon যাচাই খুলে Continue shopping চাপুন। Runner একই ট্যাবে এগোবে।":run.state==="awaiting_approval"?"Amazon যাচাই খুলে OTP দিন। Runner এখান থেকেই এগোবে।":run.state==="creating"?"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…":"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
-          'setTimeout(()=>watch().catch(()=>{status.textContent="Runner সংযোগ বিচ্ছিন্ন। এই পেজ রিফ্রেশ করুন।";}),2200);}await watch();'+
+          'setTimeout(()=>watch().catch(()=>{status.textContent="Runner সংযোগ বিচ্ছিন্ন। এই পেজ রিফ্রেশ করুন।";}),2200);}'+
+          'if(valid(job)){form.hidden=false;form.addEventListener("submit",async event=>{event.preventDefault();form.hidden=true;'+
+          'const pin=pinInput.value;pinInput.value="";status.textContent="কাজ শুরু হচ্ছে…";try{let response=await post("/prime-stock/start",{task,pin});'+
+          'if(response.status===401&&valid(access)){const login=await post("/access",{ticket:access});if(login.ok)response=await post("/prime-stock/start",{task,pin});}'+
+          'if(!response.ok){status.textContent=response.status===409?"Runner ব্যস্ত। এখনই আবার চেষ্টা করতে পারবেন।":"কাজ শুরু হয়নি। Telegram থেকে নতুন লিংক নিন।";form.hidden=response.status!==409;return;}'+
+          'sessionStorage.setItem("eh-prime-create",task);await watch();}catch{status.textContent="Runner সংযোগ বিচ্ছিন্ন। কাজ শুরু হয়েছিল কি না জানতে Telegram-এর লিংক আবার খুলুন।";}});}else await watch();'+
           '})().catch(()=>{document.getElementById("prime-stock-status").textContent="Runner সংযোগ বিচ্ছিন্ন। Telegram-এর কাজের লিংক আবার খুলুন।";});</script>');
       }
       if(route==='/prime-access'&&req.method==='GET'){
@@ -1127,16 +1134,19 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       }
       if ((route==='/prime-stock/start'||route==='/prime-stock/status')&&req.method==='POST') {
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
-        const task=(await body(req)).get('task');
+        const form=await body(req);
+        const task=form.get('task'),pin=form.get('pin')||'';
         if(!/^[\w-]{43}$/.test(task||''))return res.writeHead(400).end();
         const existing=primeStockCreates.get(task);
         if(existing){
           if(existing.admin!==session.admin||existing.expires<=Date.now())return res.writeHead(404).end();
           if(route.endsWith('/start'))return res.writeHead(202).end();
           res.writeHead(200,{'Content-Type':'application/json'});
-          return res.end(JSON.stringify({state:existing.state,name:existing.name,reason:existing.reason}));
+          return res.end(JSON.stringify({state:existing.state,name:existing.name,reason:existing.reason,profileCreated:existing.profileCreated,pinConfigured:existing.pinConfigured}));
         }
         if(route.endsWith('/status'))return res.writeHead(404).end();
+        const prime=require('../scripts/prime-profile-name-worker');
+        if(pin&&!prime.validPin(pin))return res.writeHead(422).end();
         if((exclusiveMode&&exclusiveMode!=='prime')||exclusiveRun||modeChanging||worker||familyWorker||
            switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||
            priorityActive()||handoffAt||desktop()!=='DESKTOP_RUNNING'||!storageReady())return res.writeHead(409).end();
@@ -1144,7 +1154,6 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         try{
           const info=await desktopAccess({action:'prime-create',ticket:session.admin,jobTicket:task});
           if(info.error){modeChanging=false;return res.writeHead(info.error).end();}
-          const prime=require('../scripts/prime-profile-name-worker');
           if(!prime.validName(info.name)||typeof info.email!=='string'||typeof info.password!=='string'){
             modeChanging=false;
             return res.writeHead(422).end();
@@ -1152,7 +1161,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           for(const [id,run] of primeStockCreates)if(run.expires<=Date.now())primeStockCreates.delete(id);
           const run={admin:session.admin,state:'signing_in',name:info.name,expires:Date.now()+15*60*1000};
           primeStockCreates.set(task,run);
-          void runPrimeStockCreate(run,info);
+          void runPrimeStockCreate(run,info,pin);
           return res.writeHead(202).end();
         }catch{
           modeChanging=false;
@@ -1162,9 +1171,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if(route==='/prime/profile/create'&&req.method==='POST'){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
         if(exclusiveMode!=='prime'||exclusiveRun||modeChanging||worker||familyWorker||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||priorityActive()||handoffAt||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Amazon Prime · Browser unavailable</h1><p>Open Amazon Prime using Manual login / control first. Finish any current operation.</p><a class="button" href="/">Back</a>');
-        const params=await body(req),name=String(params.get('profileName')||'').trim();
+        const params=await body(req),name=String(params.get('profileName')||'').trim(),pin=params.get('pin')||'';
         const prime=require('../scripts/prime-profile-name-worker');
         if(!prime.validName(name)||params.get('confirmAccount')!=='yes')return html(res,400,'<h1>Amazon Prime · Profile details required</h1><p>Enter a profile name and confirm the currently opened account.</p><a class="button" href="/">Back</a>');
+        if(pin&&!prime.validPin(pin))return html(res,400,'<h1>Amazon Prime · Profile PIN</h1><p>Use a 5-digit PIN.</p><a class="button" href="/">Back</a>');
         if(exclusiveMode!=='prime'||exclusiveRun||modeChanging||worker||familyWorker||switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||priorityActive()||handoffAt||desktop()!=='DESKTOP_RUNNING')return html(res,409,'<h1>Browser busy</h1><p>Finish the current operation first.</p><a href="/#prime-controls">Back to Prime</a>');
         modeChanging=true;
         let browser;
@@ -1175,10 +1185,13 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           if(pages.length!==1)return html(res,409,'<h1>Amazon Prime · Account selection required</h1><p>Open exactly one authorized Prime Video account tab and its profile picker.</p><a class="button" href="'+desktopPath+'">Open browser</a><a href="/">Back</a>');
           const page=pages[0],context=page.context();
           await page.bringToFront();
-          const result=await prime.controller(page,{verifyAccount:async p=>!p.isClosed()&&p===page&&p.context()===context&&prime.isPrimePage(p.url()),report:async event=>console.log('PRIME_PROFILE_STAGE '+event)}).createNamedProfile({name,approved:true});
+          const result=await prime.controller(page,{verifyAccount:async p=>!p.isClosed()&&p===page&&p.context()===context&&prime.isPrimePage(p.url()),report:async event=>console.log('PRIME_PROFILE_STAGE '+event)}).createNamedProfile({name,approved:true,avatar:true,pin});
           const ok=result.outcome==='verified';
-          const instruction=result.reason==='PRIME_ACCOUNT_PIN_REQUIRED'?'Enter your account PIN yourself in the browser, then submit the same profile name again.':result.submitted?'Save result uncertain. Check the profile list before attempting again.':'Open the correct profile screen in the browser before retrying.';
-          return html(res,ok?200:409,'<section class="panel"><h2>Amazon Prime · '+(ok?'Profile created':'Profile needs review')+'</h2><p><strong>'+escapeHtml(name)+'</strong></p><p>'+escapeHtml(ok?'Profile name saved and found in the profile list.':result.reason||'Review required')+'</p>'+(ok?'':'<p>'+escapeHtml(instruction)+'</p>')+'<a class="button" href="'+desktopPath+'">Open browser</a> <a class="button" href="/">Back to dashboard</a></section>');
+          const instruction=result.profileCreated?'The profile is saved. Check its PIN and lock in Prime Video.':
+            result.reason==='PRIME_ACCOUNT_PIN_REQUIRED'?'Enter your account PIN in the browser, then submit the same profile name again.':
+            result.submitted?'Save result uncertain. Check the profile list before attempting again.':'Open the correct profile screen in the browser before retrying.';
+          const detail=ok?'Profile and avatar saved.'+(pin?' Profile PIN and lock are set.':''):result.reason||'Review required';
+          return html(res,ok?200:409,'<section class="panel"><h2>Amazon Prime · '+(ok?'Profile created':'Profile needs review')+'</h2><p><strong>'+escapeHtml(name)+'</strong></p><p>'+escapeHtml(detail)+'</p>'+(ok?'':'<p>'+escapeHtml(instruction)+'</p>')+'<a class="button" href="'+desktopPath+'">Open browser</a> <a class="button" href="/">Back to dashboard</a></section>');
         }catch{console.warn('PRIME_PROFILE_BROWSER_ERROR');return html(res,503,'<h1>Amazon Prime · Browser operation unavailable</h1><p>Check the current profile list before retrying.</p><a href="/">Back</a>');}
         finally{if(browser)await browser.close().catch(()=>{});modeChanging=false;}
       }
@@ -1491,7 +1504,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             '<small class="compact-note">যে Gmail-এ Login করেছেন সেটিই লিখুন। Manager ঠিক থাকলে বদলাবেন না। এরপর <a href="#service-logins">Run selected service</a> চাপুন।</small></div>'+
             '<details class="compact-disclosure"><summary>'+glyph('shield')+'<span><strong>Setup &amp; routing help</strong><small>Verification · Automatic routing</small></span>'+glyph('chevron')+'</summary><div class="disclosure-body"><small>STEP 5 · Worker Ready = নির্বাচিত Gmail যাচাই সফল। Waiting for manager verification = Gmail মিলিয়ে দেখুন। Automatic routing: primary first, then other verified production managers with capacity. Sandbox stays separate. Select a registered manager, open Google Family, verify the login, then resume the queue.</small></div></details>':'<p>Google Family manager configuration is unavailable.</p>')+accountLogin('youtube','Manual login / control')+(familyEnabled?'<form class="account-login-form" method="post" action="/service/login" onsubmit="return confirm(&quot;Clear Google and YouTube logins in this browser? Other service logins and saved orders remain.&quot;)"><input type="hidden" name="service" value="youtube"><input type="hidden" name="fresh" value="yes"><button class="compact-action warning" type="submit">'+glyph('refresh')+' FRESH LOGIN</button></form><small class="compact-note">Clear Google / YouTube login in this browser only. Then sign in with the new Gmail.</small>':'')+'</article>' : '') +
 
-          (session.admin?'<article class="service-card prime-card" id="prime-controls" role="tabpanel" aria-labelledby="account-tab-prime" data-account-pane="prime" hidden><h3>Amazon Prime</h3><p class="compact-note">Production profile creation · use your existing signed-in account. Open Prime, then create the named profile. PIN and avatar settings remain manual.</p>'+accountLogin('prime','Manual login / control')+'<form method="post" action="/prime/profile/create"><label for="prime-profile-name">Profile name</label><input id="prime-profile-name" name="profileName" maxlength="60" required placeholder="Profile name"><label><input type="checkbox" name="confirmAccount" value="yes" required> Confirm the open authorized Prime account</label><button class="account-primary">'+glyph('plus')+' CREATE PROFILE</button></form>'+'</article>':'')+'</div></section>' +
+          (session.admin?'<article class="service-card prime-card" id="prime-controls" role="tabpanel" aria-labelledby="account-tab-prime" data-account-pane="prime" hidden><h3>Amazon Prime</h3><p class="compact-note">Use the open Prime account to create a profile with an avatar and an optional 5-digit PIN.</p>'+accountLogin('prime','Manual login / control')+'<form method="post" action="/prime/profile/create"><label for="prime-profile-name">Profile name</label><input id="prime-profile-name" name="profileName" maxlength="60" required placeholder="Profile name"><label for="prime-profile-pin">Profile PIN (optional)</label><input id="prime-profile-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" autocomplete="off"><label><input type="checkbox" name="confirmAccount" value="yes" required> Confirm the open authorized Prime account</label><button class="account-primary">'+glyph('plus')+' CREATE PROFILE</button></form>'+'</article>':'')+'</div></section>' +
           '<script>'+accountTabsScript+';(()=>{const input=document.getElementById("prime-profile-name");if(!input)return;try{const name=sessionStorage.getItem("eh-prime-profile-draft");sessionStorage.removeItem("eh-prime-profile-draft");if(name){input.value=name;document.getElementById("account-tab-prime")?.click();}}catch{}})();</script>' +
           '<section class="panel capacity-panel"><div class="capacity-heading">'+glyph('cpu')+'<strong>System capacity</strong><small>Live · 3s</small></div><div class="capacity-grid"><div class="capacity-card"><div class="capacity-title">'+glyph('drive')+' Storage</div><div id="chrome-storage" class="big">'+escapeHtml(info.storageView.main)+'</div><div class="meter"><i id="storage-meter" data-tone="'+(info.totalMiB>0&&info.freeMiB<=5?'bad':free<20?'warn':'neutral')+'" style="width:'+free+'%"></i></div><div class="capacity-free"><span id="storage-percent">'+escapeHtml(info.storageView.left)+'</span><span id="storage-remaining">'+escapeHtml(info.storageView.right)+'</span></div></div><div class="capacity-card memory-card"><div class="capacity-title">'+glyph('cpu')+' RAM</div><div id="ram-text" class="big">'+escapeHtml(info.ramView.main)+'</div><div class="meter"><i id="ram-meter" data-tone="'+(info.memory&&info.memory.percent>=95?'bad':info.memory&&info.memory.percent>=80?'warn':'neutral')+'" style="width:'+(info.memory?100-info.memory.percent:0)+'%"></i></div><div class="capacity-free"><span id="ram-percent">'+escapeHtml(info.ramView.left)+'</span><span id="ram-remaining">'+escapeHtml(info.ramView.right)+'</span></div></div></div></section>'+
           (session.admin ? '<section class="panel compact-controls" id="storage-controls">'+heading('drive','Storage &amp; Maintenance','Cache · Browser profiles')+

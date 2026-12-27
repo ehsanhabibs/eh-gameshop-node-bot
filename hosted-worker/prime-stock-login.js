@@ -133,6 +133,7 @@ async function openPrimeStockSession(browser, credentials, {
     let awaitingContinue = false;
     let continued = false;
     let reachedSignIn = false;
+    let openedProfileList = false;
     let screen;
     while (Date.now() < deadline) {
       if (navigationFailed) throw Error('PRIME_SIGN_IN_HTTP_ERROR');
@@ -167,6 +168,17 @@ async function openPrimeStockSession(browser, credentials, {
         await onStatus('signed_in');
         report('PROFILE_PICKER_VERIFIED');
         return { context, page };
+      }
+      const storefront = /^(\/(?:region\/[a-z]+\/)?)(?:storefront)\/?$/.exec(url.pathname);
+      if (passwordSubmitted && primeHosts.has(url.hostname) && storefront && !openedProfileList) {
+        openedProfileList = true;
+        const profiles = new URL(storefront[1] + 'profiles', url.origin);
+        profiles.searchParams.set('step', 'manage');
+        const region = url.searchParams.get('tr');
+        if (/^[a-z]{2}$/i.test(region || '')) profiles.searchParams.set('tr', region);
+        report('OPEN_PROFILE_LIST_FROM_STOREFRONT');
+        await page.goto(profiles.href, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
+        continue;
       }
 
       if (credentialPage || accountFlow.test(url.pathname)) {

@@ -7,6 +7,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o /etc/apt/keyrings/google-chrome.asc \
  && printf '%s\n' 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main' >/etc/apt/sources.list.d/google-chrome.list \
  && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
+ && install -d /etc/opt/chrome/policies/managed \
+ && printf '%s\n' '{"PasswordManagerEnabled":false}' >/etc/opt/chrome/policies/managed/runner-password-manager.json \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -U -u 1234 -m desktop
 WORKDIR /app
