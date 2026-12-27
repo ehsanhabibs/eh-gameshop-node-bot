@@ -6,6 +6,9 @@ const primeHome = 'https://www.primevideo.com/';
 const primeHosts = new Set(['www.primevideo.com', 'primevideo.com']);
 const amazonHosts = new Set(['www.amazon.com', 'www.amazon.co.uk', 'www.amazon.ca', 'www.amazon.de', 'www.amazon.in', 'www.amazon.com.au']);
 const accountFlow = /^\/ap\/(?:signin|cvf|mfa|challenge|verify)(?:\/|$)/;
+const profilesPath = /^\/(?:region\/[a-z]+\/)?profiles\/?$/;
+const regionalPrefix = /^\/region\/[a-z]+(?=\/|$)/;
+const authPath = /(?:^|\/)(?:ap|ax|auth(?:[-_][a-z]+)?|signin|sign-in|oauth2?|callback|verify|challenge|mfa)(?=\/|$)/i;
 const nativeSubmit = 'button:where(:not([type]), [type="submit"]), input[type="submit"]';
 
 function secureUrl(value, base) {
@@ -93,6 +96,7 @@ async function openPrimeStockSession(browser, credentials, {
   try {
     const page = await context.newPage();
     let navigationFailed = false;
+    let primeDocument;
     page.on('response', response => {
       const url = secureUrl(response.url());
       const request = response.request();
@@ -105,6 +109,7 @@ async function openPrimeStockSession(browser, credentials, {
       const service = primeHosts.has(url.hostname) ? 'PRIME_VIDEO' : amazonHosts.has(url.hostname) ? 'AMAZON' : 'OTHER';
       const screen = isSignIn(url) ? 'SIGN_IN' : accountFlow.test(url.pathname) ? 'VERIFICATION' : 'OTHER';
       navigationFailed = response.status() >= 400;
+      if (service === 'PRIME_VIDEO' && response.ok()) primeDocument = { href: url.href, at: Date.now() };
       report(`NAVIGATION ${service} ${screen} ${response.status()}`);
     });
     const home = await page.goto(primeHome, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
@@ -164,21 +169,26 @@ async function openPrimeStockSession(browser, credentials, {
         await onStatus('signing_in');
       }
       const picker = page.getByText(/^who['’]s watching\??$/i, { exact: true }).filter({ visible: true });
-      if (passwordSubmitted && primeHosts.has(url.hostname) && !accountFlow.test(url.pathname) && await picker.count() === 1) {
-        await onStatus('signed_in');
-        report('PROFILE_PICKER_VERIFIED');
-        return { context, page };
-      }
-      const storefront = /^(\/(?:region\/[a-z]+\/)?)(?:storefront)\/?$/.exec(url.pathname);
-      if (passwordSubmitted && primeHosts.has(url.hostname) && storefront && !openedProfileList) {
-        openedProfileList = true;
-        const profiles = new URL(storefront[1] + 'profiles', url.origin);
-        profiles.searchParams.set('step', 'manage');
-        const region = url.searchParams.get('tr');
-        if (/^[a-z]{2}$/i.test(region || '')) profiles.searchParams.set('tr', region);
-        report('OPEN_PROFILE_LIST_FROM_STOREFRONT');
-        await page.goto(profiles.href, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
-        continue;
+      if (passwordSubmitted && primeHosts.has(url.hostname) && !authPath.test(url.pathname)) {
+        const onProfiles = profilesPath.test(url.pathname);
+        const manager = page.getByRole('heading', { name: 'Manage profiles', exact: true }).filter({ visible: true });
+        if (await picker.count() === 1 || (onProfiles && await manager.count() === 1)) {
+          await onStatus('signed_in');
+          report(onProfiles && await manager.count() === 1 ? 'PROFILE_MANAGER_VERIFIED' : 'PROFILE_PICKER_VERIFIED');
+          return { context, page };
+        }
+        if (!onProfiles && !openedProfileList && primeDocument?.href === url.href &&
+            Date.now() - primeDocument.at >= 750 && await page.evaluate(() => document.readyState !== 'loading')) {
+          openedProfileList = true;
+          const prefix = regionalPrefix.exec(url.pathname)?.[0] || '';
+          const profiles = new URL(prefix + '/profiles', url.origin);
+          profiles.searchParams.set('step', 'manage');
+          const territory = url.searchParams.get('tr');
+          if (/^[a-z]{2}$/i.test(territory || '')) profiles.searchParams.set('tr', territory);
+          report(`OPEN_PROFILE_LIST_AFTER_RETURN ${prefix ? 'REGIONAL' : 'DEFAULT'}`);
+          await page.goto(profiles.href, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
+          continue;
+        }
       }
 
       if (credentialPage || accountFlow.test(url.pathname)) {
@@ -196,6 +206,7 @@ async function openPrimeStockSession(browser, credentials, {
           reachedSignIn = true;
           const id = await oneVisible(page.locator('#ap_email, #ap_email_login'));
           const secret = await oneVisible(page.locator('#ap_password'));
+          if (openedProfileList && (id || secret)) throw Error('PRIME_SESSION_NOT_ESTABLISHED');
           const currentScreen = secret ? (id ? 'EMAIL_AND_PASSWORD' : 'PASSWORD') : id ? 'EMAIL' : 'NO_RECOGNIZED_FIELDS';
           if (currentScreen !== screen) {
             screen = currentScreen;
