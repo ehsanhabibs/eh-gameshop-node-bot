@@ -1110,3 +1110,103 @@ test('Prime Stock worker grants are one-use and commit only verified changes', a
     else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE = oldBridge;
   }
 });
+
+test('Prime batches reserve every named profile, save only the final results and refresh Telegram once', async () => {
+  const oldToken = process.env.CRUNCHYROLL_WORKER_TOKEN;
+  const oldBridge = process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+  const bridge = 'test-only-runner-bridge'.repeat(3);
+  process.env.CRUNCHYROLL_WORKER_TOKEN = 'test-only-worker-token'.repeat(3);
+  process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE = bridge;
+  try {
+    const primary = {id:'prime-main',profile:'Main',primary:true,active:true,pin:'13579'};
+    const names = ['Aster','Kai','Mira Sun','Rai','Wren'];
+    const freshNames = ['Pine','Rook','Sora','River','Sana'];
+    const pins = ['02341','02342','02343','02344','02345'];
+    const prime = {id:'STK-0440',product:'Amazon Prime',email:'prime@example.test',password:'stock-secret',
+      profiles:[primary,...names.map((profile,i) => ({id:'prime-'+i,profile,status:'Available',active:true,pin:''}))]};
+    const current = stock();
+    const routes = new Map(), commands = new Map(), refreshed = [], notified = [];
+    const data = {};
+    let saves = 0;
+    let failSave = false;
+    mount({
+      bot:{command:(name,fn)=>commands.set(name,fn),action(){},telegram:{sendMessage:async (...args)=>notified.push(args)}},
+      app:{post:(path,...handlers)=>routes.set(path,handlers)}, stockBecameAvailable:async()=>{},
+      data,save:async()=>{saves++; if(failSave) throw Error('fixture write failure');},stocks:[current,prime],
+      requireAdmin:async()=>true,syncStock:async row=>refreshed.push(row.id),flow:new Map(),
+    });
+    const [access]=routes.get('/api/cr-worker/desktop-access');
+    const [worker]=routes.get('/api/cr-worker/prime-stock');
+    const call=async (handler,body,secret=bridge)=>{
+      const out={};
+      const res={set(){},json(value){out.body=value;return res;},sendStatus(code){out.code=code;return res;}};
+      await handler({body,get:()=>secret},res);
+      return out;
+    };
+    const command=async (action,rows)=>{
+      let reply;
+      await commands.get('primelive')({from:{id:1},chat:{id:1,type:'private'},message:{text:'/primelive STK-0440 '+action+'\n'+rows.join('\n')},
+        reply:async (...args)=>{reply=args;}});
+      return reply;
+    };
+    const start=async (action,rows,values)=>{
+      const [, options]=await command(action,rows);
+      const url=new URL(options.reply_markup.inline_keyboard[0][0].url);
+      const [ticket,jobTicket]=url.hash.slice(1).split('&');
+      const {body:session}=await call(access,{action:'open',ticket,stockId:current.id});
+      const request={action:'info',jobTicket,ticket:session.admin};
+      assert.deepEqual((await call(worker,request)).body,{stockId:prime.id,names:rows,action});
+      request.action='start';
+      assert.equal((await call(worker,{...request,pins:[]})).code,422);
+      const result=(await call(worker,{...request,pins:values})).body;
+      assert.deepEqual(result.names,rows);
+      return {action:'finish',jobTicket,results:values.map((pin,index)=>({index,outcome:'verified',mutationPossible:true,pin}))};
+    };
+
+    assert.match((await command('remove',['Main','Kai']))[0],/সুরক্ষিত/);
+    assert.match((await command('pin',['Aster','aster']))[0],/আলাদা/);
+    const set=await start('pin',names,pins);
+    assert.equal(saves,1);
+    assert.equal(prime.profiles.slice(1).filter(p=>p.reservedForItemId).length,5);
+    assert.ok(prime.profiles.slice(1).every(p=>!p.pin));
+    assert.deepEqual(refreshed,[]);
+    assert.deepEqual((await call(worker,set)).body,{state:'done',reason:'',completed:5,total:5});
+    assert.deepEqual(prime.profiles.slice(1).map(p=>p.pin),pins);
+    assert.equal(saves,2);
+    assert.equal(refreshed.length,1);
+
+    const unpin=await start('unpin',names,names.map(()=>''));
+    await call(worker,unpin);
+    assert.ok(prime.profiles.slice(1).every(p=>!p.pin));
+    assert.equal(refreshed.length,2);
+
+    const remove=await start('remove',names,names.map(()=>''));
+    await call(worker,remove);
+    assert.deepEqual(prime.profiles.filter(p=>p.active!==false),[primary]);
+    assert.equal(refreshed.length,3);
+
+    const add=await start('add',freshNames,pins);
+    failSave=true;
+    assert.equal((await call(worker,add)).code,503);
+    assert.deepEqual(prime.profiles.filter(p=>p.active!==false),[primary]);
+    failSave=false;
+    await call(worker,add);
+    await call(worker,add);
+    assert.deepEqual(prime.profiles.filter(p=>p.active!==false).slice(1).map(p=>[p.profile,p.pin]),freshNames.map((n,i)=>[n,pins[i]]));
+    assert.equal(refreshed.length,4);
+    assert.equal(notified.length,4);
+
+    const partial=await start('remove',freshNames,freshNames.map(()=>''));
+    partial.results=[partial.results[0],{index:1,outcome:'review',mutationPossible:true,reason:'PRIME_PROFILE_REMOVAL_NOT_VERIFIED',pin:''}];
+    assert.deepEqual((await call(worker,partial)).body,{state:'review',reason:'',completed:1,total:5});
+    assert.deepEqual(prime.profiles.filter(p=>p.active!==false).map(p=>p.profile),['Main',...freshNames.slice(1)]);
+    assert.deepEqual(prime.profiles.filter(p=>p.reservedForItemId).map(p=>p.profile),['Rook']);
+    assert.match(notified.at(-1)[1],/5 সম্পন্ন|1\/5 সম্পন্ন/);
+    assert.doesNotMatch(JSON.stringify(data.primeProfileJobs),/stock-secret|02341|02342/);
+  } finally {
+    if (oldToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
+    else process.env.CRUNCHYROLL_WORKER_TOKEN=oldToken;
+    if (oldBridge === undefined) delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+    else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=oldBridge;
+  }
+});
