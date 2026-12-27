@@ -41,3 +41,15 @@ test('private admin only, followup context and ordinary flows preserved',async()
  flow=true;await call('Nova 0427');assert.equal(next,3);flow=false;
  await call('/aiexit');await call('এর কয়টা আছে?');assert.equal(next,4);
 });
+
+test('Banglish status is read-only, not a mutation',()=>{
+ assert.deepEqual(query('stock 9 er update deo'),{kind:'stock',id:'STK-0009',intent:'summary'});
+ assert.deepEqual(query('stock 14 er obostha ki'),{kind:'stock',id:'STK-0014',intent:'summary'});
+ assert.equal(query('stock 9 update password').kind,'blocked');
+ assert.equal(query('stock 9 er update deo delete').kind,'blocked');
+});
+test('Gemini diagnostics report HTTP failures without exposing key',async()=>{
+ const c=geminiClassifier({env:{EH_AI_GEMINI_ENABLED:'true',EH_AI_GEMINI_FREE_KEY:'secret'},fetcher:async()=>({ok:false,status:429})});
+ assert.equal(await c('inventory report'),null);
+ assert.deepEqual(c.status(),{enabled:true,configured:true,used:1,lastStatus:'HTTP 429'});
+});
