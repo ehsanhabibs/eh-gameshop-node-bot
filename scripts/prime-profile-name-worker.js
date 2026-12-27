@@ -247,6 +247,27 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return temporaryPin;
  }
 
+ async function visiblePinClickPoint(button) {
+   await button.scrollIntoViewIfNeeded({timeout:1500});
+   return button.evaluate(element => {
+     if (element.closest(':disabled,[aria-disabled="true"],[aria-hidden="true"],[inert]')) return {reason:'DISABLED'};
+     const modal = [...document.querySelectorAll('dialog[open],[aria-modal="true"],[role="dialog"],[role="alertdialog"]')]
+       .find(node => !node.contains(element) && !node.closest('[aria-hidden="true"],[inert]') &&
+         node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
+     if (modal) return {reason:'MODAL'};
+     const rect = element.getBoundingClientRect();
+     const fractions = [0.2,0.8,0.5];
+     for (const across of fractions) for (const down of fractions) {
+       const x = rect.left + rect.width * across;
+       const y = rect.top + rect.height * down;
+       if (element.contains(document.elementFromPoint(x,y))) {
+         return {position:{x:x-rect.left-element.clientLeft,y:y-rect.top-element.clientTop}};
+       }
+     }
+     return {reason:'COVERED'};
+   });
+ }
+
  async function openPinForm(name, {existing, title, create, update}) {
    const prompt = title.or(profileGate(name)).or(gate());
    if (await prompt.count()) return;
@@ -260,13 +281,28 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      await guard();
      await report('profile_pin_form_opening '+(alreadySet ? 'UPDATE' : 'CREATE'));
      openingStep = 'CLICK';
-     if (await button.isEnabled()) {
-       await button.click({timeout:5000});
-       openingStep = 'DIALOG';
-       await prompt.first().waitFor({timeout:8000});
-       return;
+     let clickOptions = {};
+     try {
+       await button.click({trial:true,timeout:4000});
+     } catch (error) {
+       if (error?.name !== 'TimeoutError') throw error;
+       if (await prompt.count()) return;
+       await guard();
+       const recovery = await visiblePinClickPoint(button);
+       if (!recovery.position) {
+         openingStep = recovery.reason;
+         throw error;
+       }
+       clickOptions = {position:recovery.position};
+       await button.click({...clickOptions,trial:true,timeout:2500});
+       await report('profile_pin_click_recovery VISIBLE_POINT');
      }
-     openingStep = 'DISABLED';
+     if (await prompt.count()) return;
+     await guard();
+     await button.click({...clickOptions,timeout:5000});
+     openingStep = 'DIALOG';
+     await prompt.first().waitFor({timeout:8000});
+     return;
    } catch (error) {
      if (error?.name !== 'TimeoutError') throw error;
    }

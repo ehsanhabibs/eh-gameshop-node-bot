@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [], storefront = false, pencilButton = false, wrongEditor = false, pinCreateNeedsHelp = false, pinUpdateNeedsHelp = false, pinAlreadySaved = false, puzzle, omitLockBadge = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [], storefront = false, pencilButton = false, wrongEditor = false, pinCreateNeedsHelp = false, pinUpdateNeedsHelp = false, pinUpdateObstruction = '', pinAlreadySaved = false, puzzle, omitLockBadge = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -123,6 +123,15 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
             if (step === 'pinandlocks' && savedPin) html = pinUpdateNeedsHelp
               ? pinSettings.replace('<button>Update</button>', '<button disabled>Update</button>') +
                 `<a href="${path}update-pin">Open PIN form manually</a>` : pinSettings;
+            if (step === 'pinandlocks' && savedPin && pinUpdateObstruction) {
+              const action = `<button id="update-pin" style="width:180px;height:52px" ${pinUpdateObstruction==='delayed'?'disabled':''} onclick="location.href='${path}update-pin'">Update</button>`;
+              const overlay = pinUpdateObstruction === 'delayed'
+                ? '<script>setTimeout(()=>document.getElementById("update-pin").disabled=false,700)</script>'
+                : '<div '+(pinUpdateObstruction==='modal'?'role="dialog" aria-modal="true"':'')+
+                  ' style="position:absolute;left:64px;top:0;width:52px;height:52px;background:gray">Notice</div>';
+              html = pinSettings.replace('<button>Update</button>',
+                '<div style="position:relative;width:180px;height:52px">'+action+overlay+'</div>');
+            }
             if (step === 'create-pin' || step === 'update-pin') html = `<h1>Profile PIN and locks</h1><form method="post" action="/region/eu/profiles?step=pin-saved">
               <h2>${step==='create-pin'?'Create':'Update'} ${name} profile PIN</h2><label>5-digit PIN <input type="password" name="pin"></label><button>Submit</button></form>`;
             if (step === 'pin-saved') {
@@ -454,5 +463,42 @@ test('does not fill or send the password if the form targets a different origin'
   try {
     await assert.rejects(openPrimeStockSession(wrapped, credentials), /PRIME_SIGN_IN_FORM_UNSAFE/);
     assert.deepEqual(submitted, [{ email: credentials.email }]);
+  } finally { await browser.close(); }
+});
+
+
+test('Prime updates a PIN automatically when the real button has an exposed edge or becomes enabled', { skip:!executablePath }, async () => {
+  for (const pinUpdateObstruction of ['center','delayed']) {
+    const {browser,wrapped,profileActions}=await fixture({recorded:true,existingProfile:'Recorded demo',
+      pinAlreadySaved:true,pinUpdateObstruction});
+    try {
+      const session=await openPrimeStockSession(wrapped,credentials,{signInTimeoutMs:8000});
+      const stages=[];
+      const worker=controller(session.page,{
+        verifyAccount:async candidate=>candidate===session.page,
+        report:async event=>stages.push(event),
+        onPinFormHelp:async()=>assert.fail('An actionable control should recover automatically.'),
+      });
+      assert.deepEqual(await worker.updateNamedProfile({action:'pin',name:'Recorded demo',pin:'02468'}),
+        {outcome:'verified',name:'Recorded demo'});
+      assert.equal(stages.includes('profile_pin_click_recovery VISIBLE_POINT'),pinUpdateObstruction==='center');
+      assert.ok(stages.includes('profile_pin_saved'));
+      assert.equal(profileActions.filter(step=>step==='pin-saved').length,1);
+    } finally { await browser.close(); }
+  }
+});
+
+test('Prime does not activate the PIN control behind an active modal', { skip:!executablePath }, async () => {
+  const {browser,wrapped,profileActions}=await fixture({recorded:true,existingProfile:'Recorded demo',
+    pinAlreadySaved:true,pinUpdateObstruction:'modal'});
+  try {
+    const session=await openPrimeStockSession(wrapped,credentials,{signInTimeoutMs:8000});
+    const stages=[];
+    const worker=controller(session.page,{
+      verifyAccount:async candidate=>candidate===session.page,report:async event=>stages.push(event),
+    });
+    await assert.rejects(worker.updateNamedProfile({action:'pin',name:'Recorded demo',pin:'02468'}),/PRIME_PIN_FORM_NOT_OPENED/);
+    assert.ok(stages.includes('profile_pin_open_unconfirmed MODAL'));
+    assert.ok(!profileActions.includes('update-pin') && !profileActions.includes('pin-saved'));
   } finally { await browser.close(); }
 });
