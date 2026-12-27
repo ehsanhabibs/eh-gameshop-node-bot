@@ -18,7 +18,10 @@ test('Prime creation uses known Account PINs and resets only after rejection', {
   const browser = await chromium.launch({executablePath,args:['--no-sandbox']});
   t.after(() => browser.close());
 
-  async function create({livePin, configuredPin=defaultPin, retry=true, rejectNotice=true, failCheckpoint=false, names=['Nova']}) {
+  async function create({
+    livePin, length=5, configuredPin=length === 4 ? '2468' : defaultPin,
+    retry=true, rejectNotice=true, failCheckpoint=false, unknownLength=false, names=['Nova'],
+  }) {
     const context = await browser.newContext();
     try {
       const page = await context.newPage();
@@ -26,9 +29,11 @@ test('Prime creation uses known Account PINs and resets only after rejection', {
       const redirect = (route,location) => route.fulfill({
         contentType:'text/html; charset=utf-8',body:'<script>location.replace('+JSON.stringify(location)+')</script>',
       });
+      const savedPin = length === 4 ? '1357' : stockPin;
+      const constraint = unknownLength ? '' : ' maxlength="'+length+'"';
       const gate = rejected => '<form method="post" action="/authorize"><h1>Enter Account PIN</h1>' +
         (rejected && rejectNotice ? '<p role="alert">That PIN doesn’t match your account. Please try again.</p>' : '') +
-        '<input type="password" maxlength="5" name="pin" oninput="this.form.querySelector(\'[role=alert]\')?.remove()">' +
+        '<input type="password"'+constraint+' name="pin" oninput="this.form.querySelector(\'[role=alert]\')?.remove()">' +
         '<button>Submit</button><a href="/forgot">Forgot PIN?</a></form>';
       await context.route('**/*',async route => {
         const request = route.request(), url = new URL(request.url());
@@ -58,7 +63,8 @@ test('Prime creation uses known Account PINs and resets only after rejection', {
               break;
             case '/confirm-reset': return redirect(route,amazon+'/ap/signin');
             case '/new-account-pin':
-              body = '<form method="post" action="/save-account-pin"><h1>Create Account PIN</h1><label>5-digit PIN <input type="password" maxlength="5" name="pin"></label><button>Submit</button></form>';
+              body = '<form method="post" action="/save-account-pin"><h1>Create Account PIN</h1><label>'+
+                length+'-digit PIN <input type="password"'+constraint+' name="pin"></label><button>Submit</button></form>';
               break;
             case '/save-account-pin':
               livePin = form.get('pin');
@@ -77,7 +83,7 @@ test('Prime creation uses known Account PINs and resets only after rejection', {
       });
       await page.goto(prime+list);
       const accountPinPolicy = {
-        defaultPin:configuredPin,stockPin,
+        defaultPins:{4:'2468',5:defaultPin,[length]:configuredPin},stockPin:savedPin,
         onReset:retry ? async pin => {
           assert.equal(pin,configuredPin);
           events.push('stock-synced-account-pin');
@@ -121,6 +127,19 @@ test('Prime creation uses known Account PINs and resets only after rejection', {
     const result = await create({livePin:'97531',configuredPin:'2468'});
     assert.equal(result.outcomes[0].reason,'PRIME_DEFAULT_ACCOUNT_PIN_LENGTH_MISMATCH');
     assert.deepEqual(result.events,[['attempt',stockPin]]);
+  });
+  await t.test('uses the four-digit default for a regional lock and reset form', async () => {
+    const result = await create({livePin:'9753',length:4});
+    assert.deepEqual(result.profiles,['Nova']);
+    assert.deepEqual(result.events,[
+      ['attempt','2468'],['attempt','1357'],'forgot','owner-reauthenticated',
+      'prime-saved-account-pin','stock-synced-account-pin',['attempt','2468'],
+    ]);
+  });
+  await t.test('does not guess if Prime supplies no PIN length', async () => {
+    const result = await create({livePin:defaultPin,unknownLength:true});
+    assert.equal(result.outcomes[0].reason,'PRIME_ACCOUNT_PIN_LENGTH_UNDETECTED');
+    assert.deepEqual(result.events,[]);
   });
   await t.test('missing explicit rejection does not trigger a retry or reset', async () => {
     const result = await create({livePin:'97531',rejectNotice:false});

@@ -103,15 +103,20 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    const dialog = pinDialog(title);
    const fields = pinFields(title);
    const count = await fields.count();
-   const description = (await dialog.innerText()).toLowerCase();
-   const lengths = new Set(Array.from(description.matchAll(/\b([45])[-\s]+(?:digit|number)/g), match => Number(match[1])));
+   const description = await dialog.innerText();
+   const lengths = new Set(Array.from(description.matchAll(/\b([45])[-\s]+(?:digit|number)/gi), match => Number(match[1])));
    if (count === 1) {
      const max = Number(await fields.getAttribute('maxlength'));
-     if (max === 4 || max === 5) lengths.add(max);
+     const min = Number(await fields.getAttribute('minlength'));
+     if (min > max && max > 0) throw Error('PRIME_ACCOUNT_PIN_FORM_UNEXPECTED');
+     if (max === 4 || (max === 5 && min !== 4)) lengths.add(max);
+     const hint = [await fields.getAttribute('placeholder'),await fields.getAttribute('aria-label')].join(' ');
+     for (const match of hint.matchAll(/\b([45])[-\s]+(?:digit|number)/gi)) lengths.add(Number(match[1]));
    } else if (count === 4 || count === 5) lengths.add(count);
    else throw Error('PRIME_ACCOUNT_PIN_FORM_UNEXPECTED');
    if (lengths.size > 1) throw Error('PRIME_ACCOUNT_PIN_FORM_UNEXPECTED');
-   return [...lengths][0] || 5;
+   if (!lengths.size) throw Error('PRIME_ACCOUNT_PIN_LENGTH_UNDETECTED');
+   return [...lengths][0];
  }
 
  async function enterPin(title, pin, {length=5,beforeSubmit}={}) {
@@ -199,7 +204,8 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
 
  async function authorizeCreationAccountPin(title, readback) {
    const length = await accountPinLength(title);
-   const {accepted,defaultPin,stockPin,onReset} = accountPinPolicy;
+   const {accepted,defaultPins,stockPin,onReset} = accountPinPolicy;
+   const defaultPin = defaultPins?.[length];
    const fits = pin => typeof pin === 'string' && /^\d+$/.test(pin) && pin.length === length;
    // A successful candidate is shared across the batch so each profile need not retry the same rejected PIN.
    const first = fits(accountPin) ? accountPin : defaultPin;

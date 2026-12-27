@@ -984,7 +984,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         verifyAccount: async candidate => candidate === page && candidate.context() === context && !candidate.isClosed(),
         accountPin, onStatus,
         accountPinPolicy: credentials.action === 'add' ? {
-          defaultPin: (process.env.PRIME_DEFAULT_ACCOUNT_PIN || '').trim(),
+          defaultPins: {
+            4: (process.env.PRIME_DEFAULT_ACCOUNT_PIN || '').trim(),
+            5: (process.env.PRIME_DEFAULT_ACCOUNT_PIN_FIVE_DIGIT || '').trim(),
+          },
           stockPin: credentials.storedAccountPin,
           onReset: credentials.accountPinResetSupported ? async newPin => {
             for (let attempt = 0; attempt < 3; attempt++) {
