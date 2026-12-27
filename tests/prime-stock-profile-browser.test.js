@@ -10,7 +10,7 @@ const prime = 'https://www.primevideo.com';
 const amazon = 'https://www.amazon.es';
 const credentials = { email: 'stock@example.test', password: 'fixture-password' };
 
-async function profileFixture({ locked = true, hasPin = true, useAccount = true, removal = 'normal', pinGateAt = 'editor', emailFirst = false, temporaryReset = false } = {}, fn) {
+async function profileFixture({ locked = true, hasPin = true, useAccount = true, removal = 'normal', pinGateAt = 'editor', emailFirst = false, temporaryReset = false, duplicate = false } = {}, fn) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   try {
@@ -52,7 +52,10 @@ async function profileFixture({ locked = true, hasPin = true, useAccount = true,
       if (url.origin === prime) switch (url.pathname) {
         case '/':
         case '/profiles': html = picker(); break;
-        case '/manage': html = '<h1>Manage profiles</h1><article><span>My Love</span> <a aria-label="Edit My Love" href="/editor">Edit</a></article>'; break;
+        case '/manage':
+          html = '<h1>Manage profiles</h1><article><span>My Love</span> <a aria-label="Edit My Love" href="/editor">Edit</a></article>' +
+            (duplicate ? '<article><span>my love</span> <a aria-label="Edit my love" href="/editor">Edit</a></article>' : '');
+          break;
         case '/editor': html = authorized || pinGateAt !== 'editor' ? editor : localGate(); break;
         case '/enter-account': html = dialog('Enter Account PIN','account-gate','<a href="/editor">Use Profile PIN</a>'); break;
         case '/account-gate':
@@ -209,7 +212,7 @@ test('Prime unpin completes the official Forgot PIN recovery at settings or Save
     await profileFixture({pinGateAt,emailFirst:true,temporaryReset:true},async (page,writes,state) => {
       const stages=[];
       await page.goto(prime+'/profiles?step=manage&tr=us');
-      const result=await runPrimeProfileAction(page,{...credentials,action:'unpin'},{name:'My Love',pin:'',profilePin:''},
+      const result=await runPrimeProfileAction(page,{...credentials,action:'unpin'},{name:'my LOVE',pin:'',profilePin:''},
         {verifyAccount:async()=>true,report:stage=>stages.push(stage),onStatus:async()=>{}});
       assert.equal(result.outcome,'verified',JSON.stringify({pinGateAt,reason:result.reason,stages}));
       assert.equal(result.pin,'');
@@ -224,11 +227,24 @@ test('Prime live-only removal recovers a forgotten profile PIN before opening th
   const { runPrimeProfileAction } = require('../hosted-worker/prime-stock-batch');
   await profileFixture({temporaryReset:true},async (page,writes,state) => {
     await page.goto(prime+'/profiles?step=manage&tr=us');
-    const result=await runPrimeProfileAction(page,{...credentials,action:'remove-live'},{name:'My Love',pin:'',profilePin:''},
+    const result=await runPrimeProfileAction(page,{...credentials,action:'remove-live'},{name:'my LOVE',pin:'',profilePin:''},
       {verifyAccount:async()=>true,report(){},onStatus:async()=>{}});
     assert.equal(result.outcome,'verified',result.reason);
     assert.equal(result.pin,'');
     assert.deepEqual(writes,['reset','reauthenticate','save-pin','remove']);
     assert.equal(state().exists,false);
+  });
+});
+
+
+test('Prime case-insensitive lookup rejects partial names and duplicate case variants', { skip:!executablePath }, async () => {
+  await profileFixture({locked:false,duplicate:true},async (page,writes,state) => {
+    const worker = controller(page,{verifyAccount:async()=>true});
+    for (const name of ['MY LOVE','My']) {
+      await page.goto(prime);
+      await assert.rejects(worker.updateNamedProfile({name,action:'remove'}),/PRIME_PIN_PROFILE_NOT_UNIQUE/);
+      assert.deepEqual(writes,[]);
+      assert.equal(state().exists,true);
+    }
   });
 });

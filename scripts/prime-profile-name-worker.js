@@ -36,12 +36,14 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  const guard=async()=>{if(!isPrimePage(page.url()))throw Error('PRIME_UNEXPECTED_ORIGIN');if(await verifyAccount(page)!==true)throw Error('PRIME_ACCOUNT_NOT_VERIFIED');};
  const awaitAny=async(ls)=>Promise.any(ls.map(l=>l.first().waitFor({state:'visible',timeout:15000})));
  const gate=()=>text('Enter Account PIN');
- const profileGate=name=>visible(page.getByText(new RegExp('^Enter '+name.replace(/[.*+?^$${}()|[\]\\]/g,'\\$&')+' Profile PIN$','i')));
+ const exactName = value => new RegExp('^'+value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$','iu');
+ const profileLabel = name => text(exactName(name));
+ const profileGate = name => text(exactName('Enter '+name+' Profile PIN'));
  const chooser=()=>text('Choose a profile type');
  const newProfile=()=>text('New profile');
  const picker=()=>text("Who's watching?");
  const manage=()=>text('Manage profiles');
- const checkName=async name=>await text(name).count();
+ const checkName=async name=>await profileLabel(name).count();
  const saved=()=>visible(page.getByText(/^(?:(?:profile|pin|profile pin|settings|profile settings|changes)\s+)?successfully saved[.!]?$|^(?:your )?changes (?:have been |were )?saved(?: successfully)?[.!]?$/i));
  const avatarImage='img, [role="img"], [style*="background-image"]';
  const avatarButton=`button:has(${avatarImage}), a:has(${avatarImage}), [role="button"]:has(${avatarImage}), [role="radio"]:has(${avatarImage}), input[type="image"]`;
@@ -136,7 +138,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
          throw Error('PRIME_PROFILE_FORGOT_PIN_UNAVAILABLE');
        });
        await forgot.click({ timeout: 6000 });
-       const reset = text('Reset '+name+' Profile PIN');
+       const reset = text(exactName('Reset '+name+' Profile PIN'));
        await reset.waitFor({ timeout: 8000 });
        const confirm = reset.locator('xpath=ancestor::*[.//*[normalize-space(text())="Submit"] and .//*[normalize-space(text())="Cancel"]][1]');
        await guard();
@@ -144,7 +146,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
        await report('profile_forgot_pin_submitting');
        await onMutation();
        await (await control('Submit', confirm)).click({ timeout: 8000 });
-       const create = text('Create '+name+' profile PIN');
+       const create = text(exactName('Create '+name+' profile PIN'));
        await reauthenticate(page, create);
        await create.waitFor({ timeout: 12000 });
        await guard();
@@ -171,14 +173,14 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      await manage().waitFor({timeout:8000});
    }
    await guard();
-   const label=text(name);
+   const label=profileLabel(name);
    if(await label.count()!==1)throw Error('PRIME_PIN_PROFILE_NOT_UNIQUE');
    const card=label.locator('xpath=ancestor-or-self::*[not(self::body or self::html or self::main) and (self::a[contains(@href,"step=editing")] or .//a[contains(@href,"step=editing")])][1]');
    const pencil=visible(card.locator('xpath=self::a[contains(@href,"step=editing")] | .//a[contains(@href,"step=editing")]'));
-   const explicit=role(`Edit ${name}`).or(role(`Edit ${name}`,'link'));
+   const explicit=role(exactName('Edit '+name)).or(role(exactName('Edit '+name),'link'));
    const iconCard=label.locator(`xpath=ancestor-or-self::*[not(self::body or self::html or self::main) and (self::*[${profileEditIcon}] or .//*[${profileEditIcon}])][1]`);
    const icon=visible(iconCard.locator(`xpath=self::*[${profileEditIcon}] | .//*[${profileEditIcon}]`));
-   const tile=role(name).or(role(name,'link'));
+   const tile=role(exactName(name)).or(role(exactName(name),'link'));
    let target;
    for(const option of [pencil,explicit,icon,tile]){
      if(await option.count()===1){target=option;break;}
@@ -241,15 +243,15 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
 
  async function completeTemporaryPinReset(name) {
    const temporaryPin = String(randomInt(100000)).padStart(5,'0');
-   await submitProfilePin(text('Create '+name+' profile PIN'),temporaryPin);
+   await submitProfilePin(text(exactName('Create '+name+' profile PIN')),temporaryPin);
    return temporaryPin;
  }
 
  async function setNewProfilePin(name,pin,{ existing = false } = {}){
    const options = { allowReset: existing };
    const reset = await openProfilePinSettings(name, options);
-   const createTitle = text('Create '+name+' profile PIN');
-   const updateTitle = text('Update '+name+' profile PIN').or(text('Change '+name+' profile PIN'));
+   const createTitle = text(exactName('Create '+name+' profile PIN'));
+   const updateTitle = text(exactName('Update '+name+' profile PIN')).or(text(exactName('Change '+name+' profile PIN')));
    const title = createTitle.or(updateTitle);
    const update = profilePinControl('Update');
    const create = profilePinControl('Create');
@@ -343,7 +345,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    if (await picker().count() || await manage().count()) {
      await guard();
      if (await checkName(name) !== 1) throw Error('PRIME_PROFILE_LOCK_NOT_VERIFIED');
-     const hasLockBadge = await text(name).evaluate(label => {
+     const hasLockBadge = await profileLabel(name).evaluate(label => {
        const tile = label.closest('li,article,[role="listitem"],[data-profile-id],[data-testid*="profile-card"],button,a');
        return Boolean(tile?.querySelector('[aria-label="Profile locked" i],[aria-label="Locked" i],[title="Profile locked" i],[title="Locked" i],[data-testid="profile-lock-icon"],img[alt="Locked" i]'));
      });

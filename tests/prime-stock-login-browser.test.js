@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [], pencilButton = false, wrongEditor = false, pinCreateNeedsHelp = false, pinAlreadySaved = false, puzzle, omitLockBadge = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [], storefront = false, pencilButton = false, wrongEditor = false, pinCreateNeedsHelp = false, pinAlreadySaved = false, puzzle, omitLockBadge = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -36,6 +36,7 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
             if (failure) return route.fulfill({ ...failure, body: 'Temporarily unavailable' });
             html = url.searchParams.has('tr') ? '<h1>Prime Video homepage</h1>' : '<a href="/auth-redirect">Sign In</a>';
           }
+          if (url.origin === prime && url.pathname === '/storefront' && storefront) html = '<a href="/auth-redirect">Sign In</a>';
           if (url.origin === prime && url.pathname === '/auth-redirect') {
             html = `<script>location.href='${amazon}/ap/signin?step=${shopping ? 'shopping' : 'email'}'</script>`;
           }
@@ -163,13 +164,25 @@ test('retries a transient Prime homepage failure before submitting credentials',
   } finally { await f.browser.close(); }
 });
 
+test('uses the official Prime storefront when the homepage is persistently unavailable', { skip:!executablePath }, async () => {
+  const f = await fixture({homeFailures:Array(3).fill({status:503}),storefront:true});
+  try {
+    const stages = [];
+    const session = await openPrimeStockSession(f.wrapped,credentials,{report:stage=>stages.push(stage)});
+    assert.equal(new URL(session.page.url()).pathname,'/profiles');
+    assert.equal(f.homeRequests,3);
+    assert.ok(stages.includes('HOME_STOREFRONT_FALLBACK 503'));
+    assert.deepEqual(f.submitted,[{email:credentials.email},{password:credentials.password}]);
+  } finally { await f.browser.close(); }
+});
+
 test('bounds homepage retries and stops if Prime requests a longer Retry-After', { skip: !executablePath }, async () => {
-  for (const { homeFailures, requests } of [
+  for (const { homeFailures, requests, storefront } of [
     { homeFailures: Array(4).fill({ status: 503 }), requests: 3 },
-    { homeFailures: [{ status: 503, headers: { 'retry-after': '120' } }], requests: 1 },
-    { homeFailures: [{ status: 429 }], requests: 1 },
+    { homeFailures: [{ status: 503, headers: { 'retry-after': '120' } }], requests: 1, storefront:true },
+    { homeFailures: [{ status: 429 }], requests: 1, storefront:true },
   ]) {
-    const f = await fixture({ homeFailures });
+    const f = await fixture({ homeFailures, storefront });
     try {
       await assert.rejects(openPrimeStockSession(f.wrapped, credentials), /PRIME_HOME_HTTP_ERROR/);
       assert.equal(f.homeRequests, requests);

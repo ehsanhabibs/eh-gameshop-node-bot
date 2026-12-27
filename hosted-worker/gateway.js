@@ -958,7 +958,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
   }
 
   async function runPrimeStock(run, credentials, pin, pins, accountPin, task) {
-    let browser, context;
+    let browser, context, desktopContext;
+    const { showPrimeStockResult } = require('./prime-stock-desktop-result');
     const { runPrimeProfileAction, runPrimeProfileBatch, failureCode } = require('./prime-stock-batch');
     const batch = Array.isArray(credentials.names);
     let result = batch ? { results:[], reason:'' } : { outcome:'review', mutationPossible:false, reason:'' };
@@ -974,6 +975,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     try {
       const { openPrimeStockSession } = require('./prime-stock-login');
       browser = await require('playwright').chromium.connectOverCDP('http://127.0.0.1:'+chromeDebugPort,{timeout:10000});
+      desktopContext = browser.contexts()[0];
       const opened = await openPrimeStockSession(browser, credentials, { report, onStatus });
       context = opened.context;
       const page = opened.page;
@@ -992,27 +994,35 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         : await runPrimeProfileAction(page, credentials, {name:credentials.name, pin, profilePin:credentials.profilePin}, options);
     } catch (error) {
       result.reason = failureCode(error);
-    } finally {
+    }
+    run.state = 'stock_sync';
+    try {
+      const statusPage = desktopContext
+        ? await showPrimeStockResult(desktopContext,run).catch(() => null) : null;
       if (context) await context.close().catch(() => {});
+      if (statusPage) await statusPage.bringToFront().catch(() => {});
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const saved = await primeStockAccess({ action: 'finish', jobTicket: task, ...result }).catch(() => ({ error: 503 }));
+        if (!saved.error) {
+          run.state = saved.state;
+          run.reason = saved.reason;
+          run.completed = saved.completed;
+          console.log('PRIME_STOCK_RESULT '+credentials.action+' '+run.state+(run.reason ? ' '+run.reason : ''));
+          return;
+        }
+        if (saved.error < 500 && saved.error !== 429) break;
+        if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+      }
+      run.state = 'review';
+      run.reason = 'PRIME_STOCK_RESULT_NOT_ACKNOWLEDGED';
+      console.warn('PRIME_STOCK_RESULT '+credentials.action+' '+run.reason);
+    } finally {
+      if (desktopContext) await showPrimeStockResult(desktopContext,run).catch(() => {
+        console.warn('PRIME_DESKTOP_RESULT_UNAVAILABLE');
+      });
       if (browser) await browser.close().catch(() => {});
       modeChanging = false;
     }
-    run.state = 'stock_sync';
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const saved = await primeStockAccess({ action: 'finish', jobTicket: task, ...result }).catch(() => ({ error: 503 }));
-      if (!saved.error) {
-        run.state = saved.state;
-        run.reason = saved.reason;
-        run.completed = saved.completed;
-        console.log('PRIME_STOCK_RESULT '+credentials.action+' '+run.state+(run.reason ? ' '+run.reason : ''));
-        return;
-      }
-      if (saved.error < 500 && saved.error !== 429) break;
-      if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
-    }
-    run.state = 'review';
-    run.reason = 'PRIME_STOCK_RESULT_NOT_ACKNOWLEDGED';
-    console.warn('PRIME_STOCK_RESULT '+credentials.action+' '+run.reason);
   }
 
   const server = http.createServer((req, res) => {
