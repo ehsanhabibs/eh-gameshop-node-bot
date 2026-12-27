@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [], pencilButton = false, wrongEditor = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [], pencilButton = false, wrongEditor = false, pinCreateNeedsHelp = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -108,12 +108,12 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
               html = `<h1>Manage profiles</h1><article><span>${name}</span>${pencil('editing')}</article><article><span>Other profile</span>${pencil('editing-wrong')}</article>`;
             }
             if (step === 'editing') html = `<h1>Edit profile</h1><input type="text" value="${wrongEditor?'Other profile':name}"><section><h2>Profile PIN and locks</h2><a href="${path}pinandlocks">Manage</a></section><section><h2>Streaming languages</h2><a href="/wrong-setting">Manage</a></section>`;
-            if (step === 'pinandlocks') html = `<h1>Profile PIN and locks</h1><a href="${path}create-pin">Create</a>`;
+            if (step === 'pinandlocks') html = `<h1>Profile PIN and locks</h1><section><h2>Prime Video Profile PIN</h2>${pinCreateNeedsHelp?'<button disabled>Create</button>':`<a href="${path}create-pin">Create</a>`}</section><section><h2>Other setting</h2><button>Create</button></section>${pinCreateNeedsHelp?`<a href="${path}create-pin">Open PIN form manually</a>`:''}`;
             if (step === 'create-pin') html = `<h1>Profile PIN and locks</h1><form method="post" action="/region/eu/profiles?step=pin-saved">
               <h2>Create ${name} profile PIN</h2><label>5-digit PIN <input type="password" name="pin"></label><button>Submit</button></form>`;
             if (step === 'pin-saved') {
               assert.equal(new URLSearchParams(request.postData()).get('pin'), '02468');
-              html = `${saveNotice}<h1>Profile PIN and locks</h1><button>Update</button><form method="post" action="/region/eu/profiles?step=lock-saved">${switchMarkup}<button>Save</button></form>`;
+              html = `${saveNotice}<h1>Profile PIN and locks</h1><section><h2>Prime Video Profile PIN</h2><button>Update</button></section><form method="post" action="/region/eu/profiles?step=lock-saved">${switchMarkup}<button>Save</button></form>`;
             }
             if (step === 'lock-saved') assert.equal(new URLSearchParams(request.postData()).get('lock'), 'on');
             if (url.searchParams.has('step') && !html) return route.fulfill({ status: 404, body: 'Unexpected test route' });
@@ -240,6 +240,25 @@ test('stops before opening PIN settings if the editor displays a different profi
     const result = await worker.createNamedProfile({ approved: true, name: 'Recorded demo', pin: '02468', resumePin: true });
     assert.equal(result.reason, 'PRIME_PIN_PROFILE_EDITOR_MISMATCH');
     assert.deepEqual(profileActions, ['manage','edit','editing']);
+  } finally { await browser.close(); }
+});
+
+test('continues the same verified job after the owner opens a blocked PIN form', { skip: !executablePath }, async () => {
+  const { browser, wrapped, profileActions } = await fixture({ recorded: true, existingProfile:'Recorded demo', pencilButton:true, pinCreateNeedsHelp:true });
+  try {
+    const session = await openPrimeStockSession(wrapped, credentials, { signInTimeoutMs: 8000 });
+    const waiting = [];
+    const worker = controller(session.page, {
+      verifyAccount: async candidate => candidate === session.page,
+      async onPinFormHelp(needed) {
+        waiting.push(needed);
+        if(needed)await session.page.getByRole('link', {name:'Open PIN form manually'}).click();
+      },
+    });
+    const result = await worker.createNamedProfile({ approved:true, name:'Recorded demo', pin:'02468', resumePin:true });
+    assert.deepEqual(result, { outcome:'verified', name:'Recorded demo' });
+    assert.deepEqual(waiting, [true,false]);
+    assert.deepEqual(profileActions, ['manage','edit','editing','pinandlocks','create-pin','pin-saved','lock-saved']);
   } finally { await browser.close(); }
 });
 

@@ -8,7 +8,7 @@ const validPin=pin=>typeof pin==='string'&&/^\d{5}$/.test(pin);
 const isPrimePage=url=>{try{const u=new URL(url);return u.protocol==='https:'&&['www.primevideo.com','primevideo.com'].includes(u.hostname)&&!u.username&&!u.password;}catch{return false;}};
 const maleAvatarLabel=/\b(?:male|boy|elrond|arondir|durin|elendil|isildur|gil-galad|the stranger|gandalf)\b/i;
 const profileEditIcon='(self::button or self::a or @role="button") and (.//*[local-name()="svg"] or @aria-label="Edit profile")';
-function controller(page,{verifyAccount,report=async()=>{}}={}){
+function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
  if(typeof verifyAccount!=='function')throw Error('PRIME_ACCOUNT_VERIFIER_REQUIRED');
  const visible=l=>l.filter({visible:true});
  const text=name=>visible(page.getByText(name,{exact:true}));
@@ -122,22 +122,47 @@ function controller(page,{verifyAccount,report=async()=>{}}={}){
    await guard();
    await report('profile_pin_settings_opening');
    await (await control('Manage',pinRow)).click({timeout:8000});
-   const heading=()=>text('Profile PIN and locks');
-   await heading().waitFor({timeout:10000});
-   const update=role('Update').or(role('Update','link'));
-   const create=role('Create').or(role('Create','link')).or(text('Create'));
-   await create.or(update).first().waitFor({timeout:8000});
-   if(await update.count())throw Error('PRIME_PROFILE_PIN_ALREADY_SET');
-   await guard();
-   await report('profile_pin_form_opening');
-   await (await control('Create')).click({timeout:8000});
+   await text('Profile PIN and locks').waitFor({timeout:10000});
    const title=text(`Create ${name} profile PIN`);
-   await title.waitFor({timeout:10000});
+   const pinSetting=text('Prime Video Profile PIN');
+   const rowAction='.//*[(self::button or self::a or @role="button") and (normalize-space(.)="Create" or normalize-space(.)="Update")]';
+   const settingRow=pinSetting.locator(`xpath=ancestor::*[not(self::body or self::html or self::main) and ${rowAction}][1]`);
+   const scope=await pinSetting.count()===1?settingRow:page;
+   const controlInRow=label=>visible(scope.getByRole('button',{name:label,exact:true}).or(scope.getByRole('link',{name:label,exact:true})));
+   const update=controlInRow('Update');
+   const create=controlInRow('Create');
+   let openingStep='CONTROL';
+   try{
+     await create.or(update).first().waitFor({timeout:5000});
+     if(await update.count())throw Error('PRIME_PROFILE_PIN_ALREADY_SET');
+     if(await create.count()!==1)throw Error('PRIME_PIN_CREATE_CONTROL_UNAVAILABLE');
+     await guard();
+     await report('profile_pin_form_opening');
+     openingStep='CLICK';
+     await create.click({timeout:5000});
+     openingStep='DIALOG';
+     await title.waitFor({timeout:6000});
+   }catch(error){
+     if(error?.name!=='TimeoutError'&&error?.message!=='PRIME_PIN_CREATE_CONTROL_UNAVAILABLE')throw error;
+     await report(`profile_pin_create_unconfirmed ${openingStep}`);
+     if(typeof onPinFormHelp!=='function')throw Error('PRIME_PIN_FORM_NOT_OPENED');
+     await guard();
+     await onPinFormHelp(true);
+     try{
+       await title.waitFor({timeout:90000});
+     }catch(error){
+       if(error?.name!=='TimeoutError')throw error;
+       throw Error('PRIME_PIN_FORM_NOT_OPENED');
+     }finally{
+       await onPinFormHelp(false);
+     }
+   }
    const dialog=title.locator('xpath=ancestor::*[.//input[not(@type="hidden")] and .//*[normalize-space(text())="Submit"]][1]');
    const fields=visible(dialog.locator('input:not([type="hidden"]):not([readonly]):enabled'));
    const count=await fields.count();
    if(count!==1&&count!==5)throw Error('PRIME_PROFILE_PIN_FORM_UNEXPECTED');
    await guard();
+   await report('profile_pin_form_verified');
    for(const [index,value] of (count===1?[pin]:[...pin]).entries()){
      const field=fields.nth(index);
      await field.fill(value);
@@ -147,7 +172,7 @@ function controller(page,{verifyAccount,report=async()=>{}}={}){
    await (await control('Submit',dialog)).click({timeout:8000});
    await title.waitFor({state:'hidden',timeout:10000});
    await saved().first().waitFor({timeout:10000});
-   await role('Update').waitFor({timeout:10000});
+   await update.waitFor({timeout:10000});
    await report('profile_pin_saved');
 
    const toggle='@role="switch" or @aria-checked or @aria-pressed or (self::input and @type="checkbox")';

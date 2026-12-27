@@ -968,6 +968,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const page = opened.page;
       const result = await prime.controller(page, {
         verifyAccount: async candidate => candidate === page && candidate.context() === context && !candidate.isClosed(),
+        onPinFormHelp: async waiting => {
+          run.state = waiting ? 'awaiting_pin_form' : 'creating';
+          if (waiting) await page.bringToFront();
+        },
         report: async event => {
           console.log('PRIME_PROFILE_STAGE '+event);
           run.stage = event.split(' ', 1)[0];
@@ -1044,11 +1048,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           'const post=(path,body)=>fetch(path,{method:"POST",body:new URLSearchParams(body)});'+
           'if(!valid(task)){status.textContent="Telegram থেকে কাজের লিংকটি খুলুন।";return;}'+
           'async function watch(){const response=await post("/prime-stock/status",{task});if(!response.ok){status.textContent="কাজের ফল পাওয়া যায়নি। আবার পাঠানোর আগে Prime-এর প্রোফাইল তালিকা দেখুন।";return;}'+
-          'const run=await response.json();approval.hidden=!["awaiting_approval","awaiting_continue"].includes(run.state);'+
+          'const run=await response.json();approval.hidden=!["awaiting_approval","awaiting_continue","awaiting_pin_form"].includes(run.state);'+
+          'approval.textContent=run.state==="awaiting_pin_form"?"Prime-এর PIN পেজ খুলুন":"Amazon যাচাই খুলুন";'+
           'const pinSteps={profile_pin_edit_start:"প্রোফাইল খুঁজছে…",profile_pin_edit_opening:"প্রোফাইলের Edit পেজ খুলছে…",profile_pin_settings_opening:"PIN সেটিংস খুলছে…",profile_pin_form_opening:"PIN ফর্ম খুলছে…",profile_pin_submitting:"PIN সেভ করছে…",profile_pin_saved:"PIN সেভ হয়েছে। Profile lock সেট করছে…"};'+
           'if(run.state==="done"){status.textContent=run.resumePin?run.name+" প্রোফাইলের PIN ও Profile lock সেট হয়েছে।":run.name+" প্রোফাইল ও অ্যাভাটার তৈরি হয়েছে।"+(run.pinConfigured?" PIN ও Profile lock সেট হয়েছে।":"");return;}'+
           'if(run.state==="review"){status.textContent=run.reason==="PRIME_HOME_HTTP_ERROR"?"Prime Video-র হোমপেজ খুলছে না। এই রানে লগইন বা প্রোফাইলের কাজ শুরু হয়নি।":(run.profileCreated?"প্রোফাইল তৈরি হয়েছে। PIN বা লক যাচাই বাকি · ":"ফল যাচাই বাকি · ")+run.reason;return;}'+
-          'status.textContent=run.state==="awaiting_continue"?"Amazon যাচাই খুলে Continue shopping চাপুন। Runner একই ট্যাবে এগোবে।":run.state==="awaiting_approval"?"Amazon যাচাই খুলে OTP দিন। Runner এখান থেকেই এগোবে।":run.state==="creating"?(pinSteps[run.stage]||(run.resumePin?"Prime Video-তে সেভ করা প্রোফাইলের PIN সেট হচ্ছে…":"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…")):"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
+          'status.textContent=run.state==="awaiting_pin_form"?"Prime-এর PIN পেজ খুলে Profile PIN-এর Create চাপুন। PIN Runner নিজেই বসাবে।":run.state==="awaiting_continue"?"Amazon যাচাই খুলে Continue shopping চাপুন। Runner একই ট্যাবে এগোবে।":run.state==="awaiting_approval"?"Amazon যাচাই খুলে OTP দিন। Runner এখান থেকেই এগোবে।":run.state==="creating"?(pinSteps[run.stage]||(run.resumePin?"Prime Video-তে সেভ করা প্রোফাইলের PIN সেট হচ্ছে…":"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…")):"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
           'setTimeout(()=>watch().catch(()=>{status.textContent="Runner সংযোগ বিচ্ছিন্ন। এই পেজ রিফ্রেশ করুন।";}),2200);}'+
           'if(valid(job)){form.hidden=false;form.addEventListener("submit",async event=>{event.preventDefault();form.hidden=true;'+
           'const pin=pinInput.value,resumePin=resume.checked?"yes":"";pinInput.value="";status.textContent="কাজ শুরু হচ্ছে…";try{let response=await post("/prime-stock/start",{task,pin,resumePin});'+
