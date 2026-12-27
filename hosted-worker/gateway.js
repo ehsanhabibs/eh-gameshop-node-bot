@@ -969,7 +969,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const result = await prime.controller(page, {
         verifyAccount: async candidate => candidate === page && candidate.context() === context && !candidate.isClosed(),
         report: async event => console.log('PRIME_PROFILE_STAGE '+event),
-      }).createNamedProfile({ name: credentials.name, approved: true, avatar: true, pin });
+      }).createNamedProfile({ name: credentials.name, approved: true, avatar: true, pin, resumePin: run.resumePin });
       run.state = result.outcome === 'verified' ? 'done' : 'review';
       run.reason = result.reason || '';
       run.profileCreated = result.profileCreated === true;
@@ -1029,23 +1029,26 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return html(res,200,'<h1>Amazon Prime · নতুন প্রোফাইল</h1><p id="prime-stock-status" role="status"></p>'+
           '<form id="prime-stock-form" hidden><label for="prime-stock-pin">৫ সংখ্যার Profile PIN (ঐচ্ছিক)</label>'+
           '<input id="prime-stock-pin" type="password" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" autocomplete="off">'+
-          '<button class="button primary" type="submit">প্রোফাইল তৈরি করো</button></form>'+
+          '<label><input id="prime-stock-resume-pin" type="checkbox" style="width:auto;min-height:0"> একই নামের আগে তৈরি প্রোফাইলে শুধু PIN সেট করো</label>'+
+          '<button id="prime-stock-submit" class="button primary" type="submit">প্রোফাইল তৈরি করো</button></form>'+
           '<a id="prime-stock-approval" class="button primary" href="'+escapeHtml(desktopPath)+'" target="_blank" rel="noopener" hidden>Amazon যাচাই খুলুন</a>'+
           '<script>(async()=>{const status=document.getElementById("prime-stock-status"),approval=document.getElementById("prime-stock-approval");'+
           'const form=document.getElementById("prime-stock-form"),pinInput=document.getElementById("prime-stock-pin");'+
+          'const resume=document.getElementById("prime-stock-resume-pin"),submit=document.getElementById("prime-stock-submit");'+
+          'resume.addEventListener("change",()=>{pinInput.required=resume.checked;submit.textContent=resume.checked?"PIN সেট করো":"প্রোফাইল তৈরি করো";});'+
           'const [access,job]=location.hash.slice(1).split("&");history.replaceState(null,"","/prime-stock");'+
           'const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||"");let task=valid(job)?job:sessionStorage.getItem("eh-prime-create");'+
           'const post=(path,body)=>fetch(path,{method:"POST",body:new URLSearchParams(body)});'+
           'if(!valid(task)){status.textContent="Telegram থেকে কাজের লিংকটি খুলুন।";return;}'+
           'async function watch(){const response=await post("/prime-stock/status",{task});if(!response.ok){status.textContent="কাজের ফল পাওয়া যায়নি। আবার পাঠানোর আগে Prime-এর প্রোফাইল তালিকা দেখুন।";return;}'+
           'const run=await response.json();approval.hidden=!["awaiting_approval","awaiting_continue"].includes(run.state);'+
-          'if(run.state==="done"){status.textContent=run.name+" প্রোফাইল ও অ্যাভাটার তৈরি হয়েছে।"+(run.pinConfigured?" PIN ও Profile lock সেট হয়েছে।":"");return;}'+
+          'if(run.state==="done"){status.textContent=run.resumePin?run.name+" প্রোফাইলের PIN ও Profile lock সেট হয়েছে।":run.name+" প্রোফাইল ও অ্যাভাটার তৈরি হয়েছে।"+(run.pinConfigured?" PIN ও Profile lock সেট হয়েছে।":"");return;}'+
           'if(run.state==="review"){status.textContent=(run.profileCreated?"প্রোফাইল তৈরি হয়েছে। PIN বা লক যাচাই বাকি · ":"ফল যাচাই বাকি · ")+run.reason;return;}'+
           'status.textContent=run.state==="awaiting_continue"?"Amazon যাচাই খুলে Continue shopping চাপুন। Runner একই ট্যাবে এগোবে।":run.state==="awaiting_approval"?"Amazon যাচাই খুলে OTP দিন। Runner এখান থেকেই এগোবে।":run.state==="creating"?"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…":"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
           'setTimeout(()=>watch().catch(()=>{status.textContent="Runner সংযোগ বিচ্ছিন্ন। এই পেজ রিফ্রেশ করুন।";}),2200);}'+
           'if(valid(job)){form.hidden=false;form.addEventListener("submit",async event=>{event.preventDefault();form.hidden=true;'+
-          'const pin=pinInput.value;pinInput.value="";status.textContent="কাজ শুরু হচ্ছে…";try{let response=await post("/prime-stock/start",{task,pin});'+
-          'if(response.status===401&&valid(access)){const login=await post("/access",{ticket:access});if(login.ok)response=await post("/prime-stock/start",{task,pin});}'+
+          'const pin=pinInput.value,resumePin=resume.checked?"yes":"";pinInput.value="";status.textContent="কাজ শুরু হচ্ছে…";try{let response=await post("/prime-stock/start",{task,pin,resumePin});'+
+          'if(response.status===401&&valid(access)){const login=await post("/access",{ticket:access});if(login.ok)response=await post("/prime-stock/start",{task,pin,resumePin});}'+
           'if(!response.ok){status.textContent=response.status===409?"Runner ব্যস্ত। এখনই আবার চেষ্টা করতে পারবেন।":"কাজ শুরু হয়নি। Telegram থেকে নতুন লিংক নিন।";form.hidden=response.status!==409;return;}'+
           'sessionStorage.setItem("eh-prime-create",task);await watch();}catch{status.textContent="Runner সংযোগ বিচ্ছিন্ন। কাজ শুরু হয়েছিল কি না জানতে Telegram-এর লিংক আবার খুলুন।";}});}else await watch();'+
           '})().catch(()=>{document.getElementById("prime-stock-status").textContent="Runner সংযোগ বিচ্ছিন্ন। Telegram-এর কাজের লিংক আবার খুলুন।";});</script>');
@@ -1135,18 +1138,18 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if ((route==='/prime-stock/start'||route==='/prime-stock/status')&&req.method==='POST') {
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
         const form=await body(req);
-        const task=form.get('task'),pin=form.get('pin')||'';
+        const task=form.get('task'),pin=form.get('pin')||'',resumePin=form.get('resumePin')==='yes';
         if(!/^[\w-]{43}$/.test(task||''))return res.writeHead(400).end();
         const existing=primeStockCreates.get(task);
         if(existing){
           if(existing.admin!==session.admin||existing.expires<=Date.now())return res.writeHead(404).end();
           if(route.endsWith('/start'))return res.writeHead(202).end();
           res.writeHead(200,{'Content-Type':'application/json'});
-          return res.end(JSON.stringify({state:existing.state,name:existing.name,reason:existing.reason,profileCreated:existing.profileCreated,pinConfigured:existing.pinConfigured}));
+          return res.end(JSON.stringify({state:existing.state,name:existing.name,reason:existing.reason,profileCreated:existing.profileCreated,pinConfigured:existing.pinConfigured,resumePin:existing.resumePin}));
         }
         if(route.endsWith('/status'))return res.writeHead(404).end();
         const prime=require('../scripts/prime-profile-name-worker');
-        if(pin&&!prime.validPin(pin))return res.writeHead(422).end();
+        if((pin||resumePin)&&!prime.validPin(pin))return res.writeHead(422).end();
         if((exclusiveMode&&exclusiveMode!=='prime')||exclusiveRun||modeChanging||worker||familyWorker||
            switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||
            priorityActive()||handoffAt||desktop()!=='DESKTOP_RUNNING'||!storageReady())return res.writeHead(409).end();
@@ -1159,7 +1162,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             return res.writeHead(422).end();
           }
           for(const [id,run] of primeStockCreates)if(run.expires<=Date.now())primeStockCreates.delete(id);
-          const run={admin:session.admin,state:'signing_in',name:info.name,expires:Date.now()+15*60*1000};
+          const run={admin:session.admin,state:'signing_in',name:info.name,resumePin,expires:Date.now()+15*60*1000};
           primeStockCreates.set(task,run);
           void runPrimeStockCreate(run,info,pin);
           return res.writeHead(202).end();
