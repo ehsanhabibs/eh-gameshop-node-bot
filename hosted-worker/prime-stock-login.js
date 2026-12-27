@@ -6,6 +6,7 @@ const primeHome = 'https://www.primevideo.com/';
 const primeHosts = new Set(['www.primevideo.com', 'primevideo.com']);
 const amazonHosts = new Set(['www.amazon.com', 'www.amazon.co.uk', 'www.amazon.ca', 'www.amazon.de', 'www.amazon.in', 'www.amazon.com.au']);
 const accountFlow = /^\/ap\/(?:signin|cvf|mfa|challenge|verify)(?:\/|$)/;
+const nativeSubmit = 'button:where(:not([type]), [type="submit"]), input[type="submit"]';
 
 function secureUrl(value, base) {
   try {
@@ -25,10 +26,7 @@ async function oneVisible(locator) {
   return await visible.count() === 1 ? visible : null;
 }
 
-async function submitField(field, value, buttonSelector, signInOrigin, report, email) {
-  const form = field.locator('xpath=ancestor::form[1]');
-  const submit = await oneVisible(form.locator(buttonSelector));
-  if (!submit) throw Error('PRIME_SIGN_IN_CONTINUE_UNAVAILABLE');
+async function verifySubmitTarget(submit, signInOrigin, report) {
   const target = await submit.evaluate(button => ({
     action: button.hasAttribute('formaction') ? button.formAction : button.form?.action,
     method: button.hasAttribute('formmethod') ? button.formMethod : button.form?.method,
@@ -38,10 +36,25 @@ async function submitField(field, value, buttonSelector, signInOrigin, report, e
   const route = approvedHost && /^\/(?:ap|ax)\/[a-z-]{1,24}\/?$/i.test(destination.pathname) ? destination.pathname : 'other';
   const host = approvedHost ? destination.hostname : 'unrecognized';
   const method = target.method === 'post' ? 'POST' : target.method === 'get' ? 'GET' : 'OTHER';
-  report(`FORM_TARGET ${host} ${route} ${method}`);
+  if (report) report(`FORM_TARGET ${host} ${route} ${method}`);
   if (method !== 'POST' || !isSignIn(destination) || destination.origin !== signInOrigin.origin) {
     throw Error('PRIME_SIGN_IN_FORM_UNSAFE');
   }
+}
+
+async function submitField(field, value, step, signInOrigin, report, email) {
+  const form = field.locator('xpath=ancestor::form[1]');
+  const controls = form.locator(nativeSubmit).filter({ visible: true });
+  const id = step === 'email' ? '#continue' : '#signInSubmit';
+  const label = step === 'email' ? /^continue$/i : /^sign[ -]?in$/i;
+  const designated = controls.and(form.locator(`${id}, ${id} :is(${nativeSubmit})`));
+  const labeled = controls.and(form.getByRole('button', { name: label }));
+  const submit = await oneVisible(designated) || await oneVisible(labeled) || await oneVisible(controls);
+  if (!submit) {
+    report(`NATIVE_SUBMIT_UNAVAILABLE ${step.toUpperCase()}`);
+    throw Error('PRIME_SIGN_IN_CONTINUE_UNAVAILABLE');
+  }
+  await verifySubmitTarget(submit, signInOrigin, report);
   if (new URL(field.page().url()).href !== signInOrigin.href) throw Error('PRIME_SIGN_IN_PAGE_CHANGED');
   if (email) {
     const account = await oneVisible(form.locator('#ap_email, #ap_email_login'));
@@ -49,7 +62,14 @@ async function submitField(field, value, buttonSelector, signInOrigin, report, e
     await account.fill(email);
   }
   await field.fill(value);
-  if (!await submit.isEnabled()) throw Error('PRIME_SIGN_IN_CONTINUE_UNAVAILABLE');
+  try {
+    await submit.click({ trial: true, timeout: 10000 });
+  } catch (error) {
+    if (error?.name !== 'TimeoutError') throw error;
+    report(`NATIVE_SUBMIT_NOT_READY ${step.toUpperCase()}`);
+    throw Error('PRIME_SIGN_IN_CONTINUE_UNAVAILABLE');
+  }
+  await verifySubmitTarget(submit, signInOrigin);
   await submit.click({ timeout: 10000 });
 }
 
@@ -165,11 +185,11 @@ async function openPrimeStockSession(browser, credentials, {
           if (error) throw Error('PRIME_SIGN_IN_REJECTED');
           if (secret && !passwordSubmitted) {
             if (!id && !emailSubmitted) throw Error('PRIME_SIGN_IN_ACCOUNT_FIELD_MISSING');
-            await submitField(secret, password, '#signInSubmit, button[type="submit"]', url, report, id && !emailSubmitted ? email : undefined);
+            await submitField(secret, password, 'password', url, report, id && !emailSubmitted ? email : undefined);
             passwordSubmitted = true;
             report('PASSWORD_SUBMITTED');
           } else if (id && !secret && !emailSubmitted) {
-            await submitField(id, email, '#continue, input[type="submit"], button[type="submit"]', url, report);
+            await submitField(id, email, 'email', url, report);
             emailSubmitted = true;
             report('EMAIL_SUBMITTED');
           }
