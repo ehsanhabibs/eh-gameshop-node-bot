@@ -3,6 +3,7 @@
 const { setTimeout: delay } = require('node:timers/promises');
 
 const primeHome = 'https://www.primevideo.com/';
+const primeStorefront = new URL('/storefront',primeHome).href;
 const primeHosts = new Set(['www.primevideo.com', 'primevideo.com']);
 const amazonHosts = new Set(['www.amazon.com', 'www.amazon.co.uk', 'www.amazon.ca', 'www.amazon.de', 'www.amazon.in', 'www.amazon.com.au', 'www.amazon.es', 'amazon.es']);
 const accountFlow = /^\/ap\/(?:signin|cvf|mfa|challenge|verify)(?:\/|$)/;
@@ -101,11 +102,19 @@ async function openPrimeHome(page, timeout, report) {
     const response = await page.goto(primeHome, { waitUntil: 'domcontentloaded', timeout });
     const status = response?.status();
     if (!status || status < 400) return;
-    if (attempt === 3 || ![502, 503, 504].includes(status)) break;
+    if (![502, 503, 504].includes(status)) break;
 
     const advice = await response.headerValue('retry-after');
     const suggestedDelay = /^\d+$/.test(advice || '') ? Number(advice) * 1000 : Date.parse(advice || '') - Date.now();
     if (suggestedDelay > 10000) break;
+    if (attempt === 3) {
+      if (suggestedDelay > 0) await delay(suggestedDelay);
+      report(`HOME_STOREFRONT_FALLBACK ${status}`);
+      const storefront = await page.goto(primeStorefront,{waitUntil:'domcontentloaded',timeout}).catch(() => null);
+      if (storefront?.ok() && primeHosts.has(secureUrl(page.url())?.hostname)) return;
+      report(`HOME_STOREFRONT_UNAVAILABLE ${storefront?.status() || 'NAVIGATION'}`);
+      break;
+    }
     const wait = Math.max(attempt * 1000, suggestedDelay || 0);
     report(`HOME_RETRY ${status} ${attempt + 1}`);
     await delay(wait);
