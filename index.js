@@ -1357,7 +1357,7 @@ async function commitConnectedCrunchyroll(draft,primary,pin,customPrice){
 }
 const handleCrunchyrollText = crunchyrollStock.mount({
   bot, app, data, stocks, flow: stockFlows, requireAdmin, adminIds: ADMIN_IDS,
-  save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages, commitConnection:commitConnectedCrunchyroll
+  save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages, stockBecameAvailable, commitConnection:commitConnectedCrunchyroll
 });
 const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
   app, bot, data, requireAdmin, save: () => saveData({ strict: true }),
