@@ -10,15 +10,17 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '' } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [] } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
   const profileActions = [];
   let name = existingProfile;
+  let homeRequests = 0;
   return {
     submitted,
     profileActions,
+    get homeRequests() { return homeRequests; },
     browser,
     wrapped: {
       async newContext(options) {
@@ -28,6 +30,8 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
           const url = new URL(request.url());
           let html = '';
           if (url.origin === prime && url.pathname === '/') {
+            const failure = homeFailures[homeRequests++];
+            if (failure) return route.fulfill({ ...failure, body: 'Temporarily unavailable' });
             html = url.searchParams.has('tr') ? '<h1>Prime Video homepage</h1>' : '<a href="/auth-redirect">Sign In</a>';
           }
           if (url.origin === prime && url.pathname === '/auth-redirect') {
@@ -126,6 +130,33 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
     },
   };
 }
+
+test('retries a transient Prime homepage failure before submitting credentials', { skip: !executablePath }, async () => {
+  const f = await fixture({ homeFailures: [{ status: 503 }] });
+  try {
+    const stages = [];
+    const session = await openPrimeStockSession(f.wrapped, credentials, { report: stage => stages.push(stage) });
+    assert.equal(new URL(session.page.url()).pathname, '/profiles');
+    assert.equal(f.homeRequests, 2);
+    assert.ok(stages.includes('HOME_RETRY 503 2'));
+    assert.deepEqual(f.submitted, [{ email: credentials.email }, { password: credentials.password }]);
+  } finally { await f.browser.close(); }
+});
+
+test('bounds homepage retries and stops if Prime requests a longer Retry-After', { skip: !executablePath }, async () => {
+  for (const { homeFailures, requests } of [
+    { homeFailures: Array(4).fill({ status: 503 }), requests: 3 },
+    { homeFailures: [{ status: 503, headers: { 'retry-after': '120' } }], requests: 1 },
+    { homeFailures: [{ status: 429 }], requests: 1 },
+  ]) {
+    const f = await fixture({ homeFailures });
+    try {
+      await assert.rejects(openPrimeStockSession(f.wrapped, credentials), /PRIME_HOME_HTTP_ERROR/);
+      assert.equal(f.homeRequests, requests);
+      assert.deepEqual(f.submitted, []);
+    } finally { await f.browser.close(); }
+  }
+});
 
 test('opens the profile list after non-storefront Prime login returns', { skip: !executablePath }, async () => {
   for (const { returnTo, expectedPath, recorded } of [

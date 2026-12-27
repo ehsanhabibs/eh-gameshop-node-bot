@@ -96,6 +96,23 @@ async function fitDesktopWindow(context, page, report) {
   }
 }
 
+async function openPrimeHome(page, timeout, report) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const response = await page.goto(primeHome, { waitUntil: 'domcontentloaded', timeout });
+    const status = response?.status();
+    if (!status || status < 400) return;
+    if (attempt === 3 || ![502, 503, 504].includes(status)) break;
+
+    const advice = await response.headerValue('retry-after');
+    const suggestedDelay = /^\d+$/.test(advice || '') ? Number(advice) * 1000 : Date.parse(advice || '') - Date.now();
+    if (suggestedDelay > 10000) break;
+    const wait = Math.max(attempt * 1000, suggestedDelay || 0);
+    report(`HOME_RETRY ${status} ${attempt + 1}`);
+    await delay(wait);
+  }
+  throw Error('PRIME_HOME_HTTP_ERROR');
+}
+
 async function openPrimeStockSession(browser, credentials, {
   onStatus = async () => {},
   report = () => {},
@@ -128,8 +145,7 @@ async function openPrimeStockSession(browser, credentials, {
       if (service === 'PRIME_VIDEO' && response.ok()) primeDocument = { href: url.href, at: Date.now() };
       report(`NAVIGATION ${service} ${screen} ${response.status()}`);
     });
-    const home = await page.goto(primeHome, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
-    if (home && home.status() >= 400) throw Error('PRIME_HOME_HTTP_ERROR');
+    await openPrimeHome(page, signInTimeoutMs, report);
     const links = page.getByRole('link', { name: /^sign in$/i }).filter({ visible: true });
     try {
       await links.first().waitFor({ state: 'visible', timeout: signInTimeoutMs });
