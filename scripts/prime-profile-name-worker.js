@@ -8,7 +8,7 @@ const validPin=pin=>typeof pin==='string'&&/^\d{5}$/.test(pin);
 const isPrimePage=url=>{try{const u=new URL(url);return u.protocol==='https:'&&['www.primevideo.com','primevideo.com'].includes(u.hostname)&&!u.username&&!u.password;}catch{return false;}};
 const maleAvatarLabel=/\b(?:male|boy|elrond|arondir|durin|elendil|isildur|gil-galad|the stranger|gandalf)\b/i;
 const profileEditIcon='(self::button or self::a or @role="button") and (.//*[local-name()="svg"] or @aria-label="Edit profile")';
-function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
+function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accountPin='', profilePin='', reauthenticate, onMutation=async()=>{}}={}){
  if(typeof verifyAccount!=='function')throw Error('PRIME_ACCOUNT_VERIFIER_REQUIRED');
  const visible=l=>l.filter({visible:true});
  const text=name=>visible(page.getByText(name,{exact:true}));
@@ -25,6 +25,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
  const guard=async()=>{if(!isPrimePage(page.url()))throw Error('PRIME_UNEXPECTED_ORIGIN');if(await verifyAccount(page)!==true)throw Error('PRIME_ACCOUNT_NOT_VERIFIED');};
  const awaitAny=async(ls)=>Promise.any(ls.map(l=>l.first().waitFor({state:'visible',timeout:15000})));
  const gate=()=>text('Enter Account PIN');
+ const profileGate=name=>visible(page.getByText(new RegExp('^Enter '+name.replace(/[.*+?^$${}()|[\]\\]/g,'\\$&')+' Profile PIN$','i')));
  const chooser=()=>text('Choose a profile type');
  const newProfile=()=>text('New profile');
  const picker=()=>text("Who's watching?");
@@ -77,7 +78,68 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    await report(`profile_avatar_selected ${preferred.length?'preferred':'random'} ${Date.now()-started}ms`);
  }
 
- async function editNamedProfile(name){
+ function pinDialog(title) {
+   return title.locator('xpath=ancestor::*[.//input[not(@type="hidden")] and .//*[normalize-space(text())="Submit"]][1]');
+ }
+
+ async function enterPin(title, pin) {
+   await guard();
+   const dialog = pinDialog(title);
+   const fields = visible(dialog.locator('input:not([type="hidden"]):not([readonly]):enabled'));
+   const count = await fields.count();
+   if (!validPin(pin) || (count !== 1 && count !== 5)) throw Error('PRIME_PROFILE_PIN_FORM_UNEXPECTED');
+   for (const [index, value] of (count === 1 ? [pin] : [...pin]).entries()) {
+     const field = fields.nth(index);
+     await field.fill(value);
+     if (await field.inputValue() !== value) throw Error('PRIME_PROFILE_PIN_INPUT_INCOMPLETE');
+   }
+   await (await control('Submit', dialog)).click({ timeout: 8000 });
+ }
+
+ async function authorizePinGate(name, { allowReset = false, knownPin = profilePin } = {}) {
+   const local = name ? profileGate(name) : null;
+   if (local && await local.count()) {
+     if (accountPin && await pinDialog(local).getByText('Use Account PIN', { exact: true }).count() === 1) {
+       await (await control('Use Account PIN', pinDialog(local))).click({ timeout: 6000 });
+       await gate().waitFor({ timeout: 6000 });
+     } else if (validPin(knownPin)) {
+       await enterPin(local, knownPin);
+       try {
+         await local.waitFor({ state: 'hidden', timeout: 6000 });
+         return false;
+       } catch (error) {
+         if (error?.name !== 'TimeoutError' || !allowReset) throw Error('PRIME_PROFILE_PIN_NOT_ACCEPTED');
+       }
+     }
+     if (await local.count()) {
+       if (!allowReset) throw Error('PRIME_PROFILE_PIN_REQUIRED');
+       await (await control('Forgot PIN?', pinDialog(local))).click({ timeout: 6000 });
+       const reset = text('Reset '+name+' Profile PIN');
+       await reset.waitFor({ timeout: 8000 });
+       const confirm = reset.locator('xpath=ancestor::*[.//*[normalize-space(text())="Submit"] and .//*[normalize-space(text())="Cancel"]][1]');
+       await guard();
+       await onMutation();
+       await (await control('Submit', confirm)).click({ timeout: 8000 });
+       const create = text('Create '+name+' profile PIN');
+       if (typeof reauthenticate === 'function') await reauthenticate(page, create);
+       await create.waitFor({ timeout: 12000 });
+       await guard();
+       return true;
+     }
+   }
+   if (await gate().count()) {
+     if (!validPin(accountPin)) throw Error('PRIME_ACCOUNT_PIN_REQUIRED');
+     await enterPin(gate(), accountPin);
+     try { await gate().waitFor({ state: 'hidden', timeout: 6000 }); }
+     catch (error) {
+       if (error?.name !== 'TimeoutError') throw error;
+       throw Error('PRIME_ACCOUNT_PIN_NOT_ACCEPTED');
+     }
+   }
+   return false;
+ }
+
+ async function editNamedProfile(name, options){
    await report('profile_pin_edit_start');
    if(!await manage().count()){
      await (await control('Edit profile')).click({timeout:8000});
@@ -107,7 +169,11 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    await report('profile_pin_edit_opening');
    await target.click({timeout:8000});
    const pinRowLabel=text('Profile PIN and locks');
-   await pinRowLabel.waitFor({timeout:8000});
+   const primaryLabel=text('Account PIN and locks');
+   await awaitAny([pinRowLabel,primaryLabel,profileGate(name),gate()]);
+   if (await authorizePinGate(name, options)) return null;
+   await awaitAny([pinRowLabel,primaryLabel]);
+   if (await primaryLabel.count()) throw Error('PRIME_PRIMARY_PROFILE_PROTECTED');
    await guard();
    const editableNames=visible(page.locator('input:not([type]), input[type="text"]'));
    const values=await editableNames.evaluateAll(inputs=>inputs.map(input=>input.value));
@@ -115,77 +181,70 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    return pinRowLabel;
  }
 
- async function openProfilePinSettings(name){
+ async function openProfilePinSettings(name, options){
    await guard();
-   const pinRowLabel=await editNamedProfile(name);
+   const pinRowLabel=await editNamedProfile(name, options);
+   if (!pinRowLabel) return true;
    const pinRow=pinRowLabel.locator('xpath=ancestor::*[.//*[normalize-space(text())="Manage"]][1]');
    await guard();
    await report('profile_pin_settings_opening');
    await (await control('Manage',pinRow)).click({timeout:8000});
-   await text('Profile PIN and locks').waitFor({timeout:10000});
+   await awaitAny([text('Prime Video Profile PIN'),profileGate(name),gate()]);
+   return authorizePinGate(name, options);
  }
 
- async function setNewProfilePin(name,pin){
-   await openProfilePinSettings(name);
-   const title=text(`Create ${name} profile PIN`);
-   const pinSetting=text('Prime Video Profile PIN');
-   const rowAction='.//*[(self::button or self::a or @role="button") and (normalize-space(.)="Create" or normalize-space(.)="Update")]';
-   const settingRow=pinSetting.locator(`xpath=ancestor::*[not(self::body or self::html or self::main) and ${rowAction}][1]`);
-   const scope=await pinSetting.count()===1?settingRow:page;
-   const controlInRow=label=>visible(scope.getByRole('button',{name:label,exact:true}).or(scope.getByRole('link',{name:label,exact:true})));
-   const update=controlInRow('Update');
-   const create=controlInRow('Create');
-   if(!pin){
-     await create.or(update).first().waitFor({timeout:5000});
-     if(await update.count()!==1)throw Error('PRIME_PROFILE_PIN_NOT_SET');
+ async function setNewProfilePin(name,pin,{ existing = false } = {}){
+   const options = { allowReset: existing };
+   const reset = await openProfilePinSettings(name, options);
+   const createTitle = text('Create '+name+' profile PIN');
+   const updateTitle = text('Update '+name+' profile PIN').or(text('Change '+name+' profile PIN'));
+   const title = createTitle.or(updateTitle);
+   const pinSetting = text('Prime Video Profile PIN');
+   const settingRow = pinSetting.locator('xpath=ancestor::*[not(self::body or self::html or self::main) and .//*[(self::button or self::a or @role="button") and (normalize-space(.)="Create" or normalize-space(.)="Update")]][1]');
+   const update = visible(settingRow.getByRole('button',{name:'Update',exact:true}).or(settingRow.getByRole('link',{name:'Update',exact:true})));
+   const create = visible(settingRow.getByRole('button',{name:'Create',exact:true}).or(settingRow.getByRole('link',{name:'Create',exact:true})));
+   if (!pin) {
+     await update.waitFor({ timeout: 5000 });
      await report('profile_pin_already_saved');
-     await saveProfileLock(name);
+     await saveProfileLock(name, true);
      return;
    }
-   let openingStep='CONTROL';
-   try{
-     await create.or(update).first().waitFor({timeout:5000});
-     if(await update.count())throw Error('PRIME_PROFILE_PIN_ALREADY_SET');
-     if(await create.count()!==1)throw Error('PRIME_PIN_CREATE_CONTROL_UNAVAILABLE');
-     await guard();
-     await report('profile_pin_form_opening');
-     openingStep='CLICK';
-     await create.click({timeout:5000});
-     openingStep='DIALOG';
-     await title.waitFor({timeout:6000});
-   }catch(error){
-     if(error?.name!=='TimeoutError'&&error?.message!=='PRIME_PIN_CREATE_CONTROL_UNAVAILABLE')throw error;
-     await report(`profile_pin_create_unconfirmed ${openingStep}`);
-     if(typeof onPinFormHelp!=='function')throw Error('PRIME_PIN_FORM_NOT_OPENED');
-     await guard();
-     await onPinFormHelp(true);
-     try{
-       await title.waitFor({timeout:90000});
-     }catch(error){
-       if(error?.name!=='TimeoutError')throw error;
-       throw Error('PRIME_PIN_FORM_NOT_OPENED');
-     }finally{
-       await onPinFormHelp(false);
+   if (!reset) {
+     let openingStep = 'CONTROL';
+     try {
+       await create.or(update).first().waitFor({timeout:5000});
+       const alreadySet = await update.count() === 1;
+       if (alreadySet && !existing) throw Error('PRIME_PROFILE_PIN_ALREADY_SET');
+       await guard();
+       await report('profile_pin_form_opening');
+       openingStep = 'CLICK';
+       await (alreadySet ? update : create).click({ timeout: 5000 });
+       openingStep = 'DIALOG';
+       await awaitAny([title, profileGate(name), gate()]);
+       await authorizePinGate(name, options);
+       await title.waitFor({ timeout: 6000 });
+     } catch (error) {
+       if (error?.name !== 'TimeoutError' && !(error instanceof AggregateError)) throw error;
+       await report('profile_pin_open_unconfirmed '+openingStep);
+       if (typeof onPinFormHelp !== 'function' || existing) throw Error('PRIME_PIN_FORM_NOT_OPENED');
+       await guard();
+       await onPinFormHelp(true);
+       try { await createTitle.waitFor({ timeout: 90000 }); }
+       catch { throw Error('PRIME_PIN_FORM_NOT_OPENED'); }
+       finally { await onPinFormHelp(false); }
      }
    }
-   const dialog=title.locator('xpath=ancestor::*[.//input[not(@type="hidden")] and .//*[normalize-space(text())="Submit"]][1]');
-   const fields=visible(dialog.locator('input:not([type="hidden"]):not([readonly]):enabled'));
-   const count=await fields.count();
-   if(count!==1&&count!==5)throw Error('PRIME_PROFILE_PIN_FORM_UNEXPECTED');
-   await guard();
-   await report('profile_pin_form_verified');
-   for(const [index,value] of (count===1?[pin]:[...pin]).entries()){
-     const field=fields.nth(index);
-     await field.fill(value);
-     if(await field.inputValue()!==value)throw Error('PRIME_PROFILE_PIN_INPUT_INCOMPLETE');
-   }
+
    await report('profile_pin_submitting');
-   await (await control('Submit',dialog)).click({timeout:8000});
-   await title.waitFor({state:'hidden',timeout:10000});
-   await saved().first().waitFor({timeout:10000});
-   await update.waitFor({timeout:10000});
+   const isCreate = await createTitle.count() === 1;
+   await onMutation();
+   if (!isCreate) await saved().evaluateAll(nodes => nodes.forEach(node => node.setAttribute('data-prime-previous-notice','true')));
+   await enterPin(title, pin);
+   await title.waitFor({ state: 'hidden', timeout: 10000 });
+   await saved().and(page.locator(':not([data-prime-previous-notice])')).first().waitFor({ timeout: 10000 });
+   await update.waitFor({ timeout: 10000 });
    await report('profile_pin_saved');
-   await saveProfileLock(name);
+   await saveProfileLock(name, true, pin);
  }
 
  async function profileLockControl(){
@@ -200,69 +259,84 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
  const lockState=lock=>lock.evaluate(el=>el.matches('input[type=checkbox]')?String(el.checked):
      el.getAttribute('aria-checked')||el.getAttribute('aria-pressed'));
 
- async function saveProfileLock(name){
+ async function saveProfileLock(name, enabled, knownPin) {
    await guard();
-   const lock=await profileLockControl();
-   const state=await lockState(lock);
-   if(state!=='true'&&state!=='false')throw Error('PRIME_PROFILE_LOCK_STATE_UNKNOWN');
-   const heading=text('Profile PIN and locks');
-   const settings=heading.locator('xpath=ancestor::*[not(self::body or self::html) and .//*[normalize-space(text())="Save"]][1]');
-   const settingsScope=await settings.count()===1?settings:page;
-   if(state==='true'){
-     const saveAction=visible(settingsScope.getByRole('button',{name:'Save',exact:true}).or(settingsScope.getByRole('link',{name:'Save',exact:true})));
-     if(await saveAction.count()===0||(await saveAction.count()===1&&!await saveAction.isEnabled())){
-       await report('profile_lock_already_enabled');
-       return;
+   const lock = await profileLockControl();
+   const state = await lockState(lock);
+   if (state !== 'true' && state !== 'false') throw Error('PRIME_PROFILE_LOCK_STATE_UNKNOWN');
+   const expected = String(enabled);
+   const save = role('Save').or(role('Save','link'));
+   if (state === expected && (await save.count() === 0 || (await save.count() === 1 && !await save.isEnabled()))) {
+     await report(enabled ? 'profile_lock_already_enabled' : 'profile_lock_already_disabled');
+     return;
+   }
+   if (state !== expected) {
+     let toggleTarget = lock;
+     if (await lock.evaluate(el => el.matches('input[type=checkbox]'))) {
+       const labelFor = await lock.evaluate(el => el.labels?.[0]?.htmlFor);
+       const wrapped = visible(lock.locator('xpath=ancestor::label[1]'));
+       const linked = labelFor ? visible(page.locator('label[for='+JSON.stringify(labelFor)+']')) : null;
+       if (await wrapped.count() === 1) toggleTarget = wrapped;
+       else if (linked && await linked.count() === 1) toggleTarget = linked;
      }
-   }else{
-     let toggleTarget=lock;
-     if(await lock.evaluate(el=>el.matches('input[type=checkbox]'))){
-       const labelFor=await lock.evaluate(el=>el.labels?.[0]?.htmlFor);
-       const wrapped=visible(lock.locator('xpath=ancestor::label[1]'));
-       const linked=labelFor?visible(page.locator('label[for='+JSON.stringify(labelFor)+']')):null;
-       if(await wrapped.count()===1)toggleTarget=wrapped;
-       else if(linked&&await linked.count()===1)toggleTarget=linked;
-     }
-     await report('profile_lock_turning_on');
-     const checked=lock.and(page.locator('input[type="checkbox"]:checked,[aria-checked="true"],[aria-pressed="true"]'));
-     try{
-       await toggleTarget.click({timeout:6000});
-       await checked.waitFor({state:'attached',timeout:5000});
-     }catch(error){
-       if(error?.name!=='TimeoutError')throw error;
-       throw Error('PRIME_PROFILE_LOCK_TOGGLE_UNCONFIRMED');
-     }
-     await report('profile_lock_enabled_in_form');
+     await toggleTarget.click({ timeout: 6000 });
+     const toggled = enabled ? 'input[type="checkbox"]:checked' : 'input[type="checkbox"]:not(:checked)';
+     await lock.and(page.locator(toggled+',[aria-checked="'+expected+'"],[aria-pressed="'+expected+'"]'))
+       .waitFor({ state: 'attached', timeout: 5000 });
    }
    await guard();
-   const save=await control('Save',settingsScope);
    await report('profile_lock_submitting');
-   try{
-     await save.click({timeout:8000});
-   }catch(error){
-     if(error?.name!=='TimeoutError')throw error;
-     throw Error('PRIME_PROFILE_LOCK_SAVE_CLICK_UNCONFIRMED');
-   }
+   await saved().evaluateAll(nodes => nodes.forEach(node => node.setAttribute('data-prime-previous-notice','true')));
+   const fresh = saved().and(page.locator(':not([data-prime-previous-notice])'));
+   await onMutation();
+   await (await control('Save')).click({ timeout: 8000 });
    await report('profile_lock_save_clicked');
-   try{
-     await picker().or(manage()).first().waitFor({timeout:12000});
-   }catch(error){
-     if(error?.name!=='TimeoutError')throw error;
-     throw Error('PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
+   await awaitAny([picker(),manage(),profileGate(name),gate(),fresh]);
+   await authorizePinGate(name,{knownPin});
+   await awaitAny([picker(),manage(),fresh]);
+   if (await picker().count() || await manage().count()) {
+     await guard();
+     if (await checkName(name) !== 1) throw Error('PRIME_PROFILE_LOCK_NOT_VERIFIED');
+     const hasLockBadge = await text(name).evaluate(label => {
+       const tile = label.closest('li,article,[role="listitem"],[data-profile-id],[data-testid*="profile-card"],button,a');
+       return Boolean(tile?.querySelector('[aria-label="Profile locked" i],[aria-label="Locked" i],[title="Profile locked" i],[title="Locked" i],[data-testid="profile-lock-icon"],img[alt="Locked" i]'));
+     });
+     if (enabled && hasLockBadge) { await report('profile_lock_saved'); return; }
+   }
+   if (await picker().count() || await manage().count()) await openProfilePinSettings(name,{knownPin});
+   await guard();
+   if (await lockState(await profileLockControl()) !== expected) throw Error('PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
+   await report('profile_lock_saved');
+ }
+
+ async function updateNamedProfile({ name, action, pin }) {
+   if (!validName(name) || !['remove','pin','unpin'].includes(action) || (action === 'pin' && !validPin(pin))) {
+     throw Error('PRIME_INVALID_PROFILE_ACTION');
    }
    await guard();
-   if(await checkName(name)!==1)throw Error('PRIME_PROFILE_LOCK_NOT_VERIFIED');
-   // Prime keeps the PIN success banner visible after Save. Verify the lock itself.
-   const hasLockBadge=await text(name).evaluate(label=>{
-     const tile=label.closest('li,article,[role="listitem"],[data-profile-id],[data-testid*="profile-card"],button,a');
-     return Boolean(tile?.querySelector('[aria-label="Profile locked" i],[aria-label="Locked" i],[title="Profile locked" i],[title="Locked" i],[data-testid="profile-lock-icon"],img[alt="Locked" i]'));
-   });
-   if(!hasLockBadge){
-     await report('profile_lock_readback');
+   if (action === 'pin') {
+     await setNewProfilePin(name,pin,{existing:true});
+   } else if (action === 'unpin') {
      await openProfilePinSettings(name);
-     if(await lockState(await profileLockControl())!=='true')throw Error('PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
+     await saveProfileLock(name,false);
+   } else {
+     await editNamedProfile(name);
+     const row = text('Remove profile').locator('xpath=ancestor::*[not(self::body or self::html) and .//*[normalize-space(text())="Remove"]][1]');
+     await (await control('Remove',row)).click({ timeout: 8000 });
+     const confirm = role('Remove profile').or(role('Remove profile','link'));
+     await confirm.waitFor({ timeout: 8000 });
+     await guard();
+     await report('profile_remove_submitting');
+     await onMutation();
+     await confirm.click({ timeout: 8000 });
+     await awaitAny([picker(),manage(),gate(),profileGate(name)]);
+     await authorizePinGate(name);
+     await awaitAny([picker(),manage()]);
+     await guard();
+     if (await checkName(name) !== 0) throw Error('PRIME_PROFILE_REMOVAL_NOT_VERIFIED');
+     await report('profile_removed');
    }
-   await report('profile_lock_saved');
+   return { outcome: 'verified', name };
  }
 
  async function createNamedProfile({name,approved=false,avatar=false,pin='',resumePin=false}={}){
@@ -272,7 +346,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
   let profileCreated=false;
   try{
    await guard();
-   if(await gate().count()){await report('account_pin_required');return {outcome:'review',reason:'PRIME_ACCOUNT_PIN_REQUIRED'};}
+   await authorizePinGate();
    if(resumePin){
     if((!await picker().count()&&!await manage().count())||await checkName(name)!==1)
      return {outcome:'review',reason:'PRIME_EXISTING_PROFILE_NOT_VERIFIED'};
@@ -290,13 +364,14 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
      await awaitAny([manage(),gate()]);
     }
    }
-   if(await gate().count()){await report('account_pin_required');return {outcome:'review',reason:'PRIME_ACCOUNT_PIN_REQUIRED'};}
+   await authorizePinGate();
    if(await manage().count()&&!await chooser().count()&&!await newProfile().count()){
     if(await checkName(name))return {outcome:'review',reason:'PRIME_NAME_ALREADY_EXISTS'};
     await guard();await (await control('Add new')).click();
     await awaitAny([gate(),chooser(),newProfile()]);
    }
-   if(await gate().count()){await report('account_pin_required');return {outcome:'review',reason:'PRIME_ACCOUNT_PIN_REQUIRED'};}
+   await authorizePinGate();
+   await awaitAny([chooser(),newProfile()]);
    if(await chooser().count()){
     await guard();
     const adult=role(/^Adult\b/i,'radio');
@@ -316,6 +391,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    await report('profile_name_ready');
    await guard();
    submitted=true;
+   await onMutation();
    await save.click();
    await awaitAny([picker(),manage()]);
    await guard();
@@ -330,6 +406,6 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    return {outcome:'review',reason,submitted,...(profileCreated?{profileCreated:true}:{})};
   }
  }
- return {createNamedProfile};
+ return {createNamedProfile,updateNamedProfile};
 }
 module.exports={controller,validName,validPin,isPrimePage,primeOrigin};

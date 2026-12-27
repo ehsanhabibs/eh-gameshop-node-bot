@@ -4,7 +4,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const primeHome = 'https://www.primevideo.com/';
 const primeHosts = new Set(['www.primevideo.com', 'primevideo.com']);
-const amazonHosts = new Set(['www.amazon.com', 'www.amazon.co.uk', 'www.amazon.ca', 'www.amazon.de', 'www.amazon.in', 'www.amazon.com.au']);
+const amazonHosts = new Set(['www.amazon.com', 'www.amazon.co.uk', 'www.amazon.ca', 'www.amazon.de', 'www.amazon.in', 'www.amazon.com.au', 'www.amazon.es', 'amazon.es']);
 const accountFlow = /^\/ap\/(?:signin|cvf|mfa|challenge|verify)(?:\/|$)/;
 const profilesPath = /^\/(?:region\/[a-z]+\/)?profiles\/?$/;
 const regionalPrefix = /^\/region\/[a-z]+(?=\/|$)/;
@@ -281,4 +281,43 @@ async function openPrimeStockSession(browser, credentials, {
   }
 }
 
-module.exports = { openPrimeStockSession };
+async function reauthenticatePrimeProfile(page, expected, { email, password }, {
+  onStatus = async () => {}, report = () => {}, approvalTimeoutMs = 240000,
+} = {}) {
+  let deadline = Date.now() + 20000;
+  let submitted = false;
+  let handedOff = false;
+  while (Date.now() < deadline) {
+    const url = secureUrl(page.url());
+    if (!url || (!primeHosts.has(url.hostname) && !amazonHosts.has(url.hostname))) throw Error('PRIME_PROFILE_REAUTH_ORIGIN_UNEXPECTED');
+    if (primeHosts.has(url.hostname) && await expected.count() === 1) {
+      if (handedOff) await onStatus('signed_in');
+      return;
+    }
+    const accountScreen = (amazonHosts.has(url.hostname) || primeHosts.has(url.hostname)) && accountFlow.test(url.pathname);
+    if (accountScreen) {
+      const challenge = page.locator('#auth-mfa-otpcode, input[autocomplete="one-time-code"], #captcha, #captchacharacters, iframe[title*="captcha" i], iframe[title*="puzzle" i]')
+        .or(page.getByText(/^(?:solve (?:this |the )?puzzle|approve (?:this|the) sign-in|two-step verification)$/i))
+        .filter({ visible: true });
+      if (!handedOff && (await challenge.count() || !isSignIn(url))) {
+        handedOff = true;
+        deadline = Date.now() + approvalTimeoutMs;
+        await onStatus('awaiting_approval', page);
+      }
+      if (isSignIn(url)) {
+        if (await page.locator('#auth-error-message-box:visible').count()) throw Error('PRIME_PROFILE_REAUTH_REJECTED');
+        const secret = await oneVisible(page.locator('#ap_password'));
+        const identifier = await oneVisible(page.locator('#ap_email, #ap_email_login'));
+        if (!submitted && secret && !await challenge.count()) {
+          await submitField(secret, password, 'password', url, report, identifier ? email : undefined);
+          submitted = true;
+          report('PROFILE_REAUTH_SUBMITTED');
+        }
+      }
+    }
+    await delay(250);
+  }
+  throw Error('PRIME_PROFILE_REAUTH_NOT_COMPLETED');
+}
+
+module.exports = { openPrimeStockSession, reauthenticatePrimeProfile };
