@@ -15,7 +15,8 @@ const botUrl = 'https://eh-gameshop-node-bot-production.up.railway.app';
 const cookieName = '__Host-crdesktop';
 const cookieLifetime = 12 * 60 * 60;
 const desktopPath = '/vnc.html?autoconnect=1&resize=scale&path=websockify';
-const liveDesktopPath='/vnc.html?autoconnect=1&resize=scale&view_only=1&reconnect=1&path=websockify-live';
+const liveDesktopPath='/vnc.html?autoconnect=1&resize=scale&view_only=0&reconnect=1&path=websockify';
+const readOnlyDesktopPath='/vnc.html?autoconnect=1&resize=scale&view_only=1&reconnect=1&path=websockify-live';
 const viewerLinks = [
   ['noVNC HTML5 · Connect চাপো', '/vnc.html?autoconnect=0&resize=scale&path=websockify'],
   ['noVNC Auto · সরাসরি খুলবে', desktopPath],
@@ -1066,7 +1067,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return res.end(JSON.stringify({ stockId, status, paused, workerOnline: Boolean(worker), canStop: statusInfo().canStop }));
       }
       if (route==='/prime-stock' && req.method==='GET') {
-        return html(res,200,require('./prime-stock-page').primeStockPage(escapeHtml(desktopPath)));
+        return html(res,200,require('./prime-stock-page').primeStockPage(escapeHtml(liveDesktopPath)));
       }
       if(route==='/prime-access'&&req.method==='GET'){
         return html(res,200,'<h1>Amazon Prime · Profile management</h1><p id="access-status">Verifying secure Telegram link…</p>'+
@@ -1509,7 +1510,9 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return redirect(res,liveDesktopPath);
       }
       if (route === '/viewer' && req.method === 'GET') {
-        return html(res, 200, '<h1>Chrome ডেস্কটপ</h1>' + viewerMenu + '<p><a href="/">Runner ড্যাশবোর্ড</a></p>');
+        return html(res, 200, '<h1>Chrome ডেস্কটপ</h1>' + viewerMenu +
+          (session.admin ? '<p><a href="' + escapeHtml(readOnlyDesktopPath) + '" target="_blank" rel="noopener">Live Desktop · View only</a></p>' : '') +
+          '<p><a href="/">Runner ড্যাশবোর্ড</a></p>');
       }
       if (route === '/' && req.method === 'GET') {
         const info = statusInfo(session.key);
@@ -1518,7 +1521,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         const fact = (label,id,value) => '<div class="fact"><span>'+escapeHtml(label)+'</span><strong id="'+id+'">'+escapeHtml(value)+'</strong></div>';
         return html(res, 200, '<section class="panel hero"><div class="eyebrow tech-eyebrow">Runner overview<svg class="circuit-line" viewBox="0 0 160 13" preserveAspectRatio="none" aria-hidden="true"><path d="M0 11h9l10-9h141" stroke="currentColor" fill="none" stroke-width="1"/></svg><span class="tech-stripes" aria-hidden="true">///</span></div><h1><span class="overview-title-bot">'+glyph('bot')+'</span>Automation Center</h1>' + '<span class="overview-status" id="worker-status" role="status" data-service="'+info.overview.tone+'" data-active="'+(info.overview.active?'yes':'no')+'" data-waiting="'+(info.overview.text.endsWith('WAITING FOR ORDER')?'yes':'no')+'"><span class="overview-mode" id="worker-mode" data-mode="'+(info.overviewMode==='AUTO MODE'?'auto':'manual')+'" title="'+escapeHtml(info.overviewMode)+'" aria-label="'+escapeHtml(info.overviewMode)+'">'+glyph('bot')+glyph('operator')+'<span>MODE</span></span><span class="overview-state"><span class="overview-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="worker-state">'+escapeHtml(info.overview.text)+'</span></span></span>' +
           '<p id="worker-detail" role="status" class="muted">' + escapeHtml(info.detail) + '</p><div class="overview-meta"><small class="live-caption" id="live-caption"><i aria-hidden="true"></i><span>Live status · 3s REFRESH</span></small><details class="appearance-menu" id="appearance-menu"><summary aria-label="Change appearance" title="Change appearance"><svg class="appearance-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.5a1.8 1.8 0 0 0 1.3-3c-.8-.8-.2-2 1-2H18a3 3 0 0 0 3-3 9 9 0 0 0-9-10Z"/><path d="M7.5 10h.01M10 6.7h.01M15 7.5h.01M17.5 11h.01" stroke-width="2.8"/></svg><span>Theme</span></summary><div class="appearance-options"><small>Appearance</small><div class="theme-tabs" id="runner-theme" role="group" aria-label="Dashboard appearance"><button type="button" data-theme="classic" aria-pressed="true">Classic</button><button type="button" data-theme="soft" aria-pressed="false">Soft</button><button type="button" data-theme="hybrid" aria-pressed="false">Hybrid</button></div><small class="clock-options-title">Clock style</small><div class="clock-options" id="clock-options" role="group" aria-label="Clock style"><button type="button" data-clock="rail" aria-pressed="true">Precision Rail</button><button type="button" data-clock="terminal" aria-pressed="false">Digital Terminal</button><button type="button" data-clock="segmented" aria-pressed="false">Segmented Clock</button><button type="button" data-clock="warm" aria-pressed="false">Warm Champagne</button></div></div></details></div>'+(session.admin?'<nav class="nav">'+tile('#browser-controls','monitor','Browser Controls','Start · Stop')+tile('/saved-accounts','users','Saved Accounts','Full email · Switch')+(familyEnabled?tile('#family-controls','mail','Google Family','Manager · Login'):'')+tile('#storage-controls','drive','Storage &amp; Cleanup','Cache · Reset')+'</nav>':'')+'</section>' +
-          (session.admin?'<section class="panel engine-panel" id="service-logins">'+engineHeading()+Object.keys(services).map(k=>serviceRow(k,info.exclusiveMode)).join('')+'<a class="button success" href="/live-desktop" target="_blank" rel="noopener">'+glyph('monitor')+' LIVE DESKTOP · View only</a><small>Automation চলবে · Keyboard / touch input বন্ধ</small>':'')+
+          (session.admin?'<section class="panel engine-panel" id="service-logins">'+engineHeading()+Object.keys(services).map(k=>serviceRow(k,info.exclusiveMode)).join('')+'<a class="button success" href="/live-desktop" target="_blank" rel="noopener">'+glyph('monitor')+' LIVE DESKTOP · Control</a>':'')+
           (session.admin?'<div class="mode-info"><strong id="service-mode-label">'+escapeHtml(info.exclusiveMode?services[info.exclusiveMode].name+' · Selected':info.resetHold?'Login required · Queue paused':'Automatic queue')+'</strong><small id="service-mode-note">'+(info.resetHold?'Login ও Verify করার পরে Resume করুন।':info.exclusiveMode?'Login first, then run selected service or resume auto.':'YouTube orders have priority.')+'</small></div><div class="global-controls"><form id="service-run" method="post" action="/service/run"'+(!['crunchyroll','youtube'].includes(info.exclusiveMode)||info.exclusiveRun||info.familySetupPending?' hidden':'')+'><button class="success">'+glyph('play')+' Verify &amp; run</button></form><form id="service-resume" method="post" action="/service/resume"'+(info.familySetupPending||!info.exclusiveMode&&!info.resetHold?' hidden':'')+'><button>'+glyph('exit')+' Resume auto</button></form></div>'+'</section>':'') +
 
           '<section class="panel account-control-panel" id="account-controls" data-account-tab="crunchyroll"><div class="account-control-heading"><h2>Account Control</h2>'+(session.admin?'<a href="/saved-accounts">Saved accounts</a>':'')+'</div>'+

@@ -56,7 +56,7 @@ function primeStockPage(desktopUrl) {
           awaiting_approval:'Amazon-এর যাচাই শেষ করো। Runner একই কাজ থেকে এগোবে।',
           awaiting_continue:'Amazon পেজে Continue shopping চাপো।',
           awaiting_puzzle:'Amazon-এর পাজল শেষ করো। Runner একই কাজ থেকে এগোবে।',
-          awaiting_pin_form:'Prime Video-র PIN সেটিংসে Create চাপো। Runner PIN বসাবে।',
+          awaiting_pin_form:'ওই প্রোফাইলের PIN সেটিংসে Create বা Update চাপো। Runner PIN বসাবে।',
           stock_sync:'যাচাই করা ফল Telegram Stock-এ সেভ হচ্ছে…',
         };
         status.textContent = progress+' · '+(prompts[run.state] || (run.state === 'signing_in' ? 'Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…' : labels[run.action] + ' চলছে…'));

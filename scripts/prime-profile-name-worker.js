@@ -247,46 +247,63 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return temporaryPin;
  }
 
- async function setNewProfilePin(name,pin,{ existing = false } = {}){
-   const options = { allowReset: existing };
-   const reset = await openProfilePinSettings(name, options);
+ async function openPinForm(name, {existing, title, create, update}) {
+   const prompt = title.or(profileGate(name)).or(gate());
+   if (await prompt.count()) return;
+   let openingStep = 'CONTROL';
+   try {
+     await create.or(update).first().waitFor({timeout:5000});
+     const alreadySet = await update.count() === 1;
+     if (alreadySet && !existing) throw Error('PRIME_PROFILE_PIN_ALREADY_SET');
+     const button = alreadySet ? update : create;
+     if (await button.count() !== 1) throw Error('PRIME_PIN_FORM_CONTROL_AMBIGUOUS');
+     await guard();
+     await report('profile_pin_form_opening '+(alreadySet ? 'UPDATE' : 'CREATE'));
+     openingStep = 'CLICK';
+     if (await button.isEnabled()) {
+       await button.click({timeout:5000});
+       openingStep = 'DIALOG';
+       await prompt.first().waitFor({timeout:8000});
+       return;
+     }
+     openingStep = 'DISABLED';
+   } catch (error) {
+     if (error?.name !== 'TimeoutError') throw error;
+   }
+   if (await prompt.count()) return;
+   await report('profile_pin_open_unconfirmed '+openingStep);
+   if (typeof onPinFormHelp !== 'function') throw Error('PRIME_PIN_FORM_NOT_OPENED');
+   await guard();
+   await onPinFormHelp(true);
+   try { await prompt.first().waitFor({timeout:90000}); }
+   catch (error) {
+     if (error?.name === 'TimeoutError') throw Error('PRIME_PIN_FORM_NOT_OPENED');
+     throw error;
+   } finally { await onPinFormHelp(false); }
+ }
+
+ async function setNewProfilePin(name,pin,{existing=false} = {}) {
+   const options = {allowReset:existing};
+   const reset = await openProfilePinSettings(name,options);
    const createTitle = text(exactName('Create '+name+' profile PIN'));
    const updateTitle = text(exactName('Update '+name+' profile PIN')).or(text(exactName('Change '+name+' profile PIN')));
-   const title = createTitle.or(updateTitle);
+   const title = existing ? createTitle.or(updateTitle) : createTitle;
    const update = profilePinControl('Update');
    const create = profilePinControl('Create');
    if (!pin) {
-     await update.waitFor({ timeout: 5000 });
+     await update.waitFor({timeout:5000});
      await report('profile_pin_already_saved');
-     await saveProfileLock(name, true);
+     await saveProfileLock(name,true);
      return;
    }
    if (!reset) {
-     let openingStep = 'CONTROL';
-     try {
-       await create.or(update).first().waitFor({timeout:5000});
-       const alreadySet = await update.count() === 1;
-       if (alreadySet && !existing) throw Error('PRIME_PROFILE_PIN_ALREADY_SET');
-       await guard();
-       await report('profile_pin_form_opening');
-       openingStep = 'CLICK';
-       await (alreadySet ? update : create).click({ timeout: 5000 });
-       openingStep = 'DIALOG';
-       await awaitAny([title, profileGate(name), gate()]);
-       await authorizePinGate(name, options);
-       await title.waitFor({ timeout: 6000 });
-     } catch (error) {
-       if (error?.name !== 'TimeoutError' && !(error instanceof AggregateError)) throw error;
-       await report('profile_pin_open_unconfirmed '+openingStep);
-       if (typeof onPinFormHelp !== 'function' || existing) throw Error('PRIME_PIN_FORM_NOT_OPENED');
-       await guard();
-       await onPinFormHelp(true);
-       try { await createTitle.waitFor({ timeout: 90000 }); }
-       catch { throw Error('PRIME_PIN_FORM_NOT_OPENED'); }
-       finally { await onPinFormHelp(false); }
-     }
+     await openPinForm(name,{existing,title,create,update});
+     await authorizePinGate(name,options);
+     await title.waitFor({timeout:8000}).catch(error => {
+       if (error?.name === 'TimeoutError') throw Error('PRIME_PIN_FORM_NOT_OPENED');
+       throw error;
+     });
    }
-
    await submitProfilePin(title,pin,{freshNotice:await createTitle.count() === 0});
    await saveProfileLock(name,true,{knownPin:pin});
  }
