@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -38,7 +38,9 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
               html = '<p>Click the button below to continue shopping</p><form><input type="hidden" name="step" value="email"><input type="submit" value="Continue shopping"></form>';
             }
             if (step === 'email') {
-              html = continueOverride
+              html = wrappedContinue
+                ? '<form action="/ap/signin?step=password" method="post"><input id="ap_email_login" name="email"><span id="continue"><input type="submit" value="Continue" disabled></span><button type="button">Use a passkey</button></form><script>document.querySelector("#ap_email_login").addEventListener("input",()=>setTimeout(()=>document.querySelector("#continue input").disabled=false,100))</script>'
+                : continueOverride
                 ? '<form action="/unused" method="post"><input id="ap_email" name="email"><button id="continue" formaction="/ap/signin?step=password">Continue</button></form>'
                 : '<form action="/ap/signin?step=password" method="post"><input id="ap_email" name="email"><button id="continue">Continue</button></form>';
             }
@@ -103,6 +105,15 @@ test('signs into the selected Stock in a fresh context and waits for the owner a
       assert.deepEqual(result, { outcome: 'verified', name: 'Temporary test profile' });
     } finally { await browser.close(); }
   }
+});
+
+test('submits the native Continue control inside an Amazon-style wrapper', { skip: !executablePath }, async () => {
+  const { browser, wrapped, submitted } = await fixture({ wrappedContinue: true });
+  try {
+    const session = await openPrimeStockSession(wrapped, credentials, { signInTimeoutMs: 8000 });
+    assert.equal(new URL(session.page.url()).pathname, '/profiles');
+    assert.deepEqual(submitted, [{ email: credentials.email }, { password: credentials.password }]);
+  } finally { await browser.close(); }
 });
 
 test('reports a sign-in response without fields and sends no credentials', { skip: !executablePath }, async () => {
