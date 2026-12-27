@@ -957,9 +957,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     return { error: result.status };
   }
 
-  async function runPrimeStock(run, credentials, pin, accountPin, task) {
+  async function runPrimeStock(run, credentials, pin, pins, accountPin, task) {
     let browser, context;
-    let mutationPossible = false, profileCreated = false, outcome = 'review', reason = '';
+    const { runPrimeProfileAction, runPrimeProfileBatch, failureCode } = require('./prime-stock-batch');
+    const batch = Array.isArray(credentials.names);
+    let result = batch ? { results:[], reason:'' } : { outcome:'review', mutationPossible:false, reason:'' };
     const onStatus = async (status, page) => {
       if (['awaiting_approval','awaiting_continue','awaiting_puzzle'].includes(status)) {
         run.state = status;
@@ -970,33 +972,26 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     };
     const report = event => console.log('PRIME_STOCK_LOGIN '+event);
     try {
-      const { openPrimeStockSession, reauthenticatePrimeProfile } = require('./prime-stock-login');
-      const prime = require('../scripts/prime-profile-name-worker');
+      const { openPrimeStockSession } = require('./prime-stock-login');
       browser = await require('playwright').chromium.connectOverCDP('http://127.0.0.1:'+chromeDebugPort,{timeout:10000});
       const opened = await openPrimeStockSession(browser, credentials, { report, onStatus });
       context = opened.context;
       const page = opened.page;
-      const controller = prime.controller(page, {
+      const options = {
         verifyAccount: async candidate => candidate === page && candidate.context() === context && !candidate.isClosed(),
-        accountPin, profilePin: credentials.profilePin,
-        reauthenticate: (candidate, expected) => reauthenticatePrimeProfile(candidate, expected, credentials, { report, onStatus }),
-        onMutation: async () => { mutationPossible = true; },
+        accountPin, onStatus,
         onPinFormHelp: async waiting => {
           run.state = waiting ? 'awaiting_pin_form' : 'working';
           if (waiting) await page.bringToFront();
         },
-        report: async event => {
-          if (event === 'profile_name_verified') profileCreated = true;
-          console.log('PRIME_PROFILE_STAGE '+event);
-        },
-      });
-      const result = credentials.action === 'add'
-        ? await controller.createNamedProfile({ name: credentials.name, approved: true, avatar: true, pin })
-        : await controller.updateNamedProfile({ name: credentials.name, action: credentials.action, pin });
-      outcome = result.outcome;
-      reason = result.reason || '';
+        report: event => console.log('PRIME_PROFILE_STAGE '+event),
+        onProgress: index => { run.index = index; run.state = 'working'; },
+      };
+      result = batch
+        ? await runPrimeProfileBatch(opened, credentials, pins, options)
+        : await runPrimeProfileAction(page, credentials, {name:credentials.name, pin, profilePin:credentials.profilePin}, options);
     } catch (error) {
-      reason = /^PRIME_[A-Z0-9_]+$/.test(error?.message || '') ? error.message : 'PRIME_STOCK_ACTION_UNCONFIRMED';
+      result.reason = failureCode(error);
     } finally {
       if (context) await context.close().catch(() => {});
       if (browser) await browser.close().catch(() => {});
@@ -1004,11 +999,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     }
     run.state = 'stock_sync';
     for (let attempt = 0; attempt < 4; attempt++) {
-      const saved = await primeStockAccess({ action: 'finish', jobTicket: task, outcome, reason, mutationPossible, profileCreated,
-        pin: outcome === 'verified' ? pin : '' }).catch(() => ({ error: 503 }));
+      const saved = await primeStockAccess({ action: 'finish', jobTicket: task, ...result }).catch(() => ({ error: 503 }));
       if (!saved.error) {
         run.state = saved.state;
         run.reason = saved.reason;
+        run.completed = saved.completed;
         console.log('PRIME_STOCK_RESULT '+credentials.action+' '+run.state+(run.reason ? ' '+run.reason : ''));
         return;
       }
@@ -1148,15 +1143,15 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (['/prime-stock/info','/prime-stock/start','/prime-stock/status'].includes(route)&&req.method==='POST') {
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
         const form=await body(req);
-        const task=form.get('task'),pin=form.get('pin')||'',accountPin=form.get('accountPin')||'';
+        const task=form.get('task'),pin=form.get('pin')||'',pins=form.getAll('pins'),accountPin=form.get('accountPin')||'';
         if(!/^[\w-]{43}$/.test(task||''))return res.writeHead(400).end();
         const existing=primeStockRuns.get(task);
         if (existing) {
           if (existing.admin!==session.admin||existing.expires<=Date.now()) return res.writeHead(404).end();
           if(route.endsWith('/start'))return res.writeHead(202).end();
           res.writeHead(200,{'Content-Type':'application/json'});
-          const {state,name,reason,action,stockId}=existing;
-          return res.end(JSON.stringify({state,name,reason,action,stockId}));
+          const {state,name,names,reason,action,stockId,index,completed}=existing;
+          return res.end(JSON.stringify({state,name,names,reason,action,stockId,index,completed}));
         }
         if(route.endsWith('/status'))return res.writeHead(404).end();
         if(route.endsWith('/info')){
@@ -1166,7 +1161,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           return res.end(JSON.stringify(info));
         }
         const prime=require('../scripts/prime-profile-name-worker');
-        if((pin&&!prime.validPin(pin))||(accountPin&&!prime.validPin(accountPin)))return res.writeHead(422).end();
+        if((pin&&!prime.validPin(pin))||(accountPin&&!prime.validPin(accountPin))||
+           pins.length>5||pins.some(value=>value&&!prime.validPin(value)))return res.writeHead(422).end();
         if((exclusiveMode&&exclusiveMode!=='prime')||exclusiveRun||modeChanging||worker&&queueHadJob||
            switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||checkingQueue||
            activeCrLogin()||pendingLogin||pendingFamilySetup||familyWindowOpen()||
@@ -1181,17 +1177,20 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
             const done=await Promise.race([Promise.all(drains).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),25000);})]);
             if(!done||worker||familyWorker){modeChanging=false;return res.writeHead(409).end();}
           }
-          const info=await primeStockAccess({action:'start',ticket:session.admin,jobTicket:task,pin});
+          const info=await primeStockAccess({action:'start',ticket:session.admin,jobTicket:task,pin,pins});
           if(info.error){modeChanging=false;return res.writeHead(info.error).end();}
-          if(!prime.validName(info.name)||!['add','remove','pin','unpin'].includes(info.action)||
+          const batch=Array.isArray(info.names);
+          const validTargets=batch ? info.names.length===pins.length && info.names.length>=2 &&
+            info.names.every(prime.validName) && Array.isArray(info.profilePins) && info.profilePins.length===pins.length : prime.validName(info.name);
+          if(!validTargets||!['add','remove','pin','unpin'].includes(info.action)||
              typeof info.email!=='string'||typeof info.password!=='string'){
             modeChanging=false;
             return res.writeHead(422).end();
           }
           for(const [id,run] of primeStockRuns)if(run.expires<=Date.now())primeStockRuns.delete(id);
-          const run={admin:session.admin,state:'signing_in',stockId:info.stockId,name:info.name,action:info.action,expires:Date.now()+20*60*1000};
+          const run={admin:session.admin,state:'signing_in',stockId:info.stockId,name:info.name,names:info.names,action:info.action,expires:Date.now()+(batch?40:20)*60*1000};
           primeStockRuns.set(task,run);
-          void runPrimeStock(run,info,pin,accountPin,task);
+          void runPrimeStock(run,info,pin,pins,accountPin,task);
           return res.writeHead(202).end();
         }catch{
           modeChanging=false;
