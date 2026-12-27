@@ -28,7 +28,7 @@ async function restoreProfileList(page, destination) {
 }
 
 async function runPrimeProfileAction(page, credentials, target, {
-  verifyAccount, accountPin, onStatus, report, onPinFormHelp,
+  verifyAccount, accountPin, accountPinPolicy, onStatus, report, onPinFormHelp,
 }) {
   let mutationPossible = false;
   let profileCreated = false;
@@ -36,7 +36,7 @@ async function runPrimeProfileAction(page, credentials, target, {
   const crash = () => { crashed = true; report('prime_tab_crashed'); };
   page.once('crash',crash);
   const worker = controller(page,{
-    verifyAccount, accountPin, profilePin:credentials.action === 'remove-live' ? target.pin : target.profilePin,
+    verifyAccount, accountPin, accountPinPolicy, profilePin:credentials.action === 'remove-live' ? target.pin : target.profilePin,
     reauthenticate:(candidate,expected) => reauthenticatePrimeProfile(candidate,expected,credentials,{report,onStatus}),
     onMutation:async () => { mutationPossible = true; },
     onPinFormHelp,

@@ -19,7 +19,7 @@ function primeProfileListUrl(value) {
   return destination;
 }
 
-function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accountPin='', profilePin='', reauthenticate, onMutation=async()=>{}}={}){
+function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accountPin='', accountPinPolicy, profilePin='', reauthenticate, onMutation=async()=>{}}={}){
  if(typeof verifyAccount!=='function')throw Error('PRIME_ACCOUNT_VERIFIER_REQUIRED');
  const visible=l=>l.filter({visible:true});
  const text=name=>visible(page.getByText(name,{exact:true}));
@@ -95,25 +95,139 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return title.locator('xpath=ancestor::*[.//input[not(@type="hidden")] and .//*[normalize-space(text())="Submit"]][1]');
  }
 
- async function enterPin(title, pin) {
+ function pinFields(title) {
+   return visible(pinDialog(title).locator('input:not([type="hidden"]):not([readonly]):enabled'));
+ }
+
+ async function accountPinLength(title) {
+   const dialog = pinDialog(title);
+   const fields = pinFields(title);
+   const count = await fields.count();
+   const description = (await dialog.innerText()).toLowerCase();
+   const lengths = new Set(Array.from(description.matchAll(/\b([45])[-\s]+(?:digit|number)/g), match => Number(match[1])));
+   if (count === 1) {
+     const max = Number(await fields.getAttribute('maxlength'));
+     if (max === 4 || max === 5) lengths.add(max);
+   } else if (count === 4 || count === 5) lengths.add(count);
+   else throw Error('PRIME_ACCOUNT_PIN_FORM_UNEXPECTED');
+   if (lengths.size > 1) throw Error('PRIME_ACCOUNT_PIN_FORM_UNEXPECTED');
+   return [...lengths][0] || 5;
+ }
+
+ async function enterPin(title, pin, {length=5,beforeSubmit}={}) {
    await guard();
    const dialog = pinDialog(title);
-   const fields = visible(dialog.locator('input:not([type="hidden"]):not([readonly]):enabled'));
+   const fields = pinFields(title);
    const count = await fields.count();
-   if (!validPin(pin) || (count !== 1 && count !== 5)) throw Error('PRIME_PROFILE_PIN_FORM_UNEXPECTED');
+   if (typeof pin !== 'string' || !/^\d+$/.test(pin) || pin.length !== length ||
+       (count !== 1 && count !== length)) throw Error('PRIME_PROFILE_PIN_FORM_UNEXPECTED');
    for (const [index, value] of (count === 1 ? [pin] : [...pin]).entries()) {
      const field = fields.nth(index);
      await field.fill(value);
      if (await field.inputValue() !== value) throw Error('PRIME_PROFILE_PIN_INPUT_INCOMPLETE');
    }
-   await (await control('Submit', dialog)).click({ timeout: 8000 });
+   const submit = await control('Submit', dialog);
+   await beforeSubmit?.();
+   await submit.click({ timeout: 8000 });
+ }
+
+ const accountPinReset = Symbol('account PIN reset');
+ const accountPinRejected = /^(?:(?:(?:that|this|the) )?(?:(?:account )?PIN) (?:doesn['’]t match your account|is incorrect|is invalid)|incorrect (?:account )?PIN|invalid (?:account )?PIN)[.!]?(?: Please try again[.!]?)?$/i;
+
+ async function tryAccountPin(title, pin, length) {
+   const rejection = visible(pinDialog(title).getByText(accountPinRejected)).first();
+   let staleError;
+   await enterPin(title, pin, {length,beforeSubmit:async () => {
+     if (await rejection.count()) staleError = await rejection.elementHandle({timeout:1000});
+   }});
+   try {
+     return await Promise.any([
+       (async () => {
+         const ready = chooser().or(newProfile()).or(picker()).or(manage()).first();
+         await title.waitFor({state:'hidden',timeout:6500});
+         await ready.waitFor({timeout:6500});
+         if (await title.count()) throw Error('PRIME_ACCOUNT_PIN_GATE_STILL_VISIBLE');
+         return 'accepted';
+       })(),
+       (async () => {
+         try {
+           if (staleError) await staleError.waitForElementState('hidden',{timeout:3000});
+           await rejection.waitFor({timeout:6000});
+           return 'rejected';
+         } finally {
+           await staleError?.dispose().catch(() => {});
+         }
+       })(),
+     ]);
+   } catch {
+     throw Error('PRIME_ACCOUNT_PIN_OUTCOME_UNCONFIRMED');
+   }
+ }
+
+ async function resetCreationAccountPin(title, defaultPin, length) {
+   if (typeof reauthenticate !== 'function') throw Error('PRIME_PROFILE_REAUTH_UNAVAILABLE');
+   await guard();
+   const forgot = await control(/^Forgot (?:Account )?PIN\??$/i,pinDialog(title)).catch(() => {
+     throw Error('PRIME_ACCOUNT_FORGOT_PIN_UNAVAILABLE');
+   });
+   await report('account_pin_reset_opening');
+   await forgot.click({timeout:6000});
+   const reset = text(/^Reset (?:Prime Video )?Account PIN$/i);
+   const create = text(/^Create (?:Prime Video )?Account PIN$/i);
+   await reset.waitFor({timeout:8000});
+   const confirm = reset.locator('xpath=ancestor::*[.//*[normalize-space(text())="Submit"] and .//*[normalize-space(text())="Cancel"]][1]');
+   await guard();
+   await (await control('Submit',confirm)).click({timeout:8000});
+   await reauthenticate(page,create);
+   await create.waitFor({timeout:8000});
+   if (await accountPinLength(create) !== length) throw Error('PRIME_DEFAULT_ACCOUNT_PIN_LENGTH_MISMATCH');
+   const notice = text(/^(?:(?:Prime Video )?Account PIN )?Successfully saved[.!]?$/i);
+   if (await notice.count()) throw Error('PRIME_ACCOUNT_PIN_SAVE_UNCONFIRMED');
+   await enterPin(create,defaultPin,{length});
+   const settings = text('Prime Video Account PIN');
+   await Promise.all([
+     create.waitFor({state:'hidden',timeout:8000}),
+     notice.waitFor({timeout:8000}),
+     settings.waitFor({timeout:8000}),
+   ]).catch(() => { throw Error('PRIME_ACCOUNT_PIN_SAVE_UNCONFIRMED'); });
+   await guard();
+   await accountPinPolicy.onReset(defaultPin);
+   accountPinPolicy.accepted = defaultPin;
+   await report('account_pin_reset_verified');
+   return accountPinReset;
+ }
+
+ async function authorizeCreationAccountPin(title, readback) {
+   const length = await accountPinLength(title);
+   const {accepted,defaultPin,stockPin,onReset} = accountPinPolicy;
+   const fits = pin => typeof pin === 'string' && /^\d+$/.test(pin) && pin.length === length;
+   // A successful candidate is shared across the batch so each profile need not retry the same rejected PIN.
+   const first = fits(accountPin) ? accountPin : defaultPin;
+   const candidates = fits(accepted) ? [accepted] : [...new Set([first,stockPin].filter(fits))];
+   if (!candidates.length) throw Error(defaultPin ? 'PRIME_DEFAULT_ACCOUNT_PIN_LENGTH_MISMATCH' : 'PRIME_ACCOUNT_PIN_REQUIRED');
+   for (const pin of candidates) {
+     const status = await tryAccountPin(title,pin,length);
+     if (status === 'accepted') {
+       await guard();
+       accountPinPolicy.accepted = pin;
+       await report('account_pin_accepted');
+       return false;
+     }
+     await report('account_pin_rejected');
+   }
+   if (!readback || typeof onReset !== 'function' || accepted) {
+     throw Error('PRIME_ACCOUNT_PIN_NOT_ACCEPTED');
+   }
+   if (!fits(defaultPin)) throw Error(defaultPin ? 'PRIME_DEFAULT_ACCOUNT_PIN_LENGTH_MISMATCH' : 'PRIME_ACCOUNT_PIN_NOT_ACCEPTED');
+   if (!candidates.includes(defaultPin)) throw Error('PRIME_ACCOUNT_PIN_NOT_ACCEPTED');
+   return resetCreationAccountPin(title,defaultPin,length);
  }
 
  const deferredProfilePin = Symbol('deferred profile PIN');
  const deferImportPin = async (name, options) =>
    options?.inspectOnly && !validPin(options.knownPin) && await profileGate(name).count() === 1;
  async function authorizePinGate(name, {
-   allowReset = false, knownPin = profilePin, onProfilePinAccepted,
+   allowReset = false, knownPin = profilePin, onProfilePinAccepted, creation = false, resetReadback,
  } = {}) {
    const local = name ? profileGate(name) : null;
    if (local && await local.count()) {
@@ -155,6 +269,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      }
    }
    if (await gate().count()) {
+     if (creation && accountPinPolicy) return authorizeCreationAccountPin(gate(),resetReadback);
      if (!validPin(accountPin)) throw Error('PRIME_ACCOUNT_PIN_REQUIRED');
      await enterPin(gate(), accountPin);
      try { await gate().waitFor({ state: 'hidden', timeout: 6000 }); }
@@ -527,23 +642,11 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return { outcome: 'verified', name };
  }
 
- async function createNamedProfile({name,approved=false,avatar=false,pin='',resumePin=false}={}){
-  if(!approved||!validName(name))throw Error('PRIME_INVALID_OR_UNAPPROVED_PROFILE_NAME');
-  if(pin&&!validPin(pin))throw Error('PRIME_PROFILE_PIN_INVALID');
-  let submitted=false;
-  let profileCreated=false;
-  try{
-   await guard();
-   await authorizePinGate();
-   if(resumePin){
-    if((!await picker().count()&&!await manage().count())||await checkName(name)!==1)
-     return {outcome:'review',reason:'PRIME_EXISTING_PROFILE_NOT_VERIFIED'};
-    profileCreated=true;
-    await setNewProfilePin(name,pin);
-    return {outcome:'verified',name};
-   }
+ async function openNewProfile(name, resetReadback) {
+   const authorize = () => authorizePinGate(undefined,{creation:true,resetReadback});
+   if (await authorize() === accountPinReset) return accountPinReset;
    if(await picker().count()&&!await chooser().count()){
-    if(await checkName(name))return {outcome:'review',reason:'PRIME_NAME_ALREADY_EXISTS'};
+    if(await checkName(name))throw Error('PRIME_NAME_ALREADY_EXISTS');
     if(await role('Add new').or(role('Add new','link')).or(text('Add new')).count()){
      await (await control('Add new')).click();
      await awaitAny([chooser(),newProfile(),gate()]);
@@ -552,13 +655,38 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      await awaitAny([manage(),gate()]);
     }
    }
-   await authorizePinGate();
+   if (await authorize() === accountPinReset) return accountPinReset;
    if(await manage().count()&&!await chooser().count()&&!await newProfile().count()){
-    if(await checkName(name))return {outcome:'review',reason:'PRIME_NAME_ALREADY_EXISTS'};
+    if(await checkName(name))throw Error('PRIME_NAME_ALREADY_EXISTS');
     await guard();await (await control('Add new')).click();
     await awaitAny([gate(),chooser(),newProfile()]);
    }
-   await authorizePinGate();
+   return authorize();
+ }
+
+ async function createNamedProfile({name,approved=false,avatar=false,pin='',resumePin=false}={}){
+  if(!approved||!validName(name))throw Error('PRIME_INVALID_OR_UNAPPROVED_PROFILE_NAME');
+  if(pin&&!validPin(pin))throw Error('PRIME_PROFILE_PIN_INVALID');
+  let submitted=false;
+  let profileCreated=false;
+  try{
+   await guard();
+   if(resumePin){
+    await authorizePinGate();
+    if((!await picker().count()&&!await manage().count())||await checkName(name)!==1)
+     return {outcome:'review',reason:'PRIME_EXISTING_PROFILE_NOT_VERIFIED'};
+    profileCreated=true;
+    await setNewProfilePin(name,pin);
+    return {outcome:'verified',name};
+   }
+   const readback = accountPinPolicy ? currentProfileListUrl() : null;
+   if (await openNewProfile(name,readback) === accountPinReset) {
+     const response = await page.goto(readback.href,{waitUntil:'domcontentloaded',timeout:12000});
+     if (!response?.ok() || new URL(page.url()).origin !== readback.origin) throw Error('PRIME_PROFILE_LIST_READBACK_UNAVAILABLE');
+     await awaitAny([picker(),manage(),gate()]);
+     await guard();
+     await openNewProfile(name,null);
+   }
    await awaitAny([chooser(),newProfile()]);
    if(await chooser().count()){
     await guard();
