@@ -84,6 +84,7 @@ async function runPrimeProfileBatch(opened, credentials, pins, options) {
         !candidate.isClosed() && new URL(candidate.url()).origin === destination.origin,
     });
     results.push({index,...result});
+    options.report('profile_action_result '+(index+1)+' '+result.outcome+(result.reason?' '+result.reason:''));
     if (result.outcome !== 'verified' && (result.mutationPossible || !preMutationSkips.has(result.reason))) {
       reason = result.reason;
       break;
