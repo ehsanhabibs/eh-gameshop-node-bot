@@ -93,3 +93,16 @@ test('status update phrasing is read-only and protected from model overrides',as
 test('Bangla payment report is not a write request',()=>{
  assert.notEqual(query('আজকে কয়টা পেমেন্ট হয়েছে').kind,'blocked');
 });
+
+test('named profile validity answers only the requested profile with admin date format',async()=>{
+ const {profileMatch,renderProfile}=require('../lib/eh-admin-assistant');
+ const sample={id:'STK-0002',product:'Prime',originalExpiry:'2027-01-02',email:'private@example.test',password:'SECRET_PASSWORD',profiles:[{profile:'Mr. Beast',customerExpiry:'2027-01-02',status:'Running'},{profile:'Other',customerExpiry:'2027-01-08',status:'Running'}]};
+ const match=profileMatch('Mr. Beast profile er meyad koto din baki',[sample],'STK-0002');
+ const msg=renderProfile(match.s,match.p,'2026-12-27');
+ assert.match(msg,/6 দিন বাকি/);assert.match(msg,/02 Jan 2027/);assert.doesNotMatch(msg,/Other|SECRET_PASSWORD|private@example/);
+ const replies=[];
+ const run=createAssistant({getStocks:()=>[sample],isAdmin:()=>true,clock:()=>Date.parse('2026-12-27T08:00:00Z'),classifier:async()=>null});
+ const call=text=>run({from:{id:1},chat:{type:'private'},message:{text},reply:async(...v)=>replies.push(v)},async()=>{});
+ await call('/ai stock 2 er details deo');assert.equal(replies.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data,'stock_account:STK-0002');
+ await call('Mr. Beast profile er meyad koto din baki');assert.match(replies.at(-1)[0],/6 দিন বাকি/);assert.equal(replies.at(-1)[1].parse_mode,'HTML');
+});
