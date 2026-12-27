@@ -4,6 +4,7 @@ const resultUrl = 'about:blank#eh-prime-stock-result';
 const actionLabels = {
   add:'Create profiles',
   remove:'Remove profiles',
+  rename:'Rename profiles',
   pin:'Set profile PIN',
   unpin:'Turn off profile lock',
   import:'Import profiles to Stock',

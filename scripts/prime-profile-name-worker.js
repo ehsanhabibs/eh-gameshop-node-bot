@@ -648,6 +648,44 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return { outcome: 'verified', name };
  }
 
+ async function renameNamedProfile({name,newName}) {
+   if (!validName(name) || !validName(newName) || name === newName) throw Error('PRIME_INVALID_PROFILE_ACTION');
+   await guard();
+   const readback = currentProfileListUrl();
+   if (!readback) throw Error('PRIME_PROFILE_LIST_READBACK_UNAVAILABLE');
+   if (normalize(name) !== normalize(newName) && await checkName(newName)) throw Error('PRIME_NAME_ALREADY_EXISTS');
+   await editNamedProfile(name);
+   const fields = visible(page.locator('input:not([type]), input[type="text"]'));
+   const matches = await fields.evaluateAll((inputs,old) => inputs.flatMap((input,index) =>
+     input.value.trim().normalize('NFC').toLowerCase() === old ? [index] : []),normalize(name));
+   if (matches.length !== 1) throw Error('PRIME_PIN_PROFILE_EDITOR_MISMATCH');
+   const input = fields.nth(matches[0]);
+   const save = await control(/^Save(?: changes)?$/i);
+   await input.fill(newName);
+   if (await input.inputValue() !== newName) throw Error('PRIME_NAME_INPUT_MISMATCH');
+   await guard();
+   await save.click({trial:true,timeout:8000});
+   await onMutation();
+   await save.click({timeout:8000});
+   const matchesSavedName = async () => {
+     await picker().or(manage()).first().waitFor({timeout:8000});
+     await guard();
+     return (await text(newName).count()) === 1 && (await checkName(newName)) === 1 &&
+       (normalize(name) === normalize(newName) || (await checkName(name)) === 0);
+   };
+   const verified = await matchesSavedName().catch(error => {
+     if (error?.name === 'TimeoutError' && !page.isClosed()) return false;
+     throw error;
+   });
+   if (!verified) {
+     await guard();
+     const response = await page.goto(readback.href,{waitUntil:'domcontentloaded',timeout:12000});
+     if (!response?.ok() || !await matchesSavedName()) throw Error('PRIME_PROFILE_RENAME_NOT_VERIFIED');
+   }
+   await report('profile_rename_verified');
+   return {outcome:'verified',name:newName};
+ }
+
  async function openNewProfile(name, resetReadback) {
    const authorize = () => authorizePinGate(undefined,{creation:true,resetReadback});
    if (await authorize() === accountPinReset) return accountPinReset;
@@ -728,6 +766,6 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return {outcome:'review',reason,submitted,...(profileCreated?{profileCreated:true}:{})};
   }
  }
- return {createNamedProfile,updateNamedProfile,inspectNamedProfile};
+ return {createNamedProfile,updateNamedProfile,inspectNamedProfile,renameNamedProfile};
 }
 module.exports={controller,validName,validPin,isPrimePage,primeOrigin,primeProfileListUrl};

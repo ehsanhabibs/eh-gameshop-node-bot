@@ -56,9 +56,17 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
           body='<h1>Manage profiles</h1>'+[...profiles].map(([n])=>'<article><span>'+escape(n)+'</span><a href="'+routeFor('editing',n)+'" aria-label="Edit '+escape(n)+'">✎</a></article>').join('');
           break;
         case 'editing':
-          body='<h1>Edit profile</h1><input value="'+escape(name)+'"><section><h2>Profile PIN and locks</h2><a href="'+routeFor('settings',name)+'">Manage</a></section>'+
+          body='<h1>Edit profile</h1>'+form('rename',name,'<input name="name" value="'+escape(name)+'"><button>Save changes</button>')+
+            '<section><h2>Profile PIN and locks</h2><a href="'+routeFor('settings',name)+'">Manage</a></section>'+
             '<section style="margin-top:550px"><h2>Remove profile</h2><a href="'+routeFor('remove-confirm',name)+'">Remove</a></section>';
           break;
+        case 'rename': {
+          const newName=submitted.get('name');
+          const previous=[...profiles];
+          profiles.clear();
+          for (const [key,value] of previous) profiles.set(key === name ? newName : key,value);
+          return bounce(route,list);
+        }
         case 'settings': body=pinSettings(); break;
         case 'create-pin':
         case 'update-pin':
@@ -97,6 +105,19 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
     const created=await run('add',pins);
     assert.deepEqual(created.results.map(row=>row.outcome),['verified','verified','verified']);
     assert.deepEqual([...profiles].map(([name,p])=>[name,p.pin,p.lock]),names.map((name,i)=>[name,pins[i],true]));
+
+    const rename = async (oldNames,newNames) => {
+      await page.goto(origin+list);
+      return runPrimeProfileBatch({context,page},{action:'rename',names:oldNames,newNames,profilePins:pins.slice(0,2)},['',''],
+        {onProgress(){},report(){},onStatus:async()=>{}});
+    };
+    const renamed = await rename(['Aster','Kai'],['Aster Vale','Kai Ren']);
+    assert.deepEqual(renamed.results.map(row => row.outcome),['verified','verified']);
+    assert.equal(profiles.has('Aster'),false);
+    assert.deepEqual(profiles.get('Aster Vale'),{pin:pins[0],lock:true});
+    assert.deepEqual(profiles.get('Kai Ren'),{pin:pins[1],lock:true});
+    const restored = await rename(['Aster Vale','Kai Ren'],['Aster','Kai']);
+    assert.deepEqual(restored.results.map(row => row.outcome),['verified','verified']);
 
     const changed=await run('pin',['01233','01234','01235']);
     assert.deepEqual(changed.results.map(row=>row.outcome),['verified','verified','verified']);

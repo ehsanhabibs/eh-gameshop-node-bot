@@ -963,11 +963,19 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
     const { showPrimeStockResult } = require('./prime-stock-desktop-result');
     const { runPrimeProfileAction, runPrimeProfileBatch, failureCode } = require('./prime-stock-batch');
     const batch = Array.isArray(credentials.names);
+    const reported = new Set();
+    const notifyOwner = async state => {
+      if (run.admin || reported.has(state)) return;
+      reported.add(state);
+      const ack = await primeStockAccess({action:'manual-needed',jobTicket:task,state}).catch(() => null);
+      if (ack?.ok !== true) reported.delete(state);
+    };
     let result = batch ? { results:[], reason:'' } : { outcome:'review', mutationPossible:false, reason:'' };
     const onStatus = async (status, page) => {
       if (['awaiting_approval','awaiting_continue','awaiting_puzzle'].includes(status)) {
         run.state = status;
         await page.bringToFront();
+        await notifyOwner(status);
       } else {
         run.state = status === 'signed_in' ? 'working' : 'signing_in';
       }
@@ -1002,14 +1010,17 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         } : undefined,
         onPinFormHelp: async waiting => {
           run.state = waiting ? 'awaiting_pin_form' : 'working';
-          if (waiting) await page.bringToFront();
+          if (waiting) {
+            await page.bringToFront();
+            await notifyOwner('awaiting_pin_form');
+          }
         },
         report: event => console.log('PRIME_PROFILE_STAGE '+event),
         onProgress: index => { run.index = index; run.state = 'working'; },
       };
       result = batch
         ? await runPrimeProfileBatch(opened, credentials, pins, options)
-        : await runPrimeProfileAction(page, credentials, {name:credentials.name, pin, profilePin:credentials.profilePin}, options);
+        : await runPrimeProfileAction(page, credentials, {name:credentials.name,newName:credentials.newName,pin,profilePin:credentials.profilePin}, options);
     } catch (error) {
       result.reason = failureCode(error);
     }
@@ -1041,6 +1052,70 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       if (browser) await browser.close().catch(() => {});
       modeChanging = false;
     }
+  }
+
+  function primeStockCanStart(fromQueue) {
+    return (!exclusiveMode || exclusiveMode === 'prime') && !exclusiveRun && !modeChanging && !(worker && queueHadJob) &&
+      !switching && !shuttingDown && !familySelecting && !familyRouting && !stoppingWorker && !familyBusy &&
+      (fromQueue || !checkingQueue) && !activeCrLogin() && !pendingLogin && !pendingFamilySetup &&
+      !familyWindowOpen() && !priorityActive() && !handoffAt && desktop() === 'DESKTOP_RUNNING' && storageReady();
+  }
+
+  async function launchPrimeStock({task,admin,pin='',pins=[],accountPin='',fromQueue=false}) {
+    if (!primeStockCanStart(fromQueue)) return 409;
+    modeChanging = true;
+    let timer;
+    let launched = false;
+    try {
+      const drains = [];
+      if (worker) { drains.push(new Promise(resolve => worker.once('close',resolve))); drainChild(); }
+      if (familyWorker) { drains.push(new Promise(resolve => familyWorker.once('close',resolve))); familyMessage('drain'); }
+      if (drains.length) {
+        const done = await Promise.race([
+          Promise.all(drains).then(() => true),
+          new Promise(resolve => { timer=setTimeout(() => resolve(false),25000); }),
+        ]);
+        if (!done || worker || familyWorker) return 409;
+      }
+      if (shuttingDown || !storageReady() || desktop() !== 'DESKTOP_RUNNING') return 409;
+      const info = await primeStockAccess(fromQueue ? {action:'claim',jobTicket:task} :
+        {action:'start',ticket:admin,jobTicket:task,pin,pins});
+      if (info.error) return info.error;
+      const prime = require('../scripts/prime-profile-name-worker');
+      const batch = Array.isArray(info.names);
+      if (fromQueue) {
+        if (!Array.isArray(info.requestedPins) ||
+            !info.requestedPins.every(value => info.action === 'pin' ? prime.validPin(value) : value === '')) return 422;
+        if (batch) pins = info.requestedPins;
+        else if (info.requestedPins.length === 1) [pin] = info.requestedPins;
+        else return 422;
+      }
+      const validTargets = batch ? info.names.length === pins.length && info.names.length >= 2 &&
+        info.names.every(prime.validName) && Array.isArray(info.profilePins) && info.profilePins.length === pins.length : prime.validName(info.name);
+      const validRename = info.action !== 'rename' || (batch ? Array.isArray(info.newNames) &&
+        info.newNames.length === info.names.length && info.newNames.every(prime.validName) : prime.validName(info.newName));
+      if (!validTargets || !validRename || !['add','remove','rename','pin','unpin','import','remove-live'].includes(info.action) ||
+          typeof info.email !== 'string' || typeof info.password !== 'string') return 422;
+      for (const [id,run] of primeStockRuns) if (run.expires <= Date.now()) primeStockRuns.delete(id);
+      const run = {admin,state:'signing_in',stockId:info.stockId,name:info.name,names:info.names,action:info.action,
+        expires:Date.now()+(batch?40:20)*60*1000};
+      primeStockRuns.set(task,run);
+      launched = true;
+      void runPrimeStock(run,info,pin,pins,accountPin,task);
+      return 202;
+    } catch {
+      return 503;
+    } finally {
+      clearTimeout(timer);
+      if (!launched) modeChanging = false;
+    }
+  }
+
+  async function startQueuedPrimeStock() {
+    if (bridge.length < 32 || !primeStockCanStart(true)) return false;
+    const next = await primeStockAccess({action:'next'}).catch(() => null);
+    if (!/^[\w-]{43}$/.test(next?.jobTicket || '')) return false;
+    return await launchPrimeStock({task:next.jobTicket,fromQueue:true}) === 202;
   }
 
   const server = http.createServer((req, res) => {
@@ -1191,39 +1266,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         const prime=require('../scripts/prime-profile-name-worker');
         if((pin&&!prime.validPin(pin))||(accountPin&&!prime.validPin(accountPin))||
            pins.length>5||pins.some(value=>value&&!prime.validPin(value)))return res.writeHead(422).end();
-        if((exclusiveMode&&exclusiveMode!=='prime')||exclusiveRun||modeChanging||worker&&queueHadJob||
-           switching||shuttingDown||familySelecting||familyRouting||stoppingWorker||familyBusy||checkingQueue||
-           activeCrLogin()||pendingLogin||pendingFamilySetup||familyWindowOpen()||
-           priorityActive()||handoffAt||desktop()!=='DESKTOP_RUNNING'||!storageReady())return res.writeHead(409).end();
-        modeChanging=true;
-        let timer;
-        try{
-          const drains=[];
-          if(worker){drains.push(new Promise(resolve=>worker.once('close',resolve)));drainChild();}
-          if(familyWorker){drains.push(new Promise(resolve=>familyWorker.once('close',resolve)));familyMessage('drain');}
-          if(drains.length){
-            const done=await Promise.race([Promise.all(drains).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),25000);})]);
-            if(!done||worker||familyWorker){modeChanging=false;return res.writeHead(409).end();}
-          }
-          const info=await primeStockAccess({action:'start',ticket:session.admin,jobTicket:task,pin,pins});
-          if(info.error){modeChanging=false;return res.writeHead(info.error).end();}
-          const batch=Array.isArray(info.names);
-          const validTargets=batch ? info.names.length===pins.length && info.names.length>=2 &&
-            info.names.every(prime.validName) && Array.isArray(info.profilePins) && info.profilePins.length===pins.length : prime.validName(info.name);
-          if(!validTargets||!['add','remove','pin','unpin','import','remove-live'].includes(info.action)||
-             typeof info.email!=='string'||typeof info.password!=='string'){
-            modeChanging=false;
-            return res.writeHead(422).end();
-          }
-          for(const [id,run] of primeStockRuns)if(run.expires<=Date.now())primeStockRuns.delete(id);
-          const run={admin:session.admin,state:'signing_in',stockId:info.stockId,name:info.name,names:info.names,action:info.action,expires:Date.now()+(batch?40:20)*60*1000};
-          primeStockRuns.set(task,run);
-          void runPrimeStock(run,info,pin,pins,accountPin,task);
-          return res.writeHead(202).end();
-        }catch{
-          modeChanging=false;
-          return res.writeHead(503).end();
-        }finally{clearTimeout(timer);}
+        const status = await launchPrimeStock({task,admin:session.admin,pin,pins,accountPin});
+        return res.writeHead(status).end();
       }
       if(route==='/prime/profile/create'&&req.method==='POST'){
         if(!session.admin||req.headers.origin!=='https://'+req.headers.host)return res.writeHead(403).end();
@@ -1896,6 +1940,14 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       finally{checkingQueue=false;}
       return;
     }
+    if (!resetHold && exclusiveMode === 'prime') {
+      if (!checkingQueue && !adminViewerSockets.size && !scopedViewerSockets.size) {
+        checkingQueue = true;
+        try { await startQueuedPrimeStock(); }
+        finally { checkingQueue = false; }
+      }
+      return;
+    }
     if(resetHold||exclusiveMode||modeChanging||familySelecting||familyRouting||checkingQueue||
        switching||shuttingDown||stoppingWorker||desktop()!=='DESKTOP_RUNNING'||!storageReady())return;
     checkingQueue=true;
@@ -1907,6 +1959,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         return;
       }
       if(familyBusy||(worker&&queueHadJob))return;
+      if(await startQueuedPrimeStock())return;
       const pauseTime=paused?Math.floor(fs.statSync(pausedFile).mtimeMs):0;
       const generation=stopGeneration;
       const next=await nextQueuedStock(pauseTime);

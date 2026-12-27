@@ -47,10 +47,11 @@ async function runPrimeProfileAction(page, credentials, target, {
   });
   try {
     const { action } = credentials;
-    const { name, pin } = target;
+    const { name, newName, pin } = target;
     let result;
     if (action === 'import') result = await worker.inspectNamedProfile({name,pin});
     else if (action === 'add') result = await worker.createNamedProfile({name,pin,approved:true,avatar:true});
+    else if (action === 'rename') result = await worker.renameNamedProfile({name,newName});
     else result = await worker.updateNamedProfile({name,pin,action:action === 'remove-live' ? 'remove' : action});
     const savePin = result.outcome === 'verified' && (action === 'add' || action === 'pin');
     return { outcome:result.outcome, reason:result.reason || '', mutationPossible, profileCreated,
@@ -77,7 +78,7 @@ async function runPrimeProfileBatch(opened, credentials, pins, options) {
       catch (error) { reason = failureCode(error); break; }
     }
     options.onProgress(index);
-    const target = {name:credentials.names[index], pin:pins[index], profilePin:credentials.profilePins[index]};
+    const target = {name:credentials.names[index],newName:credentials.newNames?.[index],pin:pins[index],profilePin:credentials.profilePins[index]};
     const result = await runPrimeProfileAction(page,credentials,target,{
       ...options,
       verifyAccount:async candidate => candidate === page && candidate.context() === context &&
