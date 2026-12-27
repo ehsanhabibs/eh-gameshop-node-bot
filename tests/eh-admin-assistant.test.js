@@ -21,11 +21,12 @@ test('answers computed locally, no credentials or mutations',()=>{
  assert.deepEqual(stock,before);
 });
 test('optional model receives only public hint words and never raw text',async()=>{
- let calls=0,request;
- const fetcher=async(url,options)=>{calls++;request=options;return {ok:true,json:async()=>({candidates:[{content:{parts:[{text:'{"intent":"summary"}'}]}}]})}};
+ let calls=0,request,endpoint;
+ const fetcher=async(url,options)=>{calls++;request=options;endpoint=url;return {ok:true,json:async()=>({candidates:[{content:{parts:[{text:'{"intent":"summary"}'}]}}]})}};
  const off=geminiClassifier({env:{},fetcher});assert.equal(await off('কেমন'),null);assert.equal(calls,0);
  const on=geminiClassifier({env:{EH_AI_GEMINI_ENABLED:'true',EH_AI_GEMINI_FREE_KEY:'test-key'},fetcher,clock:()=>Date.parse('2026-12-26')});
  assert.equal(await on('STK-0014 private@example.test SECRET_PASSWORD কেমন'),'summary');
+ assert.match(endpoint,/models\/gemini-3\.5-flash-lite:generateContent$/);
  assert.doesNotMatch(request.body,/STK-0014|private@example|SECRET_PASSWORD/);
  assert.deepEqual(publicHints('STK-0014 secret@example.test কেমন'),['summary']);
  assert.equal(await on('কেমন'),null);assert.equal(calls,1);
