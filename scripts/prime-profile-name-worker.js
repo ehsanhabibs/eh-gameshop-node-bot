@@ -30,7 +30,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
  const picker=()=>text("Who's watching?");
  const manage=()=>text('Manage profiles');
  const checkName=async name=>await text(name).count();
- const saved=()=>visible(page.getByText(/^(?:(?:profile|pin|profile pin|settings|profile settings|changes)\s+)?successfully saved[.!]?$/i));
+ const saved=()=>visible(page.getByText(/^(?:(?:profile|pin|profile pin|settings|profile settings|changes)\s+)?successfully saved[.!]?$|^(?:your )?changes (?:have been |were )?saved(?: successfully)?[.!]?$/i));
  const avatarImage='img, [role="img"], [style*="background-image"]';
  const avatarButton=`button:has(${avatarImage}), a:has(${avatarImage}), [role="button"]:has(${avatarImage}), [role="radio"]:has(${avatarImage}), input[type="image"]`;
 
@@ -131,6 +131,13 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    const controlInRow=label=>visible(scope.getByRole('button',{name:label,exact:true}).or(scope.getByRole('link',{name:label,exact:true})));
    const update=controlInRow('Update');
    const create=controlInRow('Create');
+   if(!pin){
+     await create.or(update).first().waitFor({timeout:5000});
+     if(await update.count()!==1)throw Error('PRIME_PROFILE_PIN_NOT_SET');
+     await report('profile_pin_already_saved');
+     await saveProfileLock(name);
+     return;
+   }
    let openingStep='CONTROL';
    try{
      await create.or(update).first().waitFor({timeout:5000});
@@ -174,30 +181,64 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    await saved().first().waitFor({timeout:10000});
    await update.waitFor({timeout:10000});
    await report('profile_pin_saved');
+   await saveProfileLock(name);
+ }
 
+ async function saveProfileLock(name){
+   await guard();
    const toggle='@role="switch" or @aria-checked or @aria-pressed or (self::input and @type="checkbox")';
    const row=text('Profile lock').locator('xpath=ancestor::*[not(self::body) and .//*['+toggle+']][1]');
-   const lock=row.locator('xpath=.//*['+toggle+']');
+   const accessible=page.getByRole('switch',{name:'Profile lock',exact:true}).or(page.getByRole('checkbox',{name:'Profile lock',exact:true}));
+   const lock=await accessible.count()===1?accessible:row.locator('xpath=.//*['+toggle+']');
    if(await lock.count()!==1)throw Error('PRIME_PROFILE_LOCK_CONTROL_UNAVAILABLE');
-   const state=()=>lock.evaluate(el=>el.matches('input[type=checkbox]')?String(el.checked):
+   const state=await lock.evaluate(el=>el.matches('input[type=checkbox]')?String(el.checked):
      el.getAttribute('aria-checked')||el.getAttribute('aria-pressed'));
-   if(await state()==='true')return;
-   if(await state()!=='false')throw Error('PRIME_PROFILE_LOCK_STATE_UNKNOWN');
-   let toggleTarget=lock;
-   if(!await lock.isVisible()){
-     toggleTarget=lock.locator('xpath=ancestor::label[1]');
-     if(!await toggleTarget.count()){
-       const id=await lock.getAttribute('id');
-       if(!id)throw Error('PRIME_PROFILE_LOCK_CONTROL_UNAVAILABLE');
-       toggleTarget=row.locator('label[for='+JSON.stringify(id)+']');
+   if(state!=='true'&&state!=='false')throw Error('PRIME_PROFILE_LOCK_STATE_UNKNOWN');
+   const heading=text('Profile PIN and locks');
+   const settings=heading.locator('xpath=ancestor::*[not(self::body or self::html) and .//*[normalize-space(text())="Save"]][1]');
+   const settingsScope=await settings.count()===1?settings:page;
+   if(state==='true'){
+     const saveAction=visible(settingsScope.getByRole('button',{name:'Save',exact:true}).or(settingsScope.getByRole('link',{name:'Save',exact:true})));
+     if(await saveAction.count()===0||(await saveAction.count()===1&&!await saveAction.isEnabled())){
+       await report('profile_lock_already_enabled');
+       return;
      }
+   }else{
+     let toggleTarget=lock;
+     if(await lock.evaluate(el=>el.matches('input[type=checkbox]'))){
+       const labelFor=await lock.evaluate(el=>el.labels?.[0]?.htmlFor);
+       const wrapped=visible(lock.locator('xpath=ancestor::label[1]'));
+       const linked=labelFor?visible(page.locator('label[for='+JSON.stringify(labelFor)+']')):null;
+       if(await wrapped.count()===1)toggleTarget=wrapped;
+       else if(linked&&await linked.count()===1)toggleTarget=linked;
+     }
+     await report('profile_lock_turning_on');
+     const checked=lock.and(page.locator('input[type="checkbox"]:checked,[aria-checked="true"],[aria-pressed="true"]'));
+     try{
+       await toggleTarget.click({timeout:6000});
+       await checked.waitFor({state:'attached',timeout:5000});
+     }catch(error){
+       if(error?.name!=='TimeoutError')throw error;
+       throw Error('PRIME_PROFILE_LOCK_TOGGLE_UNCONFIRMED');
+     }
+     await report('profile_lock_enabled_in_form');
    }
    await guard();
-   await toggleTarget.click({timeout:10000});
-   if(await state()!=='true')throw Error('PRIME_PROFILE_LOCK_NOT_ENABLED');
-   await (await control('Save')).click({timeout:10000});
-   await picker().waitFor({timeout:10000});
-   await saved().first().waitFor({timeout:10000});
+   const save=await control('Save',settingsScope);
+   await report('profile_lock_submitting');
+   try{
+     await save.click({timeout:8000});
+   }catch(error){
+     if(error?.name!=='TimeoutError')throw error;
+     throw Error('PRIME_PROFILE_LOCK_SAVE_CLICK_UNCONFIRMED');
+   }
+   await report('profile_lock_save_clicked');
+   try{
+     await Promise.all([picker().or(manage()).first().waitFor({timeout:12000}),saved().first().waitFor({timeout:12000})]);
+   }catch(error){
+     if(error?.name!=='TimeoutError')throw error;
+     throw Error('PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
+   }
    await guard();
    if(await checkName(name)!==1)throw Error('PRIME_PROFILE_LOCK_NOT_VERIFIED');
    await report('profile_lock_saved');
@@ -205,7 +246,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
 
  async function createNamedProfile({name,approved=false,avatar=false,pin='',resumePin=false}={}){
   if(!approved||!validName(name))throw Error('PRIME_INVALID_OR_UNAPPROVED_PROFILE_NAME');
-  if((pin||resumePin)&&!validPin(pin))throw Error('PRIME_PROFILE_PIN_INVALID');
+  if(pin&&!validPin(pin))throw Error('PRIME_PROFILE_PIN_INVALID');
   let submitted=false;
   let profileCreated=false;
   try{
