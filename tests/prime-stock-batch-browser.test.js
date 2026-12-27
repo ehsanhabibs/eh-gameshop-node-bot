@@ -125,12 +125,13 @@ test('Prime confirmation keeps each New PIN paired with its batch profile', {ski
   const browser=await chromium.launch({executablePath,args:['--no-sandbox']});
   try {
     const page=await browser.newPage();
+    page.setDefaultTimeout(6000);
     const task='t'.repeat(43);
     const calls=[];
     await page.route('https://runner.example.test/**', async route=>{
       const {pathname}=new URL(route.request().url());
       calls.push(pathname);
-      if(pathname==='/prime-stock')return route.fulfill({contentType:'text/html',body:primeStockPage('/desktop')});
+      if(pathname==='/prime-stock')return route.fulfill({contentType:'text/html; charset=utf-8',body:primeStockPage('/desktop')});
       if(pathname==='/prime-stock/info')return route.fulfill({json:{stockId:'STK-0001',action:'pin',names:['Aster','Mira Sun']}});
       if(pathname==='/prime-stock/start'){
         const values=new URLSearchParams(route.request().postData());
