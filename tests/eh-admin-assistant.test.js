@@ -124,3 +124,16 @@ test('minor profile typo resolves locally but ambiguous names never guess',()=>{
  assert.equal(profileMatch('Mr Beast profile er meyad',[a,b],null).ambiguous,true);
  assert.equal(profileMatch('Mr Beast profile er meyad',[a,b],'STK-0003',true).s.id,'STK-0003');
 });
+
+test('conversational arithmetic and targeted subscription dates',async()=>{
+ const b=require('../lib/eh-ai-business-tools');
+ assert.match(b.calculator('250 r 130 koto'),/380$/);
+ const sample={id:'STK-0012',product:'Crunchyroll',originalExpiry:'2026-12-27',profiles:[{id:'p1',profile:'Oboro',status:'Running',customerExpiry:'2027-01-20',linkedAt:'2026-12-20T12:00:00Z'},{id:'p2',profile:'Hozuki',customerExpiry:'2027-01-21'}]};
+ const replies=[];
+ const run=createAssistant({getStocks:()=>[sample],isAdmin:()=>true,clock:()=>Date.parse('2026-12-27T08:00:00Z'),classifier:async()=>null});
+ const call=text=>run({from:{id:1},chat:{type:'private'},message:{text},reply:async x=>replies.push(x)},async()=>{});
+ await call('/ai 12 stock expire date kobe');
+ assert.match(replies.at(-1),/আজ মেয়াদ শেষ/);assert.doesNotMatch(replies.at(-1),/Hozuki/);
+ await call('Oboro kobe theke subscription start hoise');
+ assert.match(replies.at(-1),/Profile Linked Date: 20 Dec 2026/);assert.doesNotMatch(replies.at(-1),/Hozuki/);
+});
