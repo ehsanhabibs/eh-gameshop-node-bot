@@ -75,3 +75,21 @@ test('business tools route product and family questions and calculate safely',()
  assert.match(b.calculator('1/0'),/বৈধ নয়/);
  assert.equal(b.calculator('process.exit()'),null);
 });
+
+test('status update phrasing is read-only and protected from model overrides',async()=>{
+ for(const phrase of ['stock 2 er update janao','stock 2 er update ki','stock 2 er update bolo','স্টক ২ এর আপডেট জানাও']){
+  assert.deepEqual(query(phrase),{kind:'stock',id:'STK-0002',intent:'summary'});
+ }
+ for(const phrase of ['stock 2 update password','stock 2 update price to 100','stock 2 update koro','stock 2 er update janao delete']){
+  assert.equal(query(phrase).kind,'blocked');
+ }
+ const replies=[];
+ const run=createAssistant({getStocks:()=>[stock],isAdmin:()=>true,classifier:async()=> 'expired'});
+ await run({from:{id:1},chat:{type:'private'},message:{text:'/ai stock 14 er update janao'},reply:async x=>replies.push(x)},async()=>{});
+ assert.match(replies[0],/Nova/);
+ assert.match(replies[0],/Mira/);
+ assert.doesNotMatch(replies[0],/SECRET_PASSWORD/);
+});
+test('Bangla payment report is not a write request',()=>{
+ assert.notEqual(query('আজকে কয়টা পেমেন্ট হয়েছে').kind,'blocked');
+});
