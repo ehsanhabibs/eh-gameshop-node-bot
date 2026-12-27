@@ -1160,12 +1160,19 @@ test('Prime batches reserve every named profile, save only the final results and
       assert.equal((await call(worker,{...request,pins:[]})).code,422);
       const result=(await call(worker,{...request,pins:values})).body;
       assert.deepEqual(result.names,rows);
+      if (action === 'add') {
+        assert.equal(result.accountPinResetSupported,true);
+        assert.equal(result.storedAccountPin,primary.pin);
+      } else {
+        assert.equal(result.storedAccountPin,undefined);
+      }
       return {action:'finish',jobTicket,results:values.map((pin,index)=>({index,outcome:'verified',mutationPossible:true,pin}))};
     };
 
     assert.match((await command('remove',['Main','Kai']))[0],/সুরক্ষিত/);
     assert.match((await command('pin',['Aster','aster']))[0],/আলাদা/);
     const set=await start('pin',names,pins);
+    assert.equal((await call(worker,{action:'account-pin-reset',jobTicket:set.jobTicket,accountPin:'98765'})).code,422);
     assert.equal(saves,1);
     assert.equal(prime.profiles.slice(1).filter(p=>p.reservedForItemId).length,5);
     assert.ok(prime.profiles.slice(1).every(p=>!p.pin));
@@ -1186,10 +1193,21 @@ test('Prime batches reserve every named profile, save only the final results and
     assert.equal(refreshed.length,3);
 
     const add=await start('add',freshNames,pins);
+    const reset={action:'account-pin-reset',jobTicket:add.jobTicket,accountPin:'98765'};
+    assert.equal((await call(worker,reset,'invalid')).code,403);
     failSave=true;
+    assert.equal((await call(worker,reset)).code,503);
+    assert.equal(data.primeVerifiedAccountPins[prime.id],undefined);
     assert.equal((await call(worker,add)).code,503);
     assert.deepEqual(prime.profiles.filter(p=>p.active!==false),[primary]);
     failSave=false;
+    assert.deepEqual((await call(worker,reset)).body,{ok:true});
+    const checkpointSaves=saves;
+    assert.deepEqual((await call(worker,reset)).body,{ok:true});
+    assert.equal(saves,checkpointSaves);
+    assert.equal(data.primeVerifiedAccountPins[prime.id].pin,'98765');
+    assert.equal(primary.pin,'13579');
+    assert.equal(refreshed.length,3);
     await call(worker,add);
     await call(worker,add);
     assert.deepEqual(prime.profiles.filter(p=>p.active!==false).slice(1).map(p=>[p.profile,p.pin]),freshNames.map((n,i)=>[n,pins[i]]));
@@ -1202,7 +1220,7 @@ test('Prime batches reserve every named profile, save only the final results and
     assert.deepEqual(prime.profiles.filter(p=>p.active!==false).map(p=>p.profile),['Main',...freshNames.slice(1)]);
     assert.deepEqual(prime.profiles.filter(p=>p.reservedForItemId).map(p=>p.profile),['Rook']);
     assert.match(notified.at(-1)[1],/5 সম্পন্ন|1\/5 সম্পন্ন/);
-    assert.doesNotMatch(JSON.stringify(data.primeProfileJobs),/stock-secret|02341|02342/);
+    assert.doesNotMatch(JSON.stringify(data.primeProfileJobs),/stock-secret|02341|02342|98765/);
   } finally {
     if (oldToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
     else process.env.CRUNCHYROLL_WORKER_TOKEN=oldToken;
