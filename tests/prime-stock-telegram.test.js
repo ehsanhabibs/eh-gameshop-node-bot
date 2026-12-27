@@ -1,0 +1,91 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {createPrimeStockOperations} = require('../lib/prime-stock-operations');
+
+test('Prime multi-profile rename and PIN run from Telegram and commit verified results together', async () => {
+  const stock = {id:'STK-0040',email:'prime@example.test',password:'fixture-password',product:'Amazon Prime',
+    profiles:[
+      {id:'p1',profile:'Nova',status:'Available',pin:'13579'},
+      {id:'p2',profile:'Kai Ren',status:'Available',pin:'24680'},
+      {id:'p3',profile:'Main',status:'Available',primary:true},
+    ]};
+  const data = {}, messages = [], commands = new Map(), actions = new Map(), refreshed = [];
+  let worker, saves = 0, deleted = 0;
+  const {draft} = createPrimeStockOperations({
+    data,stocks:[stock],save:async () => { saves++; },syncStock:async () => refreshed.push(stock.id),
+    adminPrivate:async () => true,bridgeAccess:req => req.allowed,hasAdmin:() => false,
+    issueAccess:() => 'private-link',desktopUrl:'https://runner.example.test',
+    eligibleStock:row => row === stock,blockers:() => [],
+    app:{post(_path,handler) { worker=handler; }},
+    bot:{action(pattern,fn) { actions.set(pattern,fn); },command(name,fn){ commands.set(name,fn); },
+      telegram:{sendMessage:async(...args) => messages.push(args)}},
+  });
+  const ctx = {chat:{id:1},reply:async (...args) => messages.push(args),deleteMessage:async () => { deleted++; }};
+  const bridge = async (body,allowed=true) => {
+    const result = {};
+    await worker({body,allowed},{
+      set(){},json(value){result.body=value;},sendStatus(code){result.code=code;},
+    });
+    return result;
+  };
+  const claim = async () => {
+    const {body:{jobTicket}} = await bridge({action:'next'});
+    assert.match(jobTicket,/^[\w-]{43}$/);
+    const result = await bridge({action:'claim',jobTicket});
+    return {jobTicket,result:result.body};
+  };
+  const finish = (jobTicket,pins) => bridge({jobTicket,action:'finish',results:pins.map((pin,index) =>
+    ({index,outcome:'verified',mutationPossible:true,pin}))});
+
+  await draft(ctx,'STK-0040 rename Nova to Kai Ren');
+  assert.match(messages.at(-1)[0],/ব্যবহার হচ্ছে/);
+  await draft(ctx,'STK-0040 rename Main to New Main');
+  assert.match(messages.at(-1)[0],/সুরক্ষিত/);
+  await draft(ctx,'STK-0040 rename\nNova to Mira\nKai Ren -> Rai');
+  assert.match(messages.at(-1)[0],/Nova → Mira/);
+  assert.equal(messages.at(-1).length,1);
+  assert.equal((await bridge({action:'next'},false)).code,403);
+  const rename = await claim();
+  assert.deepEqual(rename.result.names,['Nova','Kai Ren']);
+  assert.deepEqual(rename.result.newNames,['Mira','Rai']);
+  assert.deepEqual(stock.profiles.slice(0,2).map(p=>p.profile),['Nova','Kai Ren']);
+  assert.deepEqual((await bridge({action:'next'})).body,{});
+  assert.deepEqual((await finish(rename.jobTicket,['',''])).body,{state:'done',reason:'',completed:2,total:2});
+  assert.deepEqual(stock.profiles.slice(0,2).map(p=>[p.id,p.profile,p.pin]),[
+    ['p1','Mira','13579'],['p2','Rai','24680'],
+  ]);
+  assert.equal(saves,2);
+  assert.equal(refreshed.length,1);
+
+  await draft(ctx,'prime@example.test pin\nMira 01357\nRai 09753');
+  assert.equal(deleted,1);
+  assert.equal(messages.at(-1).length,1);
+  const pin = await claim();
+  assert.deepEqual(pin.result.requestedPins,['01357','09753']);
+  assert.doesNotMatch(JSON.stringify(data.primeProfileJobs),/01357|09753/);
+  assert.doesNotMatch(JSON.stringify(messages),/01357|09753/);
+  await bridge({action:'manual-needed',jobTicket:pin.jobTicket,state:'awaiting_puzzle'});
+  assert.match(messages.at(-1)[2].reply_markup.inline_keyboard[0][0].url,/\/access#/);
+  assert.deepEqual((await finish(pin.jobTicket,['01357','09753'])).body,{state:'done',reason:'',completed:2,total:2});
+  assert.deepEqual(stock.profiles.slice(0,2).map(p=>p.pin),['01357','09753']);
+  assert.equal(saves,4);
+  assert.equal(refreshed.length,2);
+
+  await draft(ctx,'STK-0040 rename Rai to Kai');
+  await commands.get('primestatus')({...ctx,message:{text:'/primestatus STK-0040'}});
+  const callback = messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data;
+  const [pattern,cancel] = [...actions].find(([candidate]) => candidate.test(callback));
+  await cancel({...ctx,answerCbQuery:async()=>{},match:callback.match(pattern)});
+  assert.deepEqual((await bridge({action:'next'})).body,{});
+
+  await draft(ctx,'STK-0040 rename Rai to Kai');
+  const unconfirmed = await claim();
+  assert.equal((await bridge({action:'finish',jobTicket:unconfirmed.jobTicket,
+    outcome:'verified',mutationPossible:false,pin:''})).code,422);
+  assert.deepEqual((await bridge({action:'finish',jobTicket:unconfirmed.jobTicket,
+    outcome:'review',mutationPossible:true,reason:'PRIME_PROFILE_RENAME_NOT_VERIFIED',pin:''})).body,
+  {state:'review',reason:'PRIME_PROFILE_RENAME_NOT_VERIFIED'});
+  assert.equal(stock.profiles.find(row=>row.id==='p2').profile,'Rai');
+});
