@@ -1043,7 +1043,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           'async function watch(){const response=await post("/prime-stock/status",{task});if(!response.ok){status.textContent="কাজের ফল পাওয়া যায়নি। আবার পাঠানোর আগে Prime-এর প্রোফাইল তালিকা দেখুন।";return;}'+
           'const run=await response.json();approval.hidden=!["awaiting_approval","awaiting_continue"].includes(run.state);'+
           'if(run.state==="done"){status.textContent=run.resumePin?run.name+" প্রোফাইলের PIN ও Profile lock সেট হয়েছে।":run.name+" প্রোফাইল ও অ্যাভাটার তৈরি হয়েছে।"+(run.pinConfigured?" PIN ও Profile lock সেট হয়েছে।":"");return;}'+
-          'if(run.state==="review"){status.textContent=(run.profileCreated?"প্রোফাইল তৈরি হয়েছে। PIN বা লক যাচাই বাকি · ":"ফল যাচাই বাকি · ")+run.reason;return;}'+
+          'if(run.state==="review"){status.textContent=run.reason==="PRIME_HOME_HTTP_ERROR"?"Prime Video-র হোমপেজ খুলছে না। এই রানে লগইন বা প্রোফাইলের কাজ শুরু হয়নি।":(run.profileCreated?"প্রোফাইল তৈরি হয়েছে। PIN বা লক যাচাই বাকি · ":"ফল যাচাই বাকি · ")+run.reason;return;}'+
           'status.textContent=run.state==="awaiting_continue"?"Amazon যাচাই খুলে Continue shopping চাপুন। Runner একই ট্যাবে এগোবে।":run.state==="awaiting_approval"?"Amazon যাচাই খুলে OTP দিন। Runner এখান থেকেই এগোবে।":run.state==="creating"?"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…":"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
           'setTimeout(()=>watch().catch(()=>{status.textContent="Runner সংযোগ বিচ্ছিন্ন। এই পেজ রিফ্রেশ করুন।";}),2200);}'+
           'if(valid(job)){form.hidden=false;form.addEventListener("submit",async event=>{event.preventDefault();form.hidden=true;'+
