@@ -29,7 +29,7 @@ test('optional model receives only public hint words and never raw text',async()
  assert.match(endpoint,/models\/gemini-3\.5-flash-lite:generateContent$/);
  assert.doesNotMatch(request.body,/STK-0014|private@example|SECRET_PASSWORD/);
  assert.deepEqual(publicHints('STK-0014 secret@example.test কেমন'),['summary']);
- assert.equal(await on('কেমন'),null);assert.equal(calls,1);
+ assert.equal(await on('কেমন'),'summary');assert.equal(calls,2);
 });
 test('private admin only, followup context and ordinary flows preserved',async()=>{
  const replies=[];let next=0,flow=false;
@@ -92,4 +92,35 @@ test('status update phrasing is read-only and protected from model overrides',as
 });
 test('Bangla payment report is not a write request',()=>{
  assert.notEqual(query('আজকে কয়টা পেমেন্ট হয়েছে').kind,'blocked');
+});
+
+test('named profile validity answers only the requested profile with admin date format',async()=>{
+ const {profileMatch,renderProfile}=require('../lib/eh-admin-assistant');
+ const sample={id:'STK-0002',product:'Prime',originalExpiry:'2027-01-02',email:'private@example.test',password:'SECRET_PASSWORD',profiles:[{profile:'Mr. Beast',customerExpiry:'2027-01-02',status:'Running'},{profile:'Other',customerExpiry:'2027-01-08',status:'Running'}]};
+ const match=profileMatch('Mr. Beast profile er meyad koto din baki',[sample],'STK-0002');
+ const msg=renderProfile(match.s,match.p,'2026-12-27');
+ assert.match(msg,/6 দিন বাকি/);assert.match(msg,/02 Jan 2027/);assert.doesNotMatch(msg,/Other|SECRET_PASSWORD|private@example/);
+ const replies=[];
+ const run=createAssistant({getStocks:()=>[sample],isAdmin:()=>true,clock:()=>Date.parse('2026-12-27T08:00:00Z'),classifier:async()=>null});
+ const call=text=>run({from:{id:1},chat:{type:'private'},message:{text},reply:async(...v)=>replies.push(v)},async()=>{});
+ await call('/ai stock 2 er details deo');assert.equal(replies.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data,'stock_account:STK-0002');
+ await call('Mr. Beast profile er meyad koto din baki');assert.match(replies.at(-1)[0],/6 দিন বাকি/);assert.equal(replies.at(-1)[1].parse_mode,'HTML');
+});
+
+test('provider controls quota rather than a local 20 request cap',async()=>{
+ let calls=0,now=Date.parse('2026-12-27T08:00:00Z'),limited=false;
+ const c=geminiClassifier({env:{EH_AI_GEMINI_ENABLED:'true',EH_AI_GEMINI_FREE_KEY:'mock'},clock:()=>now,fetcher:async()=>{calls++;return limited?{ok:false,status:429,headers:{get:()=> '2'}}:{ok:true,json:async()=>({candidates:[{content:{parts:[{text:'{"intent":"summary"}'}]}}]})};}});
+ for(let i=0;i<25;i++)assert.equal(await c('inventory report'),'summary');
+ assert.equal(c.status().used,25);
+ limited=true;assert.equal(await c('inventory report'),null);assert.equal(c.status().lastStatus,'HTTP 429');
+ assert.equal(await c('inventory report'),null);assert.equal(calls,26);
+ limited=false;now+=2000;assert.equal(await c('inventory report'),'summary');assert.equal(calls,27);
+});
+test('minor profile typo resolves locally but ambiguous names never guess',()=>{
+ const {profileMatch}=require('../lib/eh-admin-assistant');
+ const a={id:'STK-0002',product:'Prime',profiles:[{profile:'Mr. Beast'}]};
+ assert.equal(profileMatch('Mr Beest profile er meyad koto din',[a],null).p.profile,'Mr. Beast');
+ const b={...a,id:'STK-0003'};
+ assert.equal(profileMatch('Mr Beast profile er meyad',[a,b],null).ambiguous,true);
+ assert.equal(profileMatch('Mr Beast profile er meyad',[a,b],'STK-0003',true).s.id,'STK-0003');
 });
