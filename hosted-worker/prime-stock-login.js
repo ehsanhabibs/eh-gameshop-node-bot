@@ -26,7 +26,7 @@ async function oneVisible(locator) {
   return await visible.count() === 1 ? visible : null;
 }
 
-async function verifySubmitTarget(submit, signInOrigin, report) {
+async function verifySubmitTarget(submit, signInOrigin, step, report) {
   const target = await submit.evaluate(button => ({
     action: button.hasAttribute('formaction') ? button.formAction : button.form?.action,
     method: button.hasAttribute('formmethod') ? button.formMethod : button.form?.method,
@@ -36,10 +36,14 @@ async function verifySubmitTarget(submit, signInOrigin, report) {
   const route = approvedHost && /^\/(?:ap|ax)\/[a-z-]{1,24}\/?$/i.test(destination.pathname) ? destination.pathname : 'other';
   const host = approvedHost ? destination.hostname : 'unrecognized';
   const method = target.method === 'post' ? 'POST' : target.method === 'get' ? 'GET' : 'OTHER';
-  if (report) report(`FORM_TARGET ${host} ${route} ${method}`);
-  if (method !== 'POST' || !isSignIn(destination) || destination.origin !== signInOrigin.origin) {
+  const sameOrigin = destination?.origin === signInOrigin.origin;
+  if (report) report(`FORM_TARGET ${host} ${route} ${method} ${sameOrigin ? 'SAME_ORIGIN' : 'OTHER_ORIGIN'}`);
+  // Amazon can use a separate endpoint to look up an account before asking for its password.
+  const amazonEmailLookup = step === 'email' && amazonHosts.has(signInOrigin.hostname);
+  if (method !== 'POST' || !sameOrigin || (!amazonEmailLookup && !isSignIn(destination))) {
     throw Error('PRIME_SIGN_IN_FORM_UNSAFE');
   }
+  return destination;
 }
 
 async function submitField(field, value, step, signInOrigin, report, email) {
@@ -54,7 +58,7 @@ async function submitField(field, value, step, signInOrigin, report, email) {
     report(`NATIVE_SUBMIT_UNAVAILABLE ${step.toUpperCase()}`);
     throw Error('PRIME_SIGN_IN_CONTINUE_UNAVAILABLE');
   }
-  await verifySubmitTarget(submit, signInOrigin, report);
+  await verifySubmitTarget(submit, signInOrigin, step, report);
   if (new URL(field.page().url()).href !== signInOrigin.href) throw Error('PRIME_SIGN_IN_PAGE_CHANGED');
   if (email) {
     const account = await oneVisible(form.locator('#ap_email, #ap_email_login'));
@@ -69,8 +73,9 @@ async function submitField(field, value, step, signInOrigin, report, email) {
     report(`NATIVE_SUBMIT_NOT_READY ${step.toUpperCase()}`);
     throw Error('PRIME_SIGN_IN_CONTINUE_UNAVAILABLE');
   }
-  await verifySubmitTarget(submit, signInOrigin);
+  const destination = await verifySubmitTarget(submit, signInOrigin, step);
   await submit.click({ timeout: 10000 });
+  return destination;
 }
 
 async function openPrimeStockSession(browser, credentials, {
@@ -122,6 +127,7 @@ async function openPrimeStockSession(browser, credentials, {
     await links.first().click({ timeout: signInTimeoutMs });
     let deadline = Date.now() + signInTimeoutMs;
     let emailSubmitted = false;
+    let emailDestination;
     let passwordSubmitted = false;
     let awaitingApproval = false;
     let awaitingContinue = false;
@@ -132,6 +138,8 @@ async function openPrimeStockSession(browser, credentials, {
       if (navigationFailed) throw Error('PRIME_SIGN_IN_HTTP_ERROR');
       const url = secureUrl(page.url());
       if (!url || (!primeHosts.has(url.hostname) && !amazonHosts.has(url.hostname))) throw Error('PRIME_SIGN_IN_UNEXPECTED_ORIGIN');
+      const credentialPage = isSignIn(url) ||
+        (emailDestination && url.origin === emailDestination.origin && url.pathname === emailDestination.pathname);
       const continueControl = page.getByRole('button', { name: /^continue shopping$/i })
         .or(page.getByRole('link', { name: /^continue shopping$/i })).filter({ visible: true });
       const continueShopping = amazonHosts.has(url.hostname) && isSignIn(url) &&
@@ -161,18 +169,18 @@ async function openPrimeStockSession(browser, credentials, {
         return { context, page };
       }
 
-      if (accountFlow.test(url.pathname)) {
+      if (credentialPage || accountFlow.test(url.pathname)) {
         const approval = page.locator('#auth-mfa-otpcode, input[name="otpCode"], input[autocomplete="one-time-code"]')
           .or(page.getByText(/^(?:enter (?:your )?(?:one-time password|verification code)|approve (?:this|the) sign-in|two-step verification)$/i))
           .filter({ visible: true });
-        if (await approval.count() || ((emailSubmitted || passwordSubmitted) && !isSignIn(url))) {
+        if (await approval.count() || ((emailSubmitted || passwordSubmitted) && !credentialPage)) {
           if (!awaitingApproval) {
             awaitingApproval = true;
             report('OWNER_APPROVAL_REQUIRED');
             deadline = Date.now() + approvalTimeoutMs;
             await onStatus('awaiting_approval', page);
           }
-        } else if (isSignIn(url) && !awaitingApproval) {
+        } else if (credentialPage && !awaitingApproval) {
           reachedSignIn = true;
           const id = await oneVisible(page.locator('#ap_email, #ap_email_login'));
           const secret = await oneVisible(page.locator('#ap_password'));
@@ -189,7 +197,7 @@ async function openPrimeStockSession(browser, credentials, {
             passwordSubmitted = true;
             report('PASSWORD_SUBMITTED');
           } else if (id && !secret && !emailSubmitted) {
-            await submitField(id, email, 'email', url, report);
+            emailDestination = await submitField(id, email, 'email', url, report);
             emailSubmitted = true;
             report('EMAIL_SUBMITTED');
           }
