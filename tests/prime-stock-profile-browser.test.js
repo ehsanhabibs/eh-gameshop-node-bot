@@ -1,0 +1,133 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { controller } = require('../scripts/prime-profile-name-worker');
+const { reauthenticatePrimeProfile } = require('../hosted-worker/prime-stock-login');
+
+const executablePath = process.env.PRIME_TEST_CHROMIUM;
+const prime = 'https://www.primevideo.com';
+const amazon = 'https://www.amazon.es';
+const credentials = { email: 'stock@example.test', password: 'fixture-password' };
+
+async function profileFixture({ locked = true, hasPin = true, useAccount = true } = {}, fn) {
+  const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 480 } });
+    const writes = [];
+    let exists = true;
+    let authorized = !locked;
+    let newPin = '09876';
+    const dialog = (title, action, extra = '') =>
+      `<section role="dialog"><h2>${title}</h2><form method="post" action="/${action}"><input type="password" name="pin" maxlength="5"><button>Submit</button></form>${extra}</section>`;
+    const editor = '<main><h1>Edit profile</h1><input value="My Love"><section><h2>Profile PIN and locks</h2><a href="/settings">Manage</a></section>' +
+      '<div style="height:550px"></div><section><h2>Remove profile</h2><a href="/remove-confirm">Remove</a></section></main>';
+    const picker = () => `<h1>Who's watching?</h1><a href="/manage">Edit profile</a>${exists ? `<article><span>My Love</span>${locked ? '<span aria-label="Profile locked">🔒</span>' : ''}</article>` : '<a>Add new</a>'}`;
+    const settings = () => `<h1>Profile PIN and locks</h1><section><h2>Prime Video Profile PIN</h2><a href="/${hasPin ? 'update-pin' : 'create-pin'}">${hasPin ? 'Update' : 'Create'}</a></section>
+      <form method="post" action="/save-lock"><label>Profile lock <input type="checkbox" name="locked" ${locked ? 'checked' : ''}></label><button>Save</button></form>`;
+    const localGate = () => dialog('Enter My Love Profile PIN','profile-gate',
+      (useAccount ? '<a href="/enter-account">Use Account PIN</a>' : '')+'<a href="/forgot">Forgot PIN?</a>');
+    await page.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const submitted = new URLSearchParams(request.postData() || '');
+      const bounce = path => route.fulfill({ contentType:'text/html', body:'<script>window.location.assign('+JSON.stringify(path)+');</script>' });
+      let html;
+      if (url.origin === amazon && url.pathname === '/ap/signin') {
+        if (request.method() === 'GET') html = '<form method="post" action="/ap/signin"><input id="ap_password" type="password" name="password"><button id="signInSubmit">Sign in</button></form>';
+        else {
+          assert.equal(submitted.get('password'),credentials.password);
+          writes.push('reauthenticate');
+          return bounce(prime+'/create-pin');
+        }
+      }
+      if (url.origin === prime) switch (url.pathname) {
+        case '/': html = picker(); break;
+        case '/manage': html = '<h1>Manage profiles</h1><article><span>My Love</span> <a aria-label="Edit My Love" href="/editor">Edit</a></article>'; break;
+        case '/editor': html = authorized ? editor : localGate(); break;
+        case '/enter-account': html = dialog('Enter Account PIN','account-gate','<a href="/editor">Use Profile PIN</a>'); break;
+        case '/account-gate':
+          assert.equal(submitted.get('pin'),'01928');
+          writes.push('account-gate');
+          authorized = true;
+          return bounce('/editor');
+        case '/profile-gate':
+          assert.equal(submitted.get('pin'),newPin);
+          writes.push('profile-gate');
+          authorized = true;
+          return bounce('/editor');
+        case '/forgot': html = '<section><h2>Reset My Love Profile PIN</h2><form method="post" action="/reset"><button>Submit</button></form><a href="/editor">Cancel</a></section>'; break;
+        case '/reset':
+          writes.push('reset');
+          hasPin = false;
+          authorized = true;
+          return bounce(amazon+'/ap/signin');
+        case '/settings': html = settings(); break;
+        case '/create-pin': html = settings()+dialog('Create My Love profile PIN','save-pin'); break;
+        case '/update-pin': html = settings()+dialog('Update My Love profile PIN','save-pin'); break;
+        case '/save-pin':
+          newPin = submitted.get('pin');
+          assert.equal(newPin,'01234');
+          writes.push('save-pin');
+          hasPin = true;
+          html = '<p role="status">PIN successfully saved</p>'+settings();
+          break;
+        case '/save-lock':
+          locked = submitted.has('locked');
+          writes.push(locked ? 'lock-on' : 'lock-off');
+          html = '<p role="status">Settings successfully saved</p>'+picker();
+          break;
+        case '/remove-confirm':
+          html = editor+'<div role="dialog"><h2>Remove profile</h2><form action="/remove" method="post"><button>Remove profile</button></form><a href="/editor">Keep profile</a></div>';
+          break;
+        case '/remove':
+          exists = false;
+          writes.push('remove');
+          html = '<p role="status">You’ve removed My Love’s profile.</p>'+picker();
+          break;
+      }
+      return html ? route.fulfill({ contentType:'text/html',body:html }) : route.abort();
+    });
+    await page.goto(prime);
+    await fn(page,writes,()=>({exists,locked,hasPin}), () => { authorized = !locked; });
+  } finally {
+    await browser.close();
+  }
+}
+
+test('Prime profile update accepts the account PIN, removes the lock and removes only the named profile', { skip:!executablePath }, async () => {
+  await profileFixture({}, async (page,writes,state,resetAuthorization) => {
+    const worker = controller(page, { verifyAccount:async () => true, accountPin:'01928' });
+    assert.equal((await worker.updateNamedProfile({ name:'My Love', action:'unpin' })).outcome,'verified');
+    assert.deepEqual(state(),{exists:true,locked:false,hasPin:true});
+    resetAuthorization();
+    await page.goto(prime);
+    assert.equal((await worker.updateNamedProfile({ name:'My Love', action:'pin',pin:'01234' })).outcome,'verified');
+    assert.equal(state().locked,true);
+    resetAuthorization();
+    await page.goto(prime);
+    assert.equal((await worker.updateNamedProfile({ name:'My Love', action:'remove' })).outcome,'verified');
+    assert.deepEqual(writes,['account-gate','lock-off','save-pin','lock-on','account-gate','remove']);
+    assert.equal(state().exists,false);
+  });
+});
+
+test('Prime profile reset uses the exact Forgot PIN dialog and the trusted Amazon password form', { skip:!executablePath }, async () => {
+  await profileFixture({ useAccount:false }, async (page,writes,state) => {
+    const worker = controller(page, { verifyAccount:async () => true,
+      reauthenticate:(candidate, expected) => reauthenticatePrimeProfile(candidate,expected,credentials) });
+    assert.equal((await worker.updateNamedProfile({ name:'My Love',action:'pin',pin:'01234' })).outcome,'verified');
+    assert.deepEqual(writes,['reset','reauthenticate','save-pin','lock-on']);
+    assert.deepEqual(state(),{exists:true,locked:true,hasPin:true});
+  });
+});
+
+test('Prime profile removal stops at the PIN gate without an authorized PIN', { skip:!executablePath }, async () => {
+  await profileFixture({}, async (page,writes,state) => {
+    const worker = controller(page, { verifyAccount:async () => true });
+    await assert.rejects(worker.updateNamedProfile({ name:'My Love',action:'remove' }),/PRIME_PROFILE_PIN_REQUIRED/);
+    assert.deepEqual(writes,[]);
+    assert.equal(state().exists,true);
+  });
+});
