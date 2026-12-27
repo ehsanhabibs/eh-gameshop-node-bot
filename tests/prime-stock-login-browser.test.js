@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -28,6 +28,10 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
           if (url.origin === prime && url.pathname === '/auth-redirect') {
             html = `<script>location.href='${amazon}/ap/signin?step=${shopping ? 'shopping' : 'email'}'</script>`;
           }
+          if (url.origin === amazon && url.pathname === '/account/identifier' && request.method() === 'POST') {
+            submitted.push(Object.fromEntries(new URLSearchParams(request.postData())));
+            html = '<form action="/ap/signin?step=complete" method="post"><input id="ap_password" name="password" type="password"><button id="signInSubmit">Sign in</button></form>';
+          }
           if (url.origin === amazon && url.pathname === '/ap/signin') {
             if (noFields) return route.fulfill({ status: 202, contentType: 'text/html', body: '<title>Sign-In</title>' });
             const step = url.searchParams.get('step');
@@ -42,10 +46,10 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
                 ? '<form action="/ap/signin?step=password" method="post"><input id="ap_email_login" name="email"><span id="continue"><input type="submit" value="Continue" disabled></span><button type="button">Use a passkey</button></form><script>document.querySelector("#ap_email_login").addEventListener("input",()=>setTimeout(()=>document.querySelector("#continue input").disabled=false,100))</script>'
                 : continueOverride
                 ? '<form action="/unused" method="post"><input id="ap_email" name="email"><button id="continue" formaction="/ap/signin?step=password">Continue</button></form>'
-                : '<form action="/ap/signin?step=password" method="post"><input id="ap_email" name="email"><button id="continue">Continue</button></form>';
+                : `<form action="${emailAction || '/ap/signin?step=password'}" method="post"><input id="ap_email" name="email"><button id="continue">Continue</button></form>`;
             }
             if (step === 'password') {
-              const action = unsafe ? 'https://example.test/ap/signin' : '/ap/signin?step=complete';
+              const action = unsafe ? 'https://example.test/ap/signin' : passwordAction || '/ap/signin?step=complete';
               html = `<form action="${action}" method="post"><input id="ap_password" name="password" type="password"><button id="signInSubmit">Sign in</button></form>`;
             }
             if (step === 'complete' && otp) {
@@ -103,6 +107,29 @@ test('signs into the selected Stock in a fresh context and waits for the owner a
         verifyAccount: async candidate => candidate === session.page && candidate.context() === session.context,
       }).createNamedProfile({ approved: true, name: 'Temporary test profile' });
       assert.deepEqual(result, { outcome: 'verified', name: 'Temporary test profile' });
+    } finally { await browser.close(); }
+  }
+});
+
+test('allows an Amazon sign-in email-only form to post to a same-origin alternate endpoint', { skip: !executablePath }, async () => {
+  const { browser, wrapped, submitted } = await fixture({ emailAction: '/account/identifier' });
+  try {
+    const session = await openPrimeStockSession(wrapped, credentials, { signInTimeoutMs: 8000 });
+    assert.equal(new URL(session.page.url()).pathname, '/profiles');
+    assert.deepEqual(submitted, [{ email: credentials.email }, { password: credentials.password }]);
+  } finally { await browser.close(); }
+});
+
+test('refuses an external email target and a same-origin non-sign-in password target', { skip: !executablePath }, async () => {
+  for (const { options, expected } of [
+    { options: { emailAction: 'https://example.test/account/identifier' }, expected: [] },
+    { options: { emailAction: 'https://www.amazon.com/account/identifier' }, expected: [] },
+    { options: { passwordAction: '/account/identifier' }, expected: [{ email: credentials.email }] },
+  ]) {
+    const { browser, wrapped, submitted } = await fixture(options);
+    try {
+      await assert.rejects(openPrimeStockSession(wrapped, credentials), /PRIME_SIGN_IN_FORM_UNSAFE/);
+      assert.deepEqual(submitted, expected);
     } finally { await browser.close(); }
   }
 });
