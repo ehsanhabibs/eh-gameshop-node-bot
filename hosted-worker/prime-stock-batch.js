@@ -44,7 +44,7 @@ async function runPrimeProfileAction(page, credentials, target, {
   let mutationPossible = false;
   let profileCreated = false;
   const worker = controller(page,{
-    verifyAccount, accountPin, profilePin:target.profilePin,
+    verifyAccount, accountPin, profilePin:credentials.action === 'remove-live' ? target.pin : target.profilePin,
     reauthenticate:(candidate,expected) => reauthenticatePrimeProfile(candidate,expected,credentials,{report,onStatus}),
     onMutation:async () => { mutationPossible = true; },
     onPinFormHelp,
@@ -56,11 +56,13 @@ async function runPrimeProfileAction(page, credentials, target, {
   try {
     const { action } = credentials;
     const { name, pin } = target;
-    const result = action === 'add'
-      ? await worker.createNamedProfile({name,pin,approved:true,avatar:true})
-      : await worker.updateNamedProfile({name,pin,action});
+    let result;
+    if (action === 'import') result = await worker.inspectNamedProfile({name,pin});
+    else if (action === 'add') result = await worker.createNamedProfile({name,pin,approved:true,avatar:true});
+    else result = await worker.updateNamedProfile({name,pin,action:action === 'remove-live' ? 'remove' : action});
+    const savePin = result.outcome === 'verified' && (action === 'add' || action === 'pin');
     return { outcome:result.outcome, reason:result.reason || '', mutationPossible, profileCreated,
-      pin:result.outcome === 'verified' ? pin : '' };
+      ...(action === 'import' ? {access:result.access} : {}), pin:action === 'import' ? result.pin : savePin ? pin : '' };
   } catch (error) {
     return { outcome:'review', reason:failureCode(error), mutationPossible, profileCreated, pin:'' };
   }
