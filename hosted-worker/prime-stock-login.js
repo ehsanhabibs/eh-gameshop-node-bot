@@ -62,6 +62,7 @@ async function openPrimeStockSession(browser, credentials, {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
+    let navigationFailed = false;
     page.on('response', response => {
       const url = secureUrl(response.url());
       const request = response.request();
@@ -73,6 +74,7 @@ async function openPrimeStockSession(browser, credentials, {
       }
       const service = primeHosts.has(url.hostname) ? 'PRIME_VIDEO' : amazonHosts.has(url.hostname) ? 'AMAZON' : 'OTHER';
       const screen = isSignIn(url) ? 'SIGN_IN' : accountFlow.test(url.pathname) ? 'VERIFICATION' : 'OTHER';
+      navigationFailed = response.status() >= 400;
       report(`NAVIGATION ${service} ${screen} ${response.status()}`);
     });
     const home = await page.goto(primeHome, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
@@ -92,17 +94,41 @@ async function openPrimeStockSession(browser, credentials, {
       throw Error('PRIME_SIGN_IN_ENTRY_UNSAFE');
     }
     report('ENTRY_FOUND');
-    const entry = await page.goto(start.href, { waitUntil: 'domcontentloaded', timeout: signInTimeoutMs });
-    if (entry && entry.status() >= 400) throw Error('PRIME_SIGN_IN_HTTP_ERROR');
+    await links.first().click({ timeout: signInTimeoutMs });
     let deadline = Date.now() + signInTimeoutMs;
     let emailSubmitted = false;
     let passwordSubmitted = false;
     let awaitingApproval = false;
+    let awaitingContinue = false;
+    let continued = false;
     let reachedSignIn = false;
     let screen;
     while (Date.now() < deadline) {
+      if (navigationFailed) throw Error('PRIME_SIGN_IN_HTTP_ERROR');
       const url = secureUrl(page.url());
       if (!url || (!primeHosts.has(url.hostname) && !amazonHosts.has(url.hostname))) throw Error('PRIME_SIGN_IN_UNEXPECTED_ORIGIN');
+      const continueControl = page.getByRole('button', { name: /^continue shopping$/i })
+        .or(page.getByRole('link', { name: /^continue shopping$/i })).filter({ visible: true });
+      const continueShopping = amazonHosts.has(url.hostname) && isSignIn(url) &&
+        await continueControl.count() > 0;
+      if (continueShopping) {
+        if (continued) throw Error('PRIME_SIGN_IN_CONTINUE_REQUIRED');
+        if (!awaitingContinue && !continued) {
+          awaitingContinue = true;
+          deadline = Date.now() + approvalTimeoutMs;
+          report('CONTINUE_SHOPPING_REQUIRED');
+          await onStatus('awaiting_continue', page);
+        }
+        await delay(250);
+        continue;
+      }
+      if (awaitingContinue) {
+        awaitingContinue = false;
+        continued = true;
+        deadline = Date.now() + signInTimeoutMs;
+        report('CONTINUE_SHOPPING_CLEARED');
+        await onStatus('signing_in');
+      }
       const picker = page.getByText(/^who['’]s watching\??$/i, { exact: true }).filter({ visible: true });
       if (passwordSubmitted && primeHosts.has(url.hostname) && !accountFlow.test(url.pathname) && await picker.count() === 1) {
         await onStatus('signed_in');
@@ -146,6 +172,7 @@ async function openPrimeStockSession(browser, credentials, {
       }
       await delay(250);
     }
+    if (awaitingContinue) throw Error('PRIME_SIGN_IN_CONTINUE_REQUIRED');
     if (awaitingApproval) throw Error('PRIME_SIGN_IN_APPROVAL_TIMEOUT');
     if (passwordSubmitted) throw Error('PRIME_PROFILE_PICKER_UNCONFIRMED');
     if (emailSubmitted) throw Error('PRIME_PASSWORD_FORM_NOT_REACHED');

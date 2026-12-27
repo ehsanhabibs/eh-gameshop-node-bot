@@ -956,11 +956,11 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const opened = await openPrimeStockSession(browser, credentials, {
         report: event => console.log('PRIME_STOCK_LOGIN '+event),
         onStatus: async (status, page) => {
-          if (status === 'awaiting_approval') {
-            run.state = 'awaiting_approval';
+          if (status === 'awaiting_approval' || status === 'awaiting_continue') {
+            run.state = status;
             await page.bringToFront();
           } else {
-            run.state = 'creating';
+            run.state = status === 'signed_in' ? 'creating' : 'signing_in';
           }
         },
       });
@@ -1036,10 +1036,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           'if(!response.ok){status.textContent=response.status===409?"Runner ব্যস্ত। কিছুক্ষণ পর Telegram-এর একই লিংক আবার খুলুন।":"কাজ শুরু হয়নি। Telegram থেকে নতুন লিংক নিন।";return;}'+
           'sessionStorage.setItem("eh-prime-create",task);}'+
           'async function watch(){const response=await post("/prime-stock/status",{task});if(!response.ok){status.textContent="কাজের ফল পাওয়া যায়নি। আবার পাঠানোর আগে Prime-এর প্রোফাইল তালিকা দেখুন।";return;}'+
-          'const run=await response.json();approval.hidden=run.state!=="awaiting_approval";'+
+          'const run=await response.json();approval.hidden=!["awaiting_approval","awaiting_continue"].includes(run.state);'+
           'if(run.state==="done"){status.textContent=run.name+" প্রোফাইল তৈরি হয়েছে।";return;}'+
           'if(run.state==="review"){status.textContent="ফল যাচাই বাকি · "+run.reason;return;}'+
-          'status.textContent=run.state==="awaiting_approval"?"Amazon যাচাই খুলে OTP দিন। Runner এখান থেকেই এগোবে।":run.state==="creating"?"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…":"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
+          'status.textContent=run.state==="awaiting_continue"?"Amazon যাচাই খুলে Continue shopping চাপুন। Runner একই ট্যাবে এগোবে।":run.state==="awaiting_approval"?"Amazon যাচাই খুলে OTP দিন। Runner এখান থেকেই এগোবে।":run.state==="creating"?"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…":"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
           'setTimeout(()=>watch().catch(()=>{status.textContent="Runner সংযোগ বিচ্ছিন্ন। এই পেজ রিফ্রেশ করুন।";}),2200);}await watch();'+
           '})().catch(()=>{document.getElementById("prime-stock-status").textContent="Runner সংযোগ বিচ্ছিন্ন। Telegram-এর কাজের লিংক আবার খুলুন।";});</script>');
       }

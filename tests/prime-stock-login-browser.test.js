@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -26,13 +26,16 @@ async function fixture({ otp = false, unsafe = false, noFields = false } = {}) {
           let html = '';
           if (url.origin === prime && url.pathname === '/') html = '<a href="/auth-redirect">Sign In</a>';
           if (url.origin === prime && url.pathname === '/auth-redirect') {
-            html = `<script>location.href='${amazon}/ap/signin?step=email'</script>`;
+            html = `<script>location.href='${amazon}/ap/signin?step=${shopping ? 'shopping' : 'email'}'</script>`;
           }
           if (url.origin === amazon && url.pathname === '/ap/signin') {
             if (noFields) return route.fulfill({ status: 202, contentType: 'text/html', body: '<title>Sign-In</title>' });
             const step = url.searchParams.get('step');
             if (request.method() === 'POST') {
               submitted.push(Object.fromEntries(new URLSearchParams(request.postData())));
+            }
+            if (step === 'shopping') {
+              html = '<p>Click the button below to continue shopping</p><form><input type="hidden" name="step" value="email"><input type="submit" value="Continue shopping"></form>';
             }
             if (step === 'email') {
               html = '<form action="/ap/signin?step=password" method="post"><input id="ap_email" name="email"><button id="continue">Continue</button></form>';
@@ -111,6 +114,27 @@ test('reports a sign-in response without fields and sends no credentials', { ski
     assert.ok(stages.includes('NAVIGATION AMAZON SIGN_IN 202'));
     assert.ok(stages.includes('FORM NO_RECOGNIZED_FIELDS'));
     assert.deepEqual(submitted, []);
+  } finally { await browser.close(); }
+});
+
+test('waits for Continue shopping and resumes the same Amazon sign-in', { skip: !executablePath }, async () => {
+  const { browser, wrapped, submitted } = await fixture({ shopping: true });
+  try {
+    const states = [];
+    const session = await openPrimeStockSession(wrapped, credentials, {
+      signInTimeoutMs: 8000,
+      approvalTimeoutMs: 8000,
+      async onStatus(state, page) {
+        states.push(state);
+        if (state === 'awaiting_continue') {
+          assert.deepEqual(submitted, []);
+          await page.getByRole('button', { name: 'Continue shopping', exact: true }).click();
+        }
+      },
+    });
+    assert.equal(new URL(session.page.url()).pathname, '/profiles');
+    assert.deepEqual(states, ['awaiting_continue', 'signing_in', 'signed_in']);
+    assert.deepEqual(submitted, [{ email: credentials.email }, { password: credentials.password }]);
   } finally { await browser.close(); }
 });
 
