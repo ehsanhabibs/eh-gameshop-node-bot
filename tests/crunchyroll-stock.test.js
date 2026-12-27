@@ -1210,3 +1210,84 @@ test('Prime batches reserve every named profile, save only the final results and
     else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=oldBridge;
   }
 });
+
+test('Prime live-only removal leaves empty Stock untouched and import protects profiles with unknown PINs', async () => {
+  const oldToken=process.env.CRUNCHYROLL_WORKER_TOKEN,oldBridge=process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+  const bridge='prime-live-fixture-bridge'.repeat(3);
+  process.env.CRUNCHYROLL_WORKER_TOKEN='prime-live-fixture-token'.repeat(3);
+  process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=bridge;
+  try {
+    const current=stock();
+    const prime={id:'STK-0440',email:'prime@example.test',product:'Amazon Prime',password:'fixture-secret',profiles:[]};
+    const data={orders:[{items:[{stockId:prime.id,profileName:'Sold live',status:'Processing'}]}]};
+    const routes=new Map(),commands=new Map(),messages=[],refreshed=[];
+    let available=0;
+    mount({bot:{command:(name,fn)=>commands.set(name,fn),action(){},telegram:{sendMessage:async (...args)=>messages.push(args)}},
+      app:{post:(path,...handlers)=>routes.set(path,handlers)},data,stocks:[current,prime],
+      save:async()=>{},requireAdmin:async()=>true,syncStock:async row=>refreshed.push(row.id),
+      stockBecameAvailable:async()=>{available++;},flow:new Map()});
+    const [worker]=routes.get('/api/cr-worker/prime-stock');
+    const [access]=routes.get('/api/cr-worker/desktop-access');
+    const call=async (handler,body)=>{
+      const out={};
+      const res={set(){},json(value){out.body=value;return res;},sendStatus(code){out.code=code;return res;}};
+      await handler({body,get:()=>bridge},res);
+      return out;
+    };
+    const command=async (action,names)=>{
+      let out;
+      await commands.get('primelive')({from:{id:1},chat:{id:1,type:'private'},
+        message:{text:'/primelive STK-0440 '+action+'\n'+names.join('\n')},reply:async (...args)=>{out=args;}});
+      return out;
+    };
+    const start=async(action,names,pins)=>{
+      const [,options]=await command(action,names);
+      const [ticket,jobTicket]=new URL(options.reply_markup.inline_keyboard[0][0].url).hash.slice(1).split('&');
+      const {body:session}=await call(access,{action:'open',ticket,stockId:current.id});
+      const opened=await call(worker,{action:'start',ticket:session.admin,jobTicket,pin:pins[0],pins});
+      assert.equal(opened.body.action,action);
+      return {action:'finish',jobTicket};
+    };
+
+    assert.match((await command('remove',['Test One']))[0],/import অথবা remove-live/);
+    assert.match((await command('remove-live',['Sold live']))[0],/অর্ডারের সঙ্গে যুক্ত/);
+    const remove=await start('remove-live',['Test One','Test Two'],['02468','']);
+    assert.deepEqual((await call(worker,{...remove,results:[0,1].map(index=>({index,outcome:'verified',mutationPossible:true,pin:''}))})).body,
+      {state:'done',reason:'',completed:2,total:2});
+    assert.deepEqual(prime.profiles,[]);
+    assert.deepEqual(refreshed,[]);
+    assert.match(messages[0][1],/শুধু Prime Video থেকে সরানো হয়েছে/);
+
+    const imported=await start('import',['Open','Locked','Verified'],['','','02468']);
+    const importedRows=[
+      {index:0,outcome:'verified',mutationPossible:false,access:'open',pin:''},
+      {index:1,outcome:'verified',mutationPossible:false,access:'pending-pin',pin:''},
+      {index:2,outcome:'verified',mutationPossible:false,access:'verified-pin',pin:'02468'},
+    ];
+    assert.equal((await call(worker,{...imported,results:importedRows})).body.state,'done');
+    assert.equal(refreshed.length,1);
+    assert.equal(available,1);
+    assert.deepEqual(prime.profiles.map(p=>[p.profile,p.status,p.pin]),[
+      ['Open','Available',''],['Locked','Inactive',''],['Verified','Available','02468'],
+    ]);
+    const locked=prime.profiles[1];
+    assert.equal(locked.primeImportPinPending,true);
+    assert.equal(require('../lib/domain').isAvailableProfile({...locked,status:'Available'}),false);
+    assert.equal(require('../lib/domain').findAvailableProfile({profiles:[{...locked,status:'Available',reservedForItemId:'order-item'}]},
+      {id:'order-item',stockProfileId:locked.id}),null);
+    assert.match(messages[1][1],/Locked · সম্পন্ন · PIN যাচাই বাকি/);
+    assert.match((await command('remove-live',['Open']))[0],/remove ব্যবহার করো/);
+    const recover=await start('pin',['Locked'],['03157']);
+    assert.equal((await call(worker,{...recover,outcome:'verified',mutationPossible:true,pin:'03157'})).body.state,'done');
+    assert.equal(prime.profiles[1].pin,'03157');
+    assert.equal(prime.profiles[1].primeImportPinPending,false);
+    assert.equal(require('../lib/domain').isAvailableProfile(prime.profiles[1]),true);
+    assert.equal(available,2);
+    assert.doesNotMatch(JSON.stringify(data.primeProfileJobs),/fixture-secret|02468|03157/);
+  } finally {
+    if (oldToken===undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
+    else process.env.CRUNCHYROLL_WORKER_TOKEN=oldToken;
+    if (oldBridge===undefined) delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+    else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE=oldBridge;
+  }
+});
