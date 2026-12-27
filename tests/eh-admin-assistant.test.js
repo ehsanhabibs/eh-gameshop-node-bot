@@ -124,3 +124,72 @@ test('minor profile typo resolves locally but ambiguous names never guess',()=>{
  assert.equal(profileMatch('Mr Beast profile er meyad',[a,b],null).ambiguous,true);
  assert.equal(profileMatch('Mr Beast profile er meyad',[a,b],'STK-0003',true).s.id,'STK-0003');
 });
+
+test('conversational arithmetic and targeted subscription dates',async()=>{
+ const b=require('../lib/eh-ai-business-tools');
+ assert.match(b.calculator('250 r 130 koto'),/380$/);
+ const sample={id:'STK-0012',product:'Crunchyroll',originalExpiry:'2026-12-27',profiles:[{id:'p1',profile:'Oboro',status:'Running',customerExpiry:'2027-01-20',linkedAt:'2026-12-20T12:00:00Z'},{id:'p2',profile:'Hozuki',customerExpiry:'2027-01-21'}]};
+ const replies=[];
+ const run=createAssistant({getStocks:()=>[sample],isAdmin:()=>true,clock:()=>Date.parse('2026-12-27T08:00:00Z'),classifier:async()=>null});
+ const call=text=>run({from:{id:1},chat:{type:'private'},message:{text},reply:async x=>replies.push(x)},async()=>{});
+ await call('/ai 12 stock expire date kobe');
+ assert.match(replies.at(-1),/আজ মেয়াদ শেষ/);assert.doesNotMatch(replies.at(-1),/Hozuki/);
+ await call('Oboro kobe theke subscription start hoise');
+ assert.match(replies.at(-1),/Profile Linked Date: 20 Dec 2026/);assert.doesNotMatch(replies.at(-1),/Hozuki/);
+});
+
+test('native Gemini plans exact fields and keeps all business references local',async()=>{
+ const sample={id:'STK-0012',product:'Crunchyroll',originalExpiry:'2026-12-27',email:'private@example.test',password:'PRIVATE_PASSWORD_VALUE',profiles:[{id:'p1',profile:'Oboro',status:'Running',customerExpiry:'2027-01-20',linkedAt:'2026-12-20T12:00:00Z'},{id:'p2',profile:'Hozuki',customerExpiry:'2027-01-21'}]};
+ const planned=[
+  [{name:'read_stock',args:{scope:'stock',field:'expiry',number_ref:'numone'}}],
+  [{name:'read_stock',args:{scope:'profile',field:'start'}}],
+  [{name:'read_stock',args:{scope:'profile',field:'remaining'}}]
+ ];
+ const requests=[],replies=[];
+ const classifier=geminiClassifier({env:{EH_AI_GEMINI_ENABLED:'true',EH_AI_GEMINI_FREE_KEY:'mock-key'},fetcher:async(url,opt)=>{
+  requests.push(JSON.parse(opt.body));return {ok:true,json:async()=>({candidates:[{content:{parts:planned.shift().map(functionCall=>({functionCall}))}}]})};
+ }});
+ const run=createAssistant({getStocks:()=>[sample],isAdmin:()=>true,classifier,clock:()=>Date.parse('2026-12-27T08:00:00Z')});
+ const call=text=>run({from:{id:1},chat:{type:'private'},message:{text},reply:async x=>replies.push(x)},async()=>{});
+ await call('/ai 12 stock expire date kobe');
+ assert.match(replies.at(-1),/আজ মেয়াদ শেষ/);assert.doesNotMatch(replies.at(-1),/Hozuki/);
+ await call('Oboro kobe theke subscription start hoise');
+ assert.match(replies.at(-1),/Profile Linked Date: 20 Dec 2026/);
+ await call('ar meyad koto din baki');
+ assert.match(replies.at(-1),/24 দিন বাকি/);
+ assert.equal(requests.length,3);
+ for(const req of requests){
+  assert.ok(req.tools[0].functionDeclarations.some(x=>x.name==='read_stock'));
+  assert.equal(req.toolConfig.functionCallingConfig.mode,'ANY');
+  assert.doesNotMatch(JSON.stringify(req),/STK-0012|Oboro|Hozuki|PRIVATE_PASSWORD_VALUE|private@example|2027-01-20|2026-12-20/);
+ }
+ assert.match(requests[0].contents[0].parts[0].text,/numone/);
+ assert.match(requests[1].contents[0].parts[0].text,/refprofile/);
+});
+test('native plan handles a compound question using local read results in arithmetic',async()=>{
+ const a={id:'STK-0012',product:'Crunchyroll',originalExpiry:'2027-01-01',profiles:[{profile:'A',status:'Running'},{profile:'B',status:'Running'}]};
+ const b={id:'STK-0014',product:'Prime',originalExpiry:'2027-01-01',profiles:[{profile:'C',status:'Running'}]};
+ let requests=0;const replies=[];
+ const classifier=geminiClassifier({env:{EH_AI_GEMINI_ENABLED:'true',EH_AI_GEMINI_FREE_KEY:'mock'},fetcher:async()=>{
+  requests++;return {ok:true,json:async()=>({candidates:[{content:{parts:[
+   {functionCall:{name:'read_stock',args:{scope:'stock',field:'count',number_ref:'numone'}}},
+   {functionCall:{name:'read_stock',args:{scope:'stock',field:'count',number_ref:'numtwo'}}},
+   {functionCall:{name:'calculate',args:{expression:'valueone+valuetwo'}}}
+  ]}}]})};
+ }});
+ const run=createAssistant({getStocks:()=>[a,b],isAdmin:()=>true,classifier,clock:()=>Date.parse('2026-12-27T08:00:00Z')});
+ await run({from:{id:1},chat:{type:'private'},message:{text:'/ai 12 stock ar 14 stock total profile jog kore bolo'},reply:async x=>replies.push(x)},async()=>{});
+ assert.equal(requests,1);
+ assert.match(replies[0],/STK-0012/);assert.match(replies[0],/STK-0014/);assert.match(replies[0],/2\+1 = 3/);
+});
+test('planner only uses typed read operations and masks private text',async()=>{
+ const {safeQuestion,profileMatch}=require('../lib/eh-admin-assistant'),agent=require('../lib/eh-ai-agent');
+ const raw=agent.prepare('stock 12 secretname details',{stocks:[],data:null,session:null,query,profileMatch,safeQuestion:x=>safeQuestion(x,{planning:true})});
+ assert.doesNotMatch(raw.question,/secretname|12/i);
+ assert.equal(agent.prepare('stock 12 password',{stocks:[],data:null,session:null,query,profileMatch,safeQuestion:x=>safeQuestion(x,{planning:true})}),null);
+ assert.equal(agent.calcExpression('process.exit()', ['250','130']),null);
+ assert.equal(agent.calcExpression('numone+numtwo', ['250','130']).endsWith('380'),true);
+ assert.equal(agent.calcExpression('valueone-numone',['100'],[500]).endsWith('400'),true);
+ const c=geminiClassifier({env:{EH_AI_GEMINI_ENABLED:'true',EH_AI_GEMINI_FREE_KEY:'mock'},fetcher:async()=>({ok:true,json:async()=>({candidates:[{content:{parts:[{functionCall:{name:'delete_stock',args:{}}}]}}]})})});
+ assert.equal(await c.plan({question:'delete stock',context:'none'}),null);
+});
