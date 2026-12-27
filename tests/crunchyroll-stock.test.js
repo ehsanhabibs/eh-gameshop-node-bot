@@ -1021,3 +1021,49 @@ test('copied profile inputs accept numbered lines and selected name-PIN rows wit
  const d=buildPlan({...account,profiles:account.profiles.slice(0,2)},'1. Nova 4827\n2. Mira 0427',[],'add');
  assert.deepEqual(d.names,['Nova','Mira']);
 });
+
+test('Prime create grants expose only the selected Stock to the authenticated runner once', async () => {
+  const oldToken = process.env.CRUNCHYROLL_WORKER_TOKEN;
+  const oldBridge = process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+  const bridge = 'test-only-runner-bridge'.repeat(3);
+  process.env.CRUNCHYROLL_WORKER_TOKEN = 'test-only-worker-token'.repeat(3);
+  process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE = bridge;
+  try {
+    const activeStock = stock();
+    const prime = { id: 'STK-0440', product: 'Amazon Prime', email: 'prime@example.test', password: 'stored-fixture', profiles: [] };
+    const routes = new Map(), commands = new Map(), messages = [];
+    mount({
+      bot: { command: (name, fn) => commands.set(name, fn), action() {}, telegram: {} },
+      app: { post: (path, ...handlers) => routes.set(path, handlers) },
+      data: {}, save: async () => {}, stocks: [activeStock, prime],
+      requireAdmin: async () => true, syncStock: async () => {}, flow: new Map(),
+    });
+    const ctx = { from: { id: 1 }, chat: { id: 1, type: 'private' },
+      message: { text: '/primelive prime@example.test add Demo profile' },
+      reply: async (...args) => messages.push(args) };
+    const [access] = routes.get('/api/cr-worker/desktop-access');
+    const call = async (body, secret = bridge) => {
+      const out = {};
+      const res = { set() {}, json(value) { out.body = value; return res; }, sendStatus(code) { out.code = code; return res; } };
+      await access({ body, get: () => secret }, res);
+      return out;
+    };
+    await commands.get('primelive')(ctx);
+    const url = new URL(messages.at(-1)[1].reply_markup.inline_keyboard[0][0].url);
+    assert.equal(url.pathname, '/prime-stock');
+    assert.doesNotMatch(JSON.stringify(messages), /stored-fixture/);
+    const [ticket, jobTicket] = url.hash.slice(1).split('&');
+    assert.equal((await call({ action: 'prime-create', ticket, jobTicket })).code, 401);
+    const { body: session } = await call({ action: 'open', ticket, stockId: activeStock.id });
+    const request = { action: 'prime-create', ticket: session.admin, jobTicket };
+    assert.equal((await call(request, 'wrong')).code, 403);
+    assert.deepEqual((await call(request)).body, { stockId: prime.id, name: 'Demo profile', email: prime.email, password: prime.password });
+    assert.equal((await call(request)).code, 404);
+    assert.deepEqual(prime.profiles, []);
+  } finally {
+    if (oldToken === undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
+    else process.env.CRUNCHYROLL_WORKER_TOKEN = oldToken;
+    if (oldBridge === undefined) delete process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE;
+    else process.env.CRUNCHYROLL_PROFILE_PIN_BRIDGE = oldBridge;
+  }
+});
