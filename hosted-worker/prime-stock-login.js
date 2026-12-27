@@ -166,7 +166,7 @@ async function openPrimeStockSession(browser, credentials, {
     let emailSubmitted = false;
     let emailDestination;
     let passwordSubmitted = false;
-    let awaitingApproval = false;
+    let awaitingApproval;
     let awaitingContinue = false;
     let continued = false;
     let reachedSignIn = false;
@@ -223,21 +223,30 @@ async function openPrimeStockSession(browser, credentials, {
         }
       }
 
-      if (credentialPage || accountFlow.test(url.pathname)) {
+      const puzzle = amazonHosts.has(url.hostname) && await page.locator(
+        '#captcha, #captchacharacters, input[name="cvf_captcha_input"], iframe[title*="captcha" i], iframe[title*="puzzle" i]'
+      ).or(page.getByText(/^(?:solve (?:this |the )?puzzle|solve (?:this |the )?challenge|verify you(?: are|'re) human)$/i)).filter({visible:true}).count() > 0;
+      if (credentialPage || accountFlow.test(url.pathname) || puzzle) {
         const approval = page.locator('#auth-mfa-otpcode, input[name="otpCode"], input[autocomplete="one-time-code"]')
           .or(page.getByText(/^(?:enter (?:your )?(?:one-time password|verification code)|approve (?:this|the) sign-in|two-step verification)$/i))
           .filter({ visible: true });
-        if (await approval.count() || ((emailSubmitted || passwordSubmitted) && !credentialPage)) {
-          if (!awaitingApproval) {
-            awaitingApproval = true;
-            report('OWNER_APPROVAL_REQUIRED');
-            deadline = Date.now() + approvalTimeoutMs;
-            await onStatus('awaiting_approval', page);
+        if (puzzle || await approval.count() || ((emailSubmitted || passwordSubmitted) && !credentialPage)) {
+          const state = puzzle ? 'awaiting_puzzle' : 'awaiting_approval';
+          if (state !== awaitingApproval) {
+            if (!awaitingApproval) deadline = Date.now() + approvalTimeoutMs;
+            awaitingApproval = state;
+            report(puzzle ? 'OWNER_PUZZLE_REQUIRED' : 'OWNER_APPROVAL_REQUIRED');
+            await onStatus(state, page);
           }
-        } else if (credentialPage && !awaitingApproval) {
+        } else if (credentialPage && (!awaitingApproval || !passwordSubmitted)) {
           reachedSignIn = true;
           const id = await oneVisible(page.locator('#ap_email, #ap_email_login'));
           const secret = await oneVisible(page.locator('#ap_password'));
+          if (awaitingApproval && (id || secret)) {
+            awaitingApproval = undefined;
+            deadline = Date.now() + signInTimeoutMs;
+            await onStatus('signing_in');
+          }
           if (openedProfileList && (id || secret)) throw Error('PRIME_SESSION_NOT_ESTABLISHED');
           const currentScreen = secret ? (id ? 'EMAIL_AND_PASSWORD' : 'PASSWORD') : id ? 'EMAIL' : 'NO_RECOGNIZED_FIELDS';
           if (currentScreen !== screen) {
@@ -261,7 +270,7 @@ async function openPrimeStockSession(browser, credentials, {
       await delay(250);
     }
     if (awaitingContinue) throw Error('PRIME_SIGN_IN_CONTINUE_REQUIRED');
-    if (awaitingApproval) throw Error('PRIME_SIGN_IN_APPROVAL_TIMEOUT');
+    if (awaitingApproval) throw Error(awaitingApproval === 'awaiting_puzzle' ? 'PRIME_SIGN_IN_PUZZLE_TIMEOUT' : 'PRIME_SIGN_IN_APPROVAL_TIMEOUT');
     if (passwordSubmitted) throw Error('PRIME_PROFILE_PICKER_UNCONFIRMED');
     if (emailSubmitted) throw Error('PRIME_PASSWORD_FORM_NOT_REACHED');
     throw Error(reachedSignIn ? 'PRIME_SIGN_IN_FIELDS_NOT_FOUND' : 'PRIME_SIGN_IN_PAGE_NOT_REACHED');

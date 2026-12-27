@@ -10,13 +10,15 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [], pencilButton = false, wrongEditor = false, pinCreateNeedsHelp = false, pinAlreadySaved = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [], pencilButton = false, wrongEditor = false, pinCreateNeedsHelp = false, pinAlreadySaved = false, puzzle, omitLockBadge = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
   const profileActions = [];
   let name = existingProfile;
   let homeRequests = 0;
+  let savedPin = pinAlreadySaved;
+  let lockSaved = false;
   return {
     submitted,
     profileActions,
@@ -60,12 +62,19 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
             if (step === 'password') {
               const action = unsafe ? 'https://example.test/ap/signin' : passwordAction || '/ap/signin?step=complete';
               html = `<form action="${action}" method="post"><input id="ap_password" name="password" type="password"><button id="signInSubmit">Sign in</button></form>`;
+              if (puzzle === 'before' && !url.searchParams.has('verified')) html = `<script>location.href='${amazon}/ap/cvf'</script>`;
             }
             if (step === 'complete' && otp) {
               html = '<form method="post" action="/ap/mfa"><input id="auth-mfa-otpcode" name="otpCode" autocomplete="one-time-code"><button>Verify</button></form>';
             } else if (step === 'complete') {
-              html = `<script>location.href='${prime}${returnTo || (recorded ? '/region/eu/storefront?tr=us' : '/profiles')}'</script>`;
+              const next = puzzle === 'after'
+                ? `${amazon}/ap/cvf` : `${prime}${returnTo || (recorded ? '/region/eu/storefront?tr=us' : '/profiles')}`;
+              html = `<script>location.href='${next}'</script>`;
             }
+          }
+          if (url.origin === amazon && url.pathname === '/ap/cvf') {
+            const afterPuzzle = puzzle === 'before' ? '/ap/signin?step=password&amp;verified=1' : `${prime}/profiles`;
+            html = `<h1>Solve the puzzle</h1><a href="${afterPuzzle}">Test owner completes verification</a>`;
           }
           if (url.origin === amazon && url.pathname === '/ap/mfa') {
             submitted.push(Object.fromEntries(new URLSearchParams(request.postData())));
@@ -82,12 +91,12 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
           if (recorded && url.origin === prime && url.pathname === '/region/eu/profiles') {
             const path = '/region/eu/profiles?tr=us&amp;step=';
             const step = url.searchParams.get('step');
-            const switchMarkup = `<section><span id="lock-label">Profile lock</span><input id="profile-lock" type="checkbox" name="lock" value="on" aria-labelledby="lock-label" style="opacity:0;pointer-events:none"><label for="profile-lock">Toggle</label></section>`;
-            const saveNotice = '<p role="status">Successfully saved</p>';
+            const switchMarkup = `<section><span id="lock-label">Profile lock</span><input id="profile-lock" type="checkbox" name="lock" value="on" aria-labelledby="lock-label" style="opacity:0;pointer-events:none" ${lockSaved?'checked':''}><label for="profile-lock">Toggle</label></section>`;
+            const saveNotice = '<p role="status">PIN successfully saved</p>';
             const pinSettings = `<h1>Profile PIN and locks</h1><section><h2>Prime Video Profile PIN</h2><button>Update</button></section><form method="post" action="/region/eu/profiles?step=lock-saved">${switchMarkup}<button>Save</button></form>`;
             profileActions.push(step);
             if (step === 'manage' || step === 'lock-saved') {
-              html = `<h1>Who's watching?</h1><a href="${path}choose">Add new</a><a href="${path}edit">Edit profile</a><span>${name}</span>`;
+              html = `<h1>Who's watching?</h1><a href="${path}choose">Add new</a><a href="${path}edit">Edit profile</a><article><span>${name}</span>${step==='lock-saved'&&!omitLockBadge?'<span aria-label="Profile locked">🔒</span>':''}</article>`;
               if (step === 'lock-saved') html += saveNotice;
             }
             if (step === 'choose') html = `<h1>Choose a profile type</h1><label><input type="radio" checked>Adult</label><a href="${path}create">Continue</a>`;
@@ -110,14 +119,18 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
             }
             if (step === 'editing') html = `<h1>Edit profile</h1><input type="text" value="${wrongEditor?'Other profile':name}"><section><h2>Profile PIN and locks</h2><a href="${path}pinandlocks">Manage</a></section><section><h2>Streaming languages</h2><a href="/wrong-setting">Manage</a></section>`;
             if (step === 'pinandlocks') html = `<h1>Profile PIN and locks</h1><section><h2>Prime Video Profile PIN</h2>${pinCreateNeedsHelp?'<button disabled>Create</button>':`<a href="${path}create-pin">Create</a>`}</section><section><h2>Other setting</h2><button>Create</button></section>${pinCreateNeedsHelp?`<a href="${path}create-pin">Open PIN form manually</a>`:''}`;
-            if (step === 'pinandlocks' && pinAlreadySaved) html = pinSettings;
+            if (step === 'pinandlocks' && savedPin) html = pinSettings;
             if (step === 'create-pin') html = `<h1>Profile PIN and locks</h1><form method="post" action="/region/eu/profiles?step=pin-saved">
               <h2>Create ${name} profile PIN</h2><label>5-digit PIN <input type="password" name="pin"></label><button>Submit</button></form>`;
             if (step === 'pin-saved') {
               assert.equal(new URLSearchParams(request.postData()).get('pin'), '02468');
+              savedPin = true;
               html = saveNotice+pinSettings;
             }
-            if (step === 'lock-saved') assert.equal(new URLSearchParams(request.postData()).get('lock'), 'on');
+            if (step === 'lock-saved') {
+              assert.equal(new URLSearchParams(request.postData()).get('lock'), 'on');
+              lockSaved = true;
+            }
             if (url.searchParams.has('step') && !html) return route.fulfill({ status: 404, body: 'Unexpected test route' });
           }
           if (url.origin === prime && url.pathname === '/manage') html = '<h1>Manage profiles</h1><a href="/add">Add new</a>';
@@ -265,7 +278,7 @@ test('continues the same verified job after the owner opens a blocked PIN form',
 });
 
 test('turns on and saves the lock without recreating a verified existing PIN', { skip: !executablePath }, async () => {
-  const { browser, wrapped, profileActions } = await fixture({ recorded:true, existingProfile:'Recorded demo', pinAlreadySaved:true });
+  const { browser, wrapped, profileActions } = await fixture({ recorded:true, existingProfile:'Recorded demo', pinAlreadySaved:true, omitLockBadge:true });
   try {
     const session = await openPrimeStockSession(wrapped, credentials, { signInTimeoutMs:8000 });
     const stages = [];
@@ -275,10 +288,32 @@ test('turns on and saves the lock without recreating a verified existing PIN', {
     });
     const result = await worker.createNamedProfile({ approved:true, name:'Recorded demo', resumePin:true });
     assert.deepEqual(result, { outcome:'verified', name:'Recorded demo' });
-    assert.deepEqual(profileActions, ['manage','edit','editing','pinandlocks','lock-saved']);
+    assert.deepEqual(profileActions, ['manage','edit','editing','pinandlocks','lock-saved','edit','editing','pinandlocks']);
     assert.ok(stages.includes('profile_lock_saved'));
     assert.ok(!stages.includes('profile_pin_submitting'));
   } finally { await browser.close(); }
+});
+
+test('waits for the owner at a puzzle and continues in the same tab before or after password', { skip: !executablePath }, async () => {
+  for (const puzzle of ['before','after']) {
+    const { browser, wrapped, submitted } = await fixture({ puzzle });
+    try {
+      const states = [];
+      const session = await openPrimeStockSession(wrapped, credentials, {
+        signInTimeoutMs:8000, approvalTimeoutMs:8000,
+        async onStatus(state,page) {
+          states.push(state);
+          if (state === 'awaiting_puzzle') {
+            assert.equal(submitted.length,puzzle==='before'?1:2);
+            await page.getByRole('link',{name:'Test owner completes verification'}).click();
+          }
+        },
+      });
+      assert.equal(new URL(session.page.url()).pathname,'/profiles');
+      assert.deepEqual(submitted,[{email:credentials.email},{password:credentials.password}]);
+      assert.deepEqual(states,puzzle==='before'?['awaiting_puzzle','signing_in','signed_in']:['awaiting_puzzle','signed_in']);
+    } finally { await browser.close(); }
+  }
 });
 
 test('signs into the selected Stock in a fresh context and waits for the owner at OTP', { skip: !executablePath }, async () => {
