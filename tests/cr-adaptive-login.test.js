@@ -142,13 +142,14 @@ test('duplicate login controls choose one trusted header action or identical des
  assert.equal(chooseHomeLogin([candidate(0,true,'https://sso.crunchyroll.com/login'),candidate(1,true,'https://sso.crunchyroll.com/authorize')]),-1);
  assert.equal(chooseHomeLogin([candidate(0,false,'',false)]),-1);
 });
-test('read-only desktop has a separate admin-only websocket and server-side input protection',()=>{
+test('admin Live Desktop supports manual input while the separate read-only viewer retains server protection',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const gateway=fs.readFileSync(path.join(__dirname,'../hosted-worker/gateway.js'),'utf8');
  const start=fs.readFileSync(path.join(__dirname,'../hosted-worker/start.js'),'utf8');
  assert.ok(start.includes("'-rfbport', '5902'"));
  assert.ok(start.includes("'-viewonly', '-nosel', '-noremote'"));
  assert.ok(start.includes("'127.0.0.1:6081', '127.0.0.1:5902'"));
+ assert.ok(gateway.includes("const liveDesktopPath='/vnc.html?autoconnect=1&resize=scale&view_only=0&reconnect=1&path=websockify'"));
  assert.ok(gateway.includes("view_only=1&reconnect=1&path=websockify-live"));
  const live=gateway.slice(gateway.indexOf("if(path==='/websockify-live')"),gateway.indexOf("if (path !== '/websockify'"));
  assert.ok(live.includes("!session?.admin"));
@@ -156,6 +157,8 @@ test('read-only desktop has a separate admin-only websocket and server-side inpu
  assert.ok(!live.includes('exclusiveMode='));
  const route=gateway.slice(gateway.indexOf("if(route==='/live-desktop'"),gateway.indexOf("if (route === '/viewer'"));
  assert.ok(route.includes('if(!session.admin)'));
+ assert.ok(route.includes('redirect(res,liveDesktopPath)'));
+ assert.ok(gateway.includes('primeStockPage(escapeHtml(liveDesktopPath))'));
  assert.ok(!route.includes('drainChild'));
  assert.ok(gateway.includes("if(session.admin&&(handoffAt||priorityActive()||freshLoginInProgress))"));
 });
