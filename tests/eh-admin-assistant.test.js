@@ -53,3 +53,11 @@ test('Gemini diagnostics report HTTP failures without exposing key',async()=>{
  assert.equal(await c('inventory report'),null);
  assert.deepEqual(c.status(),{enabled:true,configured:true,used:1,lastStatus:'HTTP 429'});
 });
+
+test('reverse stock reference and safe natural question',()=>{
+ const {safeQuestion}=require('../lib/eh-admin-assistant');
+ assert.deepEqual(query('5 no. Stock er details deo'),{kind:'stock',id:'STK-0005',intent:'summary'});
+ assert.equal(safeQuestion('stock 5 password'),null);
+ assert.equal(safeQuestion('stock 5 private@example.test'),null);
+ assert.doesNotMatch(safeQuestion('stock 5 SecretName details'),/SecretName|5/);
+});
