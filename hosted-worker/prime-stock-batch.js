@@ -1,6 +1,6 @@
 'use strict';
 
-const { controller, isPrimePage } = require('../scripts/prime-profile-name-worker');
+const { controller, primeProfileListUrl } = require('../scripts/prime-profile-name-worker');
 const { reauthenticatePrimeProfile } = require('./prime-stock-login');
 
 const preMutationSkips = new Set([
@@ -18,17 +18,6 @@ function profileList(page) {
   return page.getByText(/^(?:who['’]s watching\?|manage profiles)$/i).filter({ visible:true });
 }
 
-function profileListUrl(value) {
-  if (!isPrimePage(value)) throw Error('PRIME_PROFILE_LIST_UNEXPECTED_ORIGIN');
-  const url = new URL(value);
-  if (url.port || !/^\/(?:region\/[a-z]+\/)?profiles\/?$/.test(url.pathname)) throw Error('PRIME_PROFILE_LIST_UNEXPECTED_ROUTE');
-  const destination = new URL(url.pathname,url.origin);
-  destination.searchParams.set('step','manage');
-  const territory = url.searchParams.get('tr');
-  if (/^[a-z]{2}$/i.test(territory || '')) destination.searchParams.set('tr',territory);
-  return destination;
-}
-
 async function restoreProfileList(page, destination) {
   if (page.isClosed()) throw Error('PRIME_PROFILE_TAB_CLOSED');
   if (await profileList(page).count() === 1 && new URL(page.url()).origin === destination.origin) return;
@@ -43,6 +32,9 @@ async function runPrimeProfileAction(page, credentials, target, {
 }) {
   let mutationPossible = false;
   let profileCreated = false;
+  let crashed = false;
+  const crash = () => { crashed = true; report('prime_tab_crashed'); };
+  page.once('crash',crash);
   const worker = controller(page,{
     verifyAccount, accountPin, profilePin:credentials.action === 'remove-live' ? target.pin : target.profilePin,
     reauthenticate:(candidate,expected) => reauthenticatePrimeProfile(candidate,expected,credentials,{report,onStatus}),
@@ -64,13 +56,19 @@ async function runPrimeProfileAction(page, credentials, target, {
     return { outcome:result.outcome, reason:result.reason || '', mutationPossible, profileCreated,
       ...(action === 'import' ? {access:result.access} : {}), pin:action === 'import' ? result.pin : savePin ? pin : '' };
   } catch (error) {
-    return { outcome:'review', reason:failureCode(error), mutationPossible, profileCreated, pin:'' };
+    let reason = failureCode(error);
+    if (crashed) reason = 'PRIME_CHROME_TAB_CRASHED';
+    else if (page.isClosed()) reason = 'PRIME_CHROME_TAB_CLOSED';
+    else if (reason === 'PRIME_STOCK_ACTION_UNCONFIRMED' && error?.name === 'TimeoutError') reason = 'PRIME_PROFILE_ACTION_TIMEOUT';
+    return { outcome:'review', reason, mutationPossible, profileCreated, pin:'' };
+  } finally {
+    page.off('crash',crash);
   }
 }
 
 async function runPrimeProfileBatch(opened, credentials, pins, options) {
   const { context, page } = opened;
-  const destination = profileListUrl(page.url());
+  const destination = primeProfileListUrl(page.url());
   const results = [];
   let reason = '';
   for (let index = 0; index < credentials.names.length; index++) {

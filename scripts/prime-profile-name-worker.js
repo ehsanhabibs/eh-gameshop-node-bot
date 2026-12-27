@@ -8,6 +8,17 @@ const validPin=pin=>typeof pin==='string'&&/^\d{5}$/.test(pin);
 const isPrimePage=url=>{try{const u=new URL(url);return u.protocol==='https:'&&['www.primevideo.com','primevideo.com'].includes(u.hostname)&&!u.username&&!u.password;}catch{return false;}};
 const maleAvatarLabel=/\b(?:male|boy|elrond|arondir|durin|elendil|isildur|gil-galad|the stranger|gandalf)\b/i;
 const profileEditIcon='(self::button or self::a or @role="button") and (.//*[local-name()="svg"] or @aria-label="Edit profile")';
+function primeProfileListUrl(value) {
+  if (!isPrimePage(value)) throw Error('PRIME_PROFILE_LIST_UNEXPECTED_ORIGIN');
+  const url = new URL(value);
+  if (url.port || !/^\/(?:region\/[a-z]+\/)?profiles\/?$/.test(url.pathname)) throw Error('PRIME_PROFILE_LIST_UNEXPECTED_ROUTE');
+  const destination = new URL(url.pathname,url.origin);
+  destination.searchParams.set('step','manage');
+  const territory = url.searchParams.get('tr');
+  if (/^[a-z]{2}$/i.test(territory || '')) destination.searchParams.set('tr',territory);
+  return destination;
+}
+
 function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accountPin='', profilePin='', reauthenticate, onMutation=async()=>{}}={}){
  if(typeof verifyAccount!=='function')throw Error('PRIME_ACCOUNT_VERIFIER_REQUIRED');
  const visible=l=>l.filter({visible:true});
@@ -334,6 +345,65 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      : { outcome:'verified', access:'pending-pin', pin:'' };
  }
 
+ async function removeNamedProfile(name) {
+   let readback;
+   try { readback = primeProfileListUrl(page.url()); }
+   catch (error) { if (error.message !== 'PRIME_PROFILE_LIST_UNEXPECTED_ROUTE') throw error; }
+   const listReady = role('Edit profile').or(role('Edit profile','link')).or(role('Add new')).or(role('Add new','link'));
+   await editNamedProfile(name);
+   const row = text('Remove profile').locator('xpath=ancestor::*[not(self::body or self::html) and .//*[normalize-space(text())="Remove"]][1]');
+   await (await control('Remove',row)).click({timeout:8000});
+   const candidates = role('Remove profile').or(role('Remove profile','link'));
+   await candidates.first().waitFor({timeout:8000}).catch(error => {
+     if (error?.name === 'TimeoutError') throw Error('PRIME_PROFILE_REMOVE_CONFIRM_MISSING');
+     throw error;
+   });
+   const modal = visible(page.getByRole('dialog')).or(visible(page.getByRole('alertdialog')));
+   const scoped = candidates.and(modal.locator('button, a, [role="button"], [role="link"]'));
+   const confirm = await scoped.count() === 1 ? scoped : candidates;
+   if (await confirm.count() !== 1) throw Error('PRIME_PROFILE_REMOVE_CONFIRM_AMBIGUOUS');
+   await guard();
+   if (!await confirm.isEnabled()) throw Error('PRIME_PROFILE_REMOVE_CONFIRM_DISABLED');
+   try { await confirm.click({trial:true,timeout:6000}); }
+   catch (error) {
+     if (error?.name === 'TimeoutError') throw Error('PRIME_PROFILE_REMOVE_CONFIRM_NOT_CLICKABLE');
+     throw error;
+   }
+
+   await report('profile_remove_submitting');
+   await onMutation();
+   try {
+     await confirm.click({timeout:8000});
+     await report('profile_remove_clicked');
+     const next = picker().or(manage()).or(gate()).or(profileGate(name));
+     await next.first().waitFor({timeout:10000});
+     await authorizePinGate(name);
+     await confirm.first().waitFor({state:'hidden',timeout:8000});
+     await guard();
+     if (await picker().count()) await listReady.first().waitFor({timeout:8000});
+     if (await picker().count() && await checkName(name) === 0) {
+       await report('profile_removed');
+       return;
+     }
+   } catch (error) {
+     if (page.isClosed()) throw Error('PRIME_CHROME_TAB_CLOSED');
+     if (error?.message === 'PRIME_ACCOUNT_PIN_REQUIRED' || error?.message === 'PRIME_ACCOUNT_PIN_NOT_ACCEPTED' ||
+         error?.message === 'PRIME_PROFILE_PIN_REQUIRED' || error?.message === 'PRIME_PROFILE_PIN_NOT_ACCEPTED') throw error;
+     await report(error?.name === 'TimeoutError' ? 'profile_remove_confirmation_timeout' : 'profile_remove_confirmation_unavailable');
+   }
+
+   if (!readback) throw Error('PRIME_PROFILE_REMOVAL_NOT_VERIFIED');
+   await report('profile_remove_readback');
+   await guard();
+   const response = await page.goto(readback.href,{waitUntil:'domcontentloaded',timeout:12000}).catch(() => null);
+   if (!response?.ok() || new URL(page.url()).origin !== readback.origin) throw Error('PRIME_PROFILE_REMOVE_READBACK_UNAVAILABLE');
+   await picker().waitFor({timeout:8000}).catch(() => { throw Error('PRIME_PROFILE_REMOVE_READBACK_UNAVAILABLE'); });
+   await listReady.first().waitFor({timeout:8000}).catch(() => { throw Error('PRIME_PROFILE_REMOVE_READBACK_UNAVAILABLE'); });
+   await guard();
+   if (await checkName(name) !== 0) throw Error('PRIME_PROFILE_REMOVAL_NOT_VERIFIED');
+   await report('profile_removed_after_readback');
+ }
+
  async function updateNamedProfile({ name, action, pin }) {
    if (!validName(name) || !['remove','pin','unpin'].includes(action) || (action === 'pin' && !validPin(pin))) {
      throw Error('PRIME_INVALID_PROFILE_ACTION');
@@ -345,21 +415,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      await openProfilePinSettings(name);
      await saveProfileLock(name,false);
    } else {
-     await editNamedProfile(name);
-     const row = text('Remove profile').locator('xpath=ancestor::*[not(self::body or self::html) and .//*[normalize-space(text())="Remove"]][1]');
-     await (await control('Remove',row)).click({ timeout: 8000 });
-     const confirm = role('Remove profile').or(role('Remove profile','link'));
-     await confirm.waitFor({ timeout: 8000 });
-     await guard();
-     await report('profile_remove_submitting');
-     await onMutation();
-     await confirm.click({ timeout: 8000 });
-     await awaitAny([picker(),manage(),gate(),profileGate(name)]);
-     await authorizePinGate(name);
-     await awaitAny([picker(),manage()]);
-     await guard();
-     if (await checkName(name) !== 0) throw Error('PRIME_PROFILE_REMOVAL_NOT_VERIFIED');
-     await report('profile_removed');
+     await removeNamedProfile(name);
    }
    return { outcome: 'verified', name };
  }
@@ -433,4 +489,4 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  }
  return {createNamedProfile,updateNamedProfile,inspectNamedProfile};
 }
-module.exports={controller,validName,validPin,isPrimePage,primeOrigin};
+module.exports={controller,validName,validPin,isPrimePage,primeOrigin,primeProfileListUrl};
