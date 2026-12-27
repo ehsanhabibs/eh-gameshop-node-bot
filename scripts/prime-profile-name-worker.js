@@ -1,16 +1,25 @@
 'use strict';
-// Stage 1: create and verify a named profile in a first-party Prime Video session.
-// This adapter deliberately does not authenticate, handle PINs/OTPs, or mutate stock.
+// Profile actions inside a verified first-party Prime Video session.
+const { randomInt } = require('node:crypto');
 const primeOrigin='https://www.primevideo.com';
 const normalize=s=>String(s??'').trim().normalize('NFC').toLowerCase();
 const validName=s=>typeof s==='string'&&s.trim()===s&&s.length>0&&s.length<=60&&!/[\p{Cc}\p{Cf}]/u.test(s);
+const validPin=pin=>typeof pin==='string'&&/^\d{5}$/.test(pin);
 const isPrimePage=url=>{try{const u=new URL(url);return u.protocol==='https:'&&['www.primevideo.com','primevideo.com'].includes(u.hostname)&&!u.username&&!u.password;}catch{return false;}};
 function controller(page,{verifyAccount,report=async()=>{}}={}){
  if(typeof verifyAccount!=='function')throw Error('PRIME_ACCOUNT_VERIFIER_REQUIRED');
  const visible=l=>l.filter({visible:true});
  const text=name=>visible(page.getByText(name,{exact:true}));
  const role=(name,type='button')=>visible(page.getByRole(type,{name,exact:true}));
- const control=async name=>{const b=role(name);if(await b.count()===1)return b;if(await b.count()>1)throw Error('PRIME_AMBIGUOUS_CONTROL');const t=text(name);if(await t.count()===1)return t;throw Error('PRIME_CONTROL_UNAVAILABLE');};
+ const control=async (name,scope=page)=>{
+   const interactive=visible(scope.getByRole('button',{name,exact:true}).or(scope.getByRole('link',{name,exact:true})));
+   const matches=await interactive.count();
+   if(matches===1)return interactive;
+   if(matches>1)throw Error('PRIME_AMBIGUOUS_CONTROL');
+   const label=visible(scope.getByText(name,{exact:true}));
+   if(await label.count()===1)return label;
+   throw Error('PRIME_CONTROL_UNAVAILABLE');
+ };
  const guard=async()=>{if(!isPrimePage(page.url()))throw Error('PRIME_UNEXPECTED_ORIGIN');if(await verifyAccount(page)!==true)throw Error('PRIME_ACCOUNT_NOT_VERIFIED');};
  const awaitAny=async(ls)=>Promise.any(ls.map(l=>l.first().waitFor({state:'visible',timeout:15000})));
  const gate=()=>text('Enter Account PIN');
@@ -19,16 +28,122 @@ function controller(page,{verifyAccount,report=async()=>{}}={}){
  const picker=()=>text("Who's watching?");
  const manage=()=>text('Manage profiles');
  const checkName=async name=>await text(name).count();
- async function createNamedProfile({name,approved=false}={}){
+ const saved=()=>visible(page.getByText(/^(?:(?:profile|pin|profile pin|settings|profile settings|changes)\s+)?successfully saved[.!]?$/i));
+ const avatarImage='img, [role="img"], [style*="background-image"]';
+ const avatarButton=`button:has(${avatarImage}), a:has(${avatarImage}), [role="button"]:has(${avatarImage}), [role="radio"]:has(${avatarImage}), input[type="image"]`;
+
+ async function pickAvatar(){
+   const form=newProfile().locator('xpath=ancestor::*[.//input[@placeholder="Enter name"]][1]');
+   const opener=visible(form.locator(avatarButton+', button[aria-label*="profile image" i]'));
+   if(await opener.count()!==1)throw Error('PRIME_AVATAR_CONTROL_UNAVAILABLE');
+   const imageKey=target=>target.evaluate((el,selector)=>{
+     const img=el.matches('input[type=image]')?el:el.querySelector(selector);
+     if(!img)return '';
+     const background=getComputedStyle(img).backgroundImage;
+     return img.getAttribute('src')||(background!=='none'?background:'')||img.getAttribute('alt')||'';
+   },avatarImage);
+   const original=await imageKey(opener);
+   await guard();
+   await opener.click({timeout:10000});
+   const heading=text('Change profile image');
+   await heading.waitFor({timeout:10000});
+   const choices=visible(heading.locator('xpath=ancestor::*[.//img or .//input[@type="image"] or .//*[@role="img" or contains(@style,"background-image")]][1]').locator(avatarButton));
+   const available=[];
+   for(const choice of await choices.all()){
+     const key=await imageKey(choice);
+     if(key&&key!==original&&await choice.isEnabled())available.push(choice);
+   }
+   if(!available.length)throw Error('PRIME_AVATAR_CHOICES_UNAVAILABLE');
+   await guard();
+   await available[randomInt(available.length)].click({timeout:10000});
+   await heading.waitFor({state:'hidden',timeout:10000});
+   await newProfile().waitFor({timeout:10000});
+   const selected=await imageKey(opener);
+   if(!selected||selected===original)throw Error('PRIME_AVATAR_NOT_VERIFIED');
+   await report('profile_avatar_selected');
+ }
+
+ async function setNewProfilePin(name,pin){
+   await guard();
+   if(!await manage().count()){
+     await (await control('Edit profile')).click();
+     await manage().waitFor({timeout:10000});
+   }
+   await guard();
+   await (await control(name)).click();
+   const pinRowLabel=text('Profile PIN and locks');
+   await pinRowLabel.waitFor({timeout:10000});
+   const pinRow=pinRowLabel.locator('xpath=ancestor::*[.//*[normalize-space(text())="Manage"]][1]');
+   await guard();
+   await (await control('Manage',pinRow)).click();
+   const heading=()=>text('Profile PIN and locks');
+   await heading().waitFor({timeout:10000});
+   await role('Create').or(role('Create','link')).or(text('Create')).first().waitFor({timeout:10000});
+   await guard();
+   await (await control('Create')).click();
+   const title=text(`Create ${name} profile PIN`);
+   await title.waitFor({timeout:10000});
+   const dialog=title.locator('xpath=ancestor::*[.//input[not(@type="hidden")] and .//*[normalize-space(text())="Submit"]][1]');
+   const fields=visible(dialog.locator('input:not([type="hidden"]):not([readonly]):enabled'));
+   const count=await fields.count();
+   if(count!==1&&count!==5)throw Error('PRIME_PROFILE_PIN_FORM_UNEXPECTED');
+   await guard();
+   for(const [index,value] of (count===1?[pin]:[...pin]).entries()){
+     const field=fields.nth(index);
+     await field.fill(value);
+     if(await field.inputValue()!==value)throw Error('PRIME_PROFILE_PIN_INPUT_INCOMPLETE');
+   }
+   await (await control('Submit',dialog)).click({timeout:10000});
+   await title.waitFor({state:'hidden',timeout:10000});
+   await saved().first().waitFor({timeout:10000});
+   await role('Update').waitFor({timeout:10000});
+   await report('profile_pin_saved');
+
+   const toggle='@role="switch" or @aria-checked or @aria-pressed or (self::input and @type="checkbox")';
+   const row=text('Profile lock').locator('xpath=ancestor::*[not(self::body) and .//*['+toggle+']][1]');
+   const lock=row.locator('xpath=.//*['+toggle+']');
+   if(await lock.count()!==1)throw Error('PRIME_PROFILE_LOCK_CONTROL_UNAVAILABLE');
+   const state=()=>lock.evaluate(el=>el.matches('input[type=checkbox]')?String(el.checked):
+     el.getAttribute('aria-checked')||el.getAttribute('aria-pressed'));
+   if(await state()==='true')return;
+   if(await state()!=='false')throw Error('PRIME_PROFILE_LOCK_STATE_UNKNOWN');
+   let toggleTarget=lock;
+   if(!await lock.isVisible()){
+     toggleTarget=lock.locator('xpath=ancestor::label[1]');
+     if(!await toggleTarget.count()){
+       const id=await lock.getAttribute('id');
+       if(!id)throw Error('PRIME_PROFILE_LOCK_CONTROL_UNAVAILABLE');
+       toggleTarget=row.locator('label[for='+JSON.stringify(id)+']');
+     }
+   }
+   await guard();
+   await toggleTarget.click({timeout:10000});
+   if(await state()!=='true')throw Error('PRIME_PROFILE_LOCK_NOT_ENABLED');
+   await (await control('Save')).click({timeout:10000});
+   await picker().waitFor({timeout:10000});
+   await saved().first().waitFor({timeout:10000});
+   await guard();
+   if(await checkName(name)!==1)throw Error('PRIME_PROFILE_LOCK_NOT_VERIFIED');
+   await report('profile_lock_saved');
+ }
+
+ async function createNamedProfile({name,approved=false,avatar=false,pin=''}={}){
   if(!approved||!validName(name))throw Error('PRIME_INVALID_OR_UNAPPROVED_PROFILE_NAME');
+  if(pin&&!validPin(pin))throw Error('PRIME_PROFILE_PIN_INVALID');
   let submitted=false;
+  let profileCreated=false;
   try{
    await guard();
    if(await gate().count()){await report('account_pin_required');return {outcome:'review',reason:'PRIME_ACCOUNT_PIN_REQUIRED'};}
-   if(await picker().count()){
+   if(await picker().count()&&!await chooser().count()){
     if(await checkName(name))return {outcome:'review',reason:'PRIME_NAME_ALREADY_EXISTS'};
-    await (await control('Edit profile')).click();
-    await awaitAny([manage(),gate()]);
+    if(await role('Add new').or(role('Add new','link')).or(text('Add new')).count()){
+     await (await control('Add new')).click();
+     await awaitAny([chooser(),newProfile(),gate()]);
+    }else{
+     await (await control('Edit profile')).click();
+     await awaitAny([manage(),gate()]);
+    }
    }
    if(await gate().count()){await report('account_pin_required');return {outcome:'review',reason:'PRIME_ACCOUNT_PIN_REQUIRED'};}
    if(await manage().count()&&!await chooser().count()&&!await newProfile().count()){
@@ -39,7 +154,7 @@ function controller(page,{verifyAccount,report=async()=>{}}={}){
    if(await gate().count()){await report('account_pin_required');return {outcome:'review',reason:'PRIME_ACCOUNT_PIN_REQUIRED'};}
    if(await chooser().count()){
     await guard();
-    const adult=role('Adult','radio');
+    const adult=role(/^Adult\b/i,'radio');
     if(await adult.count()!==1)return {outcome:'review',reason:'PRIME_PROFILE_TYPE_NOT_VERIFIED'};
     if(!await adult.isChecked())return {outcome:'review',reason:'PRIME_ADULT_PROFILE_NOT_SELECTED'};
     await (await control('Continue')).click();
@@ -47,6 +162,7 @@ function controller(page,{verifyAccount,report=async()=>{}}={}){
    }
    if(await newProfile().count()!==1)return {outcome:'review',reason:'PRIME_NEW_PROFILE_SCREEN_NOT_VERIFIED'};
    await guard();
+   if(avatar)await pickAvatar();
    const input=visible(page.getByPlaceholder('Enter name',{exact:true}));
    if(await input.count()!==1)return {outcome:'review',reason:'PRIME_NAME_FIELD_NOT_VERIFIED'};
    await input.fill(name);
@@ -59,14 +175,16 @@ function controller(page,{verifyAccount,report=async()=>{}}={}){
    await awaitAny([picker(),manage()]);
    await guard();
    if(await checkName(name)!==1)return {outcome:'review',reason:'PRIME_PROFILE_SAVE_NOT_VERIFIED',submitted:true};
+   profileCreated=true;
    await report('profile_name_verified');
+   if(pin)await setNewProfilePin(name,pin);
    return {outcome:'verified',name};
   }catch(e){
    const reason=/^PRIME_[A-Z_]+$/.test(e?.message||'')?e.message:'PRIME_SCREEN_OR_SAVE_UNCERTAIN';
    await report(reason);
-   return {outcome:'review',reason,submitted};
+   return {outcome:'review',reason,submitted,...(profileCreated?{profileCreated:true}:{})};
   }
  }
  return {createNamedProfile};
 }
-module.exports={controller,validName,isPrimePage,primeOrigin};
+module.exports={controller,validName,validPin,isPrimePage,primeOrigin};

@@ -10,12 +10,15 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
+  const profileActions = [];
+  let name = '';
   return {
     submitted,
+    profileActions,
     browser,
     wrapped: {
       async newContext() {
@@ -55,7 +58,7 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
             if (step === 'complete' && otp) {
               html = '<form method="post" action="/ap/mfa"><input id="auth-mfa-otpcode" name="otpCode" autocomplete="one-time-code"><button>Verify</button></form>';
             } else if (step === 'complete') {
-              html = `<script>location.href='${prime}/profiles'</script>`;
+              html = `<script>location.href='${prime}${recorded ? '/region/eu/storefront?tr=us' : '/profiles'}'</script>`;
             }
           }
           if (url.origin === amazon && url.pathname === '/ap/mfa') {
@@ -64,6 +67,42 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
           }
           if (url.origin === prime && url.pathname === '/profiles') {
             html = "<h1>Who's watching?</h1><a href='/manage'>Edit profile</a>";
+          }
+          if (recorded && url.origin === prime && url.pathname === '/region/eu/storefront') {
+            html = '<h1>Prime Video homepage</h1>';
+          }
+          if (recorded && url.origin === prime && url.pathname === '/region/eu/profiles') {
+            const path = '/region/eu/profiles?tr=us&amp;step=';
+            const step = url.searchParams.get('step');
+            const switchMarkup = '<label>Profile lock <input type="checkbox" name="lock" value="on"></label>';
+            const saveNotice = '<p role="status">Successfully saved</p>';
+            profileActions.push(step);
+            if (step === 'manage' || step === 'lock-saved') {
+              html = `<h1>Who's watching?</h1><a href="${path}choose">Add new</a><a href="${path}edit">Edit profile</a><span>${name}</span>`;
+              if (step === 'lock-saved') html += saveNotice;
+            }
+            if (step === 'choose') html = `<h1>Choose a profile type</h1><label><input type="radio" checked>Adult</label><a href="${path}create">Continue</a>`;
+            if (step === 'create' || step === 'avatar-chosen') {
+              const image = step === 'create' ? 'default' : 'selected';
+              html = `<main><h1>New profile</h1><form action="/region/eu/profiles?step=save-name" method="post">
+              <a href="${path}avatars"><img src="/${image}.png" alt="${image}"></a>
+              <input placeholder="Enter name" name="name"><button>Save changes</button></form></main>`;
+            }
+            if (step === 'avatars') html = `<main><h1>Change profile image</h1><a href="${path}avatar-chosen"><img src="/selected.png" alt="Selected"></a></main>`;
+            if (step === 'save-name') {
+              name = new URLSearchParams(request.postData()).get('name');
+              html = `<script>location.href='/region/eu/profiles?step=manage'</script>`;
+            }
+            if (step === 'edit') html = `<h1>Manage profiles</h1><a href="${path}editing">${name}</a><a href="/wrong-profile">Other profile</a>`;
+            if (step === 'editing') html = `<h1>Edit profile</h1><section><h2>Profile PIN and locks</h2><a href="${path}pinandlocks">Manage</a></section><section><h2>Streaming languages</h2><a href="/wrong-setting">Manage</a></section>`;
+            if (step === 'pinandlocks') html = `<h1>Profile PIN and locks</h1><a href="${path}create-pin">Create</a>`;
+            if (step === 'create-pin') html = `<h1>Profile PIN and locks</h1><form method="post" action="/region/eu/profiles?step=pin-saved">
+              <h2>Create ${name} profile PIN</h2><label>5-digit PIN <input type="password" name="pin"></label><button>Submit</button></form>`;
+            if (step === 'pin-saved') {
+              assert.equal(new URLSearchParams(request.postData()).get('pin'), '02468');
+              html = `${saveNotice}<h1>Profile PIN and locks</h1><button>Update</button><form method="post" action="/region/eu/profiles?step=lock-saved">${switchMarkup}<button>Save</button></form>`;
+            }
+            if (step === 'lock-saved') assert.equal(new URLSearchParams(request.postData()).get('lock'), 'on');
           }
           if (url.origin === prime && url.pathname === '/manage') html = '<h1>Manage profiles</h1><a href="/add">Add new</a>';
           if (url.origin === prime && url.pathname === '/add') {
@@ -82,6 +121,24 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
     },
   };
 }
+
+test('follows the recorded storefront, avatar, new-profile PIN and profile-lock screens', { skip: !executablePath }, async () => {
+  const { browser, wrapped, profileActions } = await fixture({ recorded: true });
+  try {
+    const session = await openPrimeStockSession(wrapped, credentials, { signInTimeoutMs: 8000 });
+    const url = new URL(session.page.url());
+    assert.equal(url.pathname, '/region/eu/profiles');
+    assert.equal(url.searchParams.get('tr'), 'us');
+    const result = await controller(session.page, {
+      verifyAccount: async candidate => candidate === session.page,
+    }).createNamedProfile({ approved: true, name: 'Recorded demo', avatar: true, pin: '02468' });
+    assert.deepEqual(result, { outcome: 'verified', name: 'Recorded demo' });
+    assert.deepEqual(profileActions, [
+      'manage', 'choose', 'create', 'avatars', 'avatar-chosen', 'save-name', 'manage',
+      'edit', 'editing', 'pinandlocks', 'create-pin', 'pin-saved', 'lock-saved',
+    ]);
+  } finally { await browser.close(); }
+});
 
 test('signs into the selected Stock in a fresh context and waits for the owner at OTP', { skip: !executablePath }, async () => {
   for (const otp of [false, true]) {
