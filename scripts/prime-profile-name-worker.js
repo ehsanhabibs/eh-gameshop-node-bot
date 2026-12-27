@@ -96,16 +96,22 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    await (await control('Submit', dialog)).click({ timeout: 8000 });
  }
 
- async function authorizePinGate(name, { allowReset = false, knownPin = profilePin } = {}) {
+ const deferredProfilePin = Symbol('deferred profile PIN');
+ const deferImportPin = async (name, options) =>
+   options?.inspectOnly && !validPin(options.knownPin) && await profileGate(name).count() === 1;
+ async function authorizePinGate(name, {
+   allowReset = false, knownPin = profilePin, onProfilePinAccepted,
+ } = {}) {
    const local = name ? profileGate(name) : null;
    if (local && await local.count()) {
-     if (accountPin && await pinDialog(local).getByText('Use Account PIN', { exact: true }).count() === 1) {
+     if (accountPin && !onProfilePinAccepted && await pinDialog(local).getByText('Use Account PIN', { exact: true }).count() === 1) {
        await (await control('Use Account PIN', pinDialog(local))).click({ timeout: 6000 });
        await gate().waitFor({ timeout: 6000 });
      } else if (validPin(knownPin)) {
        await enterPin(local, knownPin);
        try {
          await local.waitFor({ state: 'hidden', timeout: 6000 });
+         onProfilePinAccepted?.();
          return false;
        } catch (error) {
          if (error?.name !== 'TimeoutError' || !allowReset) throw Error('PRIME_PROFILE_PIN_NOT_ACCEPTED');
@@ -171,6 +177,8 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    const pinRowLabel=text('Profile PIN and locks');
    const primaryLabel=text('Account PIN and locks');
    await awaitAny([pinRowLabel,primaryLabel,profileGate(name),gate()]);
+   if (await primaryLabel.count()) throw Error('PRIME_PRIMARY_PROFILE_PROTECTED');
+   if (await deferImportPin(name, options)) return deferredProfilePin;
    if (await authorizePinGate(name, options)) return null;
    await awaitAny([pinRowLabel,primaryLabel]);
    if (await primaryLabel.count()) throw Error('PRIME_PRIMARY_PROFILE_PROTECTED');
@@ -184,12 +192,14 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  async function openProfilePinSettings(name, options){
    await guard();
    const pinRowLabel=await editNamedProfile(name, options);
+   if (pinRowLabel === deferredProfilePin) return deferredProfilePin;
    if (!pinRowLabel) return true;
    const pinRow=pinRowLabel.locator('xpath=ancestor::*[.//*[normalize-space(text())="Manage"]][1]');
    await guard();
    await report('profile_pin_settings_opening');
    await (await control('Manage',pinRow)).click({timeout:8000});
    await awaitAny([text('Prime Video Profile PIN'),profileGate(name),gate()]);
+   if (await deferImportPin(name, options)) return deferredProfilePin;
    return authorizePinGate(name, options);
  }
 
@@ -309,6 +319,21 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    await report('profile_lock_saved');
  }
 
+ async function inspectNamedProfile({ name, pin = '' }) {
+   if (!validName(name) || (pin && !validPin(pin))) throw Error('PRIME_INVALID_PROFILE_ACTION');
+   let accepted = false;
+   const settings = await openProfilePinSettings(name,{
+     inspectOnly:true, knownPin:pin, onProfilePinAccepted:() => { accepted=true; },
+   });
+   await guard();
+   if (settings === deferredProfilePin) return { outcome:'verified', access:'pending-pin', pin:'' };
+   const lock = await lockState(await profileLockControl());
+   if (lock === 'false') return { outcome:'verified', access:'open', pin:'' };
+   if (lock !== 'true') throw Error('PRIME_PROFILE_LOCK_STATE_UNKNOWN');
+   return accepted ? { outcome:'verified', access:'verified-pin', pin }
+     : { outcome:'verified', access:'pending-pin', pin:'' };
+ }
+
  async function updateNamedProfile({ name, action, pin }) {
    if (!validName(name) || !['remove','pin','unpin'].includes(action) || (action === 'pin' && !validPin(pin))) {
      throw Error('PRIME_INVALID_PROFILE_ACTION');
@@ -406,6 +431,6 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return {outcome:'review',reason,submitted,...(profileCreated?{profileCreated:true}:{})};
   }
  }
- return {createNamedProfile,updateNamedProfile};
+ return {createNamedProfile,updateNamedProfile,inspectNamedProfile};
 }
 module.exports={controller,validName,validPin,isPrimePage,primeOrigin};

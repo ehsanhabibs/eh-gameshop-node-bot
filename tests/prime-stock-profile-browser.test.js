@@ -131,3 +131,36 @@ test('Prime profile removal stops at the PIN gate without an authorized PIN', { 
     assert.equal(state().exists,true);
   });
 });
+
+test('Prime import verifies the existing PIN when supplied and otherwise identifies a locked profile without mutation', { skip:!executablePath }, async () => {
+  await profileFixture({}, async (page,writes,state,resetAuthorization) => {
+    const worker=controller(page,{verifyAccount:async()=>true,accountPin:'01928'});
+    assert.deepEqual(await worker.inspectNamedProfile({name:'My Love'}),
+      {outcome:'verified',access:'pending-pin',pin:''});
+    assert.deepEqual(writes,[]);
+    resetAuthorization();
+    await page.goto(prime);
+    assert.deepEqual(await worker.inspectNamedProfile({name:'My Love',pin:'09876'}),
+      {outcome:'verified',access:'verified-pin',pin:'09876'});
+    assert.deepEqual(writes,['profile-gate']);
+    assert.deepEqual(state(),{exists:true,locked:true,hasPin:true});
+  });
+  await profileFixture({locked:false}, async (page,writes) => {
+    const worker=controller(page,{verifyAccount:async()=>true});
+    assert.deepEqual(await worker.inspectNamedProfile({name:'My Love'}),
+      {outcome:'verified',access:'open',pin:''});
+    assert.deepEqual(writes,[]);
+  });
+});
+
+test('Prime live-only removal uses the supplied current PIN without returning it as a new Stock PIN', { skip:!executablePath }, async () => {
+  const { runPrimeProfileAction } = require('../hosted-worker/prime-stock-batch');
+  await profileFixture({},async (page,writes,state) => {
+    const result=await runPrimeProfileAction(page,{action:'remove-live'},{name:'My Love',pin:'09876',profilePin:''},
+      {verifyAccount:async()=>true,report(){},onStatus:async()=>{}});
+    assert.equal(result.outcome,'verified');
+    assert.equal(result.pin,'');
+    assert.deepEqual(writes,['profile-gate','remove']);
+    assert.equal(state().exists,false);
+  });
+});

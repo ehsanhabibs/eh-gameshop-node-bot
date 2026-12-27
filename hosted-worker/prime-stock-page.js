@@ -33,7 +33,7 @@ function primeStockPage(desktopUrl) {
         }
         return response;
       };
-      const labels = {add:'প্রোফাইল অ্যাড',remove:'প্রোফাইল রিমুভ',pin:'PIN সেট',unpin:'PIN লক বন্ধ'};
+      const labels = {add:'প্রোফাইল অ্যাড',remove:'প্রোফাইল রিমুভ',pin:'PIN সেট',unpin:'PIN লক বন্ধ',import:'Stock-এ আনো','remove-live':'শুধু Prime Video থেকে রিমুভ'};
       async function watch() {
         const response = await request('/prime-stock/status', { task });
         if (!response.ok) { status.textContent = 'কাজের ফল দেখতে Telegram-এ /primestatus দাও।'; return; }
@@ -42,7 +42,9 @@ function primeStockPage(desktopUrl) {
         const count = run.names ? run.names.length : 1;
         const progress = run.names ? (Number.isInteger(run.index) ? (run.index+1)+'/'+count+' · '+run.names[run.index] : count+'টি প্রোফাইল') : run.name;
         if (run.state === 'done') {
-          status.textContent = '✅ ' + (run.names ? count+'টি প্রোফাইল' : run.name) + ' · কাজ সম্পন্ন। Telegram Stock আপডেট হয়েছে।';
+          status.textContent = '✅ ' + (run.names ? count+'টি প্রোফাইল' : run.name) + ' · কাজ সম্পন্ন। ' +
+            (run.action === 'remove-live' ? 'Prime Video থেকে সরানো হয়েছে।' :
+              run.action === 'import' ? 'Stock-এ আনা হয়েছে। PIN যাচাইয়ের অবস্থা Telegram-এ দেখো।' : 'Telegram Stock আপডেট হয়েছে।');
           return;
         }
         if (['review','failed','partial'].includes(run.state)) {
@@ -72,7 +74,7 @@ function primeStockPage(desktopUrl) {
       const inputs = names.map((name,index) => {
         const row = document.createElement('div');
         profiles.append(row);
-        if (!['add','pin'].includes(info.action)) {
+        if (!['add','pin','import','remove-live'].includes(info.action)) {
           row.textContent = name;
           return null;
         }
@@ -84,7 +86,9 @@ function primeStockPage(desktopUrl) {
         field.maxLength = 5;
         field.autocomplete = 'off';
         field.required = info.action === 'pin';
-        field.placeholder = field.required ? '৫ সংখ্যার PIN' : '৫ সংখ্যার PIN (ঐচ্ছিক)';
+        const existingPin = ['import','remove-live'].includes(info.action);
+        field.placeholder = existingPin ? 'বর্তমান Profile PIN (জানা থাকলে)' :
+          field.required ? '৫ সংখ্যার PIN' : '৫ সংখ্যার PIN (ঐচ্ছিক)';
         const label = document.createElement('label');
         label.htmlFor = field.id;
         label.textContent = name;

@@ -1182,7 +1182,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           const batch=Array.isArray(info.names);
           const validTargets=batch ? info.names.length===pins.length && info.names.length>=2 &&
             info.names.every(prime.validName) && Array.isArray(info.profilePins) && info.profilePins.length===pins.length : prime.validName(info.name);
-          if(!validTargets||!['add','remove','pin','unpin'].includes(info.action)||
+          if(!validTargets||!['add','remove','pin','unpin','import','remove-live'].includes(info.action)||
              typeof info.email!=='string'||typeof info.password!=='string'){
             modeChanging=false;
             return res.writeHead(422).end();
