@@ -10,7 +10,7 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [] } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '', homeFailures = [], pencilButton = false, wrongEditor = false } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
@@ -101,8 +101,13 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
               name = new URLSearchParams(request.postData()).get('name');
               html = `<script>location.href='/region/eu/profiles?step=manage'</script>`;
             }
-            if (step === 'edit') html = `<h1>Manage profiles</h1><article><span>${name}</span><a href="${path}editing" aria-label="Edit profile">✎</a></article><article><span>Other profile</span><a href="${path}editing-wrong" aria-label="Edit profile">✎</a></article>`;
-            if (step === 'editing') html = `<h1>Edit profile</h1><section><h2>Profile PIN and locks</h2><a href="${path}pinandlocks">Manage</a></section><section><h2>Streaming languages</h2><a href="/wrong-setting">Manage</a></section>`;
+            if (step === 'edit') {
+              const pencil=step=>pencilButton
+                ? `<button onclick="location.href='${path}${step}'"><svg width="20" height="20" aria-hidden="true"><path d="M2 2h5v5H2z"/></svg></button>`
+                : `<a href="${path}${step}" aria-label="Edit profile">✎</a>`;
+              html = `<h1>Manage profiles</h1><article><span>${name}</span>${pencil('editing')}</article><article><span>Other profile</span>${pencil('editing-wrong')}</article>`;
+            }
+            if (step === 'editing') html = `<h1>Edit profile</h1><input type="text" value="${wrongEditor?'Other profile':name}"><section><h2>Profile PIN and locks</h2><a href="${path}pinandlocks">Manage</a></section><section><h2>Streaming languages</h2><a href="/wrong-setting">Manage</a></section>`;
             if (step === 'pinandlocks') html = `<h1>Profile PIN and locks</h1><a href="${path}create-pin">Create</a>`;
             if (step === 'create-pin') html = `<h1>Profile PIN and locks</h1><form method="post" action="/region/eu/profiles?step=pin-saved">
               <h2>Create ${name} profile PIN</h2><label>5-digit PIN <input type="password" name="pin"></label><button>Submit</button></form>`;
@@ -215,7 +220,7 @@ test('follows the recorded storefront, avatar, new-profile PIN and profile-lock 
 });
 
 test('resumes PIN setup on the named saved profile without creating a duplicate', { skip: !executablePath }, async () => {
-  const { browser, wrapped, profileActions } = await fixture({ recorded: true, existingProfile:'Recorded demo' });
+  const { browser, wrapped, profileActions } = await fixture({ recorded: true, existingProfile:'Recorded demo', pencilButton: true });
   try {
     const session = await openPrimeStockSession(wrapped, credentials, { signInTimeoutMs: 8000 });
     const worker = controller(session.page, { verifyAccount: async candidate => candidate === session.page });
@@ -224,6 +229,17 @@ test('resumes PIN setup on the named saved profile without creating a duplicate'
     const result = await worker.createNamedProfile({ approved: true, name: 'Recorded demo', pin: '02468', resumePin: true });
     assert.deepEqual(result, { outcome: 'verified', name: 'Recorded demo' });
     assert.deepEqual(profileActions, ['manage','edit','editing','pinandlocks','create-pin','pin-saved','lock-saved']);
+  } finally { await browser.close(); }
+});
+
+test('stops before opening PIN settings if the editor displays a different profile name', { skip: !executablePath }, async () => {
+  const { browser, wrapped, profileActions } = await fixture({ recorded: true, existingProfile:'Recorded demo', pencilButton: true, wrongEditor: true });
+  try {
+    const session = await openPrimeStockSession(wrapped, credentials, { signInTimeoutMs: 8000 });
+    const worker = controller(session.page, { verifyAccount: async candidate => candidate === session.page });
+    const result = await worker.createNamedProfile({ approved: true, name: 'Recorded demo', pin: '02468', resumePin: true });
+    assert.equal(result.reason, 'PRIME_PIN_PROFILE_EDITOR_MISMATCH');
+    assert.deepEqual(profileActions, ['manage','edit','editing']);
   } finally { await browser.close(); }
 });
 
