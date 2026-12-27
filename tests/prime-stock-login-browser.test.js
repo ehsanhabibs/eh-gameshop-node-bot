@@ -10,12 +10,12 @@ const amazon = 'https://www.amazon.co.uk';
 const prime = 'https://www.primevideo.com';
 const credentials = { email: 'prime-test@example.test', password: 'fixture-secret' };
 
-async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false } = {}) {
+async function fixture({ otp = false, unsafe = false, noFields = false, shopping = false, continueOverride = false, wrappedContinue = false, emailAction, passwordAction, recorded = false, returnTo, signedOutAfterLookup = false, existingProfile = '' } = {}) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const submitted = [];
   const profileActions = [];
-  let name = '';
+  let name = existingProfile;
   return {
     submitted,
     profileActions,
@@ -92,12 +92,12 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
               <a href="${path}avatars"><img src="/${image}.png" alt="${image}"></a>
               <input placeholder="Enter name" name="name"><button>Save changes</button></form></main>`;
             }
-            if (step === 'avatars') html = `<main><h1>Change profile image</h1><a href="${path}avatar-chosen"><img src="/selected.png" alt="Selected"></a></main>`;
+            if (step === 'avatars') html = `<main><h1>Change profile image</h1><a href="${path}unexpected-avatar"><img width="32" height="32" src="/other.png" alt="Classic"></a><a href="${path}avatar-chosen"><img width="32" height="32" src="/selected.png" alt="Elrond"></a></main>`;
             if (step === 'save-name') {
               name = new URLSearchParams(request.postData()).get('name');
               html = `<script>location.href='/region/eu/profiles?step=manage'</script>`;
             }
-            if (step === 'edit') html = `<h1>Manage profiles</h1><a href="${path}editing">${name}</a><a href="/wrong-profile">Other profile</a>`;
+            if (step === 'edit') html = `<h1>Manage profiles</h1><article><span>${name}</span><a href="${path}editing" aria-label="Edit profile">✎</a></article><article><span>Other profile</span><a href="${path}editing-wrong" aria-label="Edit profile">✎</a></article>`;
             if (step === 'editing') html = `<h1>Edit profile</h1><section><h2>Profile PIN and locks</h2><a href="${path}pinandlocks">Manage</a></section><section><h2>Streaming languages</h2><a href="/wrong-setting">Manage</a></section>`;
             if (step === 'pinandlocks') html = `<h1>Profile PIN and locks</h1><a href="${path}create-pin">Create</a>`;
             if (step === 'create-pin') html = `<h1>Profile PIN and locks</h1><form method="post" action="/region/eu/profiles?step=pin-saved">
@@ -107,6 +107,7 @@ async function fixture({ otp = false, unsafe = false, noFields = false, shopping
               html = `${saveNotice}<h1>Profile PIN and locks</h1><button>Update</button><form method="post" action="/region/eu/profiles?step=lock-saved">${switchMarkup}<button>Save</button></form>`;
             }
             if (step === 'lock-saved') assert.equal(new URLSearchParams(request.postData()).get('lock'), 'on');
+            if (url.searchParams.has('step') && !html) return route.fulfill({ status: 404, body: 'Unexpected test route' });
           }
           if (url.origin === prime && url.pathname === '/manage') html = '<h1>Manage profiles</h1><a href="/add">Add new</a>';
           if (url.origin === prime && url.pathname === '/add') {
@@ -179,6 +180,19 @@ test('follows the recorded storefront, avatar, new-profile PIN and profile-lock 
       'manage', 'choose', 'create', 'avatars', 'avatar-chosen', 'save-name', 'manage',
       'edit', 'editing', 'pinandlocks', 'create-pin', 'pin-saved', 'lock-saved',
     ]);
+  } finally { await browser.close(); }
+});
+
+test('resumes PIN setup on the named saved profile without creating a duplicate', { skip: !executablePath }, async () => {
+  const { browser, wrapped, profileActions } = await fixture({ recorded: true, existingProfile:'Recorded demo' });
+  try {
+    const session = await openPrimeStockSession(wrapped, credentials, { signInTimeoutMs: 8000 });
+    const worker = controller(session.page, { verifyAccount: async candidate => candidate === session.page });
+    const duplicate = await worker.createNamedProfile({ approved: true, name: 'Recorded demo', avatar: true, pin: '02468' });
+    assert.equal(duplicate.reason, 'PRIME_NAME_ALREADY_EXISTS');
+    const result = await worker.createNamedProfile({ approved: true, name: 'Recorded demo', pin: '02468', resumePin: true });
+    assert.deepEqual(result, { outcome: 'verified', name: 'Recorded demo' });
+    assert.deepEqual(profileActions, ['manage','edit','editing','pinandlocks','create-pin','pin-saved','lock-saved']);
   } finally { await browser.close(); }
 });
 
