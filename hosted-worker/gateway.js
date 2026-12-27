@@ -956,7 +956,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const opened = await openPrimeStockSession(browser, credentials, {
         report: event => console.log('PRIME_STOCK_LOGIN '+event),
         onStatus: async (status, page) => {
-          if (status === 'awaiting_approval' || status === 'awaiting_continue') {
+          if (['awaiting_approval','awaiting_continue','awaiting_puzzle'].includes(status)) {
             run.state = status;
             await page.bringToFront();
           } else {
@@ -1050,12 +1050,12 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
           'const post=(path,body)=>fetch(path,{method:"POST",body:new URLSearchParams(body)});'+
           'if(!valid(task)){status.textContent="Telegram থেকে কাজের লিংকটি খুলুন।";return;}'+
           'async function watch(){const response=await post("/prime-stock/status",{task});if(!response.ok){status.textContent="কাজের ফল পাওয়া যায়নি। আবার পাঠানোর আগে Prime-এর প্রোফাইল তালিকা দেখুন।";return;}'+
-          'const run=await response.json();approval.hidden=!["awaiting_approval","awaiting_continue","awaiting_pin_form"].includes(run.state);'+
-          'approval.textContent=run.state==="awaiting_pin_form"?"Prime-এর PIN পেজ খুলুন":"Amazon যাচাই খুলুন";'+
+          'const run=await response.json();approval.hidden=!["awaiting_approval","awaiting_continue","awaiting_puzzle","awaiting_pin_form"].includes(run.state);'+
+          'approval.textContent=run.state==="awaiting_pin_form"?"Prime-এর PIN পেজ খুলুন":run.state==="awaiting_puzzle"?"Amazon পাজল খুলুন":"Amazon যাচাই খুলুন";'+
           'const pinSteps={profile_pin_edit_start:"প্রোফাইল খুঁজছে…",profile_pin_edit_opening:"প্রোফাইলের Edit পেজ খুলছে…",profile_pin_settings_opening:"PIN সেটিংস খুলছে…",profile_pin_form_opening:"PIN ফর্ম খুলছে…",profile_pin_submitting:"PIN সেভ করছে…",profile_pin_saved:"PIN সেভ হয়েছে। Profile lock সেট করছে…",profile_pin_already_saved:"আগের PIN সেভ আছে।",profile_lock_turning_on:"Profile lock চালু করছে…",profile_lock_enabled_in_form:"Profile lock চালু হয়েছে। সেভ বাকি…",profile_lock_submitting:"Profile lock সেভ করছে…",profile_lock_save_clicked:"Profile lock সেভ যাচাই করছে…"};'+
           'if(run.state==="done"){status.textContent=run.resumePin?run.name+(run.pinConfigured?" প্রোফাইলের PIN ও Profile lock সেট হয়েছে।":" প্রোফাইলের Profile lock চালু আছে।"):run.name+" প্রোফাইল ও অ্যাভাটার তৈরি হয়েছে।"+(run.pinConfigured?" PIN ও Profile lock সেট হয়েছে।":"");return;}'+
           'if(run.state==="review"){status.textContent=run.reason==="PRIME_HOME_HTTP_ERROR"?"Prime Video-র হোমপেজ খুলছে না। এই রানে লগইন বা প্রোফাইলের কাজ শুরু হয়নি।":(run.profileCreated?"প্রোফাইল তৈরি হয়েছে। PIN বা লক যাচাই বাকি · ":"ফল যাচাই বাকি · ")+run.reason;return;}'+
-          'status.textContent=run.state==="awaiting_pin_form"?"Prime-এর PIN পেজ খুলে Profile PIN-এর Create চাপুন। PIN Runner নিজেই বসাবে।":run.state==="awaiting_continue"?"Amazon যাচাই খুলে Continue shopping চাপুন। Runner একই ট্যাবে এগোবে।":run.state==="awaiting_approval"?"Amazon যাচাই খুলে OTP দিন। Runner এখান থেকেই এগোবে।":run.state==="creating"?(pinSteps[run.stage]||(run.resumePin?"Prime Video-তে সেভ করা প্রোফাইলের PIN সেট হচ্ছে…":"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…")):"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
+          'status.textContent=run.state==="awaiting_puzzle"?"Amazon পাজল খুলে যাচাই শেষ করুন। Runner একই কাজ থেকে এগোবে।":run.state==="awaiting_pin_form"?"Prime-এর PIN পেজ খুলে Profile PIN-এর Create চাপুন। PIN Runner নিজেই বসাবে।":run.state==="awaiting_continue"?"Amazon যাচাই খুলে Continue shopping চাপুন। Runner একই ট্যাবে এগোবে।":run.state==="awaiting_approval"?"Amazon পেজে যে যাচাই চেয়েছে, সেটা শেষ করুন। Runner একই কাজ থেকে এগোবে।":run.state==="creating"?(pinSteps[run.stage]||(run.resumePin?"Prime Video-তে সেভ করা প্রোফাইলের PIN সেট হচ্ছে…":"Prime Video-তে প্রোফাইল তৈরি হচ্ছে…")):"Stock-এর তথ্য দিয়ে Amazon-এ সাইন-ইন হচ্ছে…";'+
           'setTimeout(()=>watch().catch(()=>{status.textContent="Runner সংযোগ বিচ্ছিন্ন। এই পেজ রিফ্রেশ করুন।";}),2200);}'+
           'if(valid(job)){form.hidden=false;form.addEventListener("submit",async event=>{event.preventDefault();form.hidden=true;'+
           'const pin=pinInput.value,resumePin=resume.checked?"yes":"";pinInput.value="";status.textContent="কাজ শুরু হচ্ছে…";try{let response=await post("/prime-stock/start",{task,pin,resumePin});'+

@@ -115,7 +115,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    return pinRowLabel;
  }
 
- async function setNewProfilePin(name,pin){
+ async function openProfilePinSettings(name){
    await guard();
    const pinRowLabel=await editNamedProfile(name);
    const pinRow=pinRowLabel.locator('xpath=ancestor::*[.//*[normalize-space(text())="Manage"]][1]');
@@ -123,6 +123,10 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    await report('profile_pin_settings_opening');
    await (await control('Manage',pinRow)).click({timeout:8000});
    await text('Profile PIN and locks').waitFor({timeout:10000});
+ }
+
+ async function setNewProfilePin(name,pin){
+   await openProfilePinSettings(name);
    const title=text(`Create ${name} profile PIN`);
    const pinSetting=text('Prime Video Profile PIN');
    const rowAction='.//*[(self::button or self::a or @role="button") and (normalize-space(.)="Create" or normalize-space(.)="Update")]';
@@ -184,15 +188,22 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    await saveProfileLock(name);
  }
 
- async function saveProfileLock(name){
-   await guard();
+ async function profileLockControl(){
    const toggle='@role="switch" or @aria-checked or @aria-pressed or (self::input and @type="checkbox")';
    const row=text('Profile lock').locator('xpath=ancestor::*[not(self::body) and .//*['+toggle+']][1]');
    const accessible=page.getByRole('switch',{name:'Profile lock',exact:true}).or(page.getByRole('checkbox',{name:'Profile lock',exact:true}));
    const lock=await accessible.count()===1?accessible:row.locator('xpath=.//*['+toggle+']');
    if(await lock.count()!==1)throw Error('PRIME_PROFILE_LOCK_CONTROL_UNAVAILABLE');
-   const state=await lock.evaluate(el=>el.matches('input[type=checkbox]')?String(el.checked):
+   return lock;
+ }
+
+ const lockState=lock=>lock.evaluate(el=>el.matches('input[type=checkbox]')?String(el.checked):
      el.getAttribute('aria-checked')||el.getAttribute('aria-pressed'));
+
+ async function saveProfileLock(name){
+   await guard();
+   const lock=await profileLockControl();
+   const state=await lockState(lock);
    if(state!=='true'&&state!=='false')throw Error('PRIME_PROFILE_LOCK_STATE_UNKNOWN');
    const heading=text('Profile PIN and locks');
    const settings=heading.locator('xpath=ancestor::*[not(self::body or self::html) and .//*[normalize-space(text())="Save"]][1]');
@@ -234,13 +245,23 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp}={}){
    }
    await report('profile_lock_save_clicked');
    try{
-     await Promise.all([picker().or(manage()).first().waitFor({timeout:12000}),saved().first().waitFor({timeout:12000})]);
+     await picker().or(manage()).first().waitFor({timeout:12000});
    }catch(error){
      if(error?.name!=='TimeoutError')throw error;
      throw Error('PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
    }
    await guard();
    if(await checkName(name)!==1)throw Error('PRIME_PROFILE_LOCK_NOT_VERIFIED');
+   // Prime keeps the PIN success banner visible after Save. Verify the lock itself.
+   const hasLockBadge=await text(name).evaluate(label=>{
+     const tile=label.closest('li,article,[role="listitem"],[data-profile-id],[data-testid*="profile-card"],button,a');
+     return Boolean(tile?.querySelector('[aria-label="Profile locked" i],[aria-label="Locked" i],[title="Profile locked" i],[title="Locked" i],[data-testid="profile-lock-icon"],img[alt="Locked" i]'));
+   });
+   if(!hasLockBadge){
+     await report('profile_lock_readback');
+     await openProfilePinSettings(name);
+     if(await lockState(await profileLockControl())!=='true')throw Error('PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
+   }
    await report('profile_lock_saved');
  }
 
