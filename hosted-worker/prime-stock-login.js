@@ -286,6 +286,7 @@ async function reauthenticatePrimeProfile(page, expected, { email, password }, {
 } = {}) {
   let deadline = Date.now() + 20000;
   let submitted = false;
+  let emailDestination;
   let handedOff = false;
   while (Date.now() < deadline) {
     const url = secureUrl(page.url());
@@ -294,17 +295,19 @@ async function reauthenticatePrimeProfile(page, expected, { email, password }, {
       if (handedOff) await onStatus('signed_in');
       return;
     }
-    const accountScreen = (amazonHosts.has(url.hostname) || primeHosts.has(url.hostname)) && accountFlow.test(url.pathname);
+    const credentialPage = isSignIn(url) ||
+      (emailDestination && url.origin === emailDestination.origin && url.pathname === emailDestination.pathname);
+    const accountScreen = credentialPage || accountFlow.test(url.pathname);
     if (accountScreen) {
       const challenge = page.locator('#auth-mfa-otpcode, input[autocomplete="one-time-code"], #captcha, #captchacharacters, iframe[title*="captcha" i], iframe[title*="puzzle" i]')
         .or(page.getByText(/^(?:solve (?:this |the )?puzzle|approve (?:this|the) sign-in|two-step verification)$/i))
         .filter({ visible: true });
-      if (!handedOff && (await challenge.count() || !isSignIn(url))) {
+      if (!handedOff && (await challenge.count() || !credentialPage)) {
         handedOff = true;
         deadline = Date.now() + approvalTimeoutMs;
         await onStatus('awaiting_approval', page);
       }
-      if (isSignIn(url)) {
+      if (credentialPage) {
         if (await page.locator('#auth-error-message-box:visible').count()) throw Error('PRIME_PROFILE_REAUTH_REJECTED');
         const secret = await oneVisible(page.locator('#ap_password'));
         const identifier = await oneVisible(page.locator('#ap_email, #ap_email_login'));
@@ -312,6 +315,9 @@ async function reauthenticatePrimeProfile(page, expected, { email, password }, {
           await submitField(secret, password, 'password', url, report, identifier ? email : undefined);
           submitted = true;
           report('PROFILE_REAUTH_SUBMITTED');
+        } else if (!submitted && !emailDestination && identifier && !await challenge.count()) {
+          emailDestination = await submitField(identifier,email,'email',url,report);
+          report('PROFILE_REAUTH_EMAIL_SUBMITTED');
         }
       }
     }

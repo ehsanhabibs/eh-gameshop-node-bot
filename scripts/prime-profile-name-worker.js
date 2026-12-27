@@ -115,7 +115,8 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  } = {}) {
    const local = name ? profileGate(name) : null;
    if (local && await local.count()) {
-     if (accountPin && !onProfilePinAccepted && await pinDialog(local).getByText('Use Account PIN', { exact: true }).count() === 1) {
+     if (validPin(accountPin) && !onProfilePinAccepted && await pinDialog(local).getByText('Use Account PIN', { exact: true }).count() === 1) {
+       await report('profile_authorizing_with_account_pin');
        await (await control('Use Account PIN', pinDialog(local))).click({ timeout: 6000 });
        await gate().waitFor({ timeout: 6000 });
      } else if (validPin(knownPin)) {
@@ -130,17 +131,24 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      }
      if (await local.count()) {
        if (!allowReset) throw Error('PRIME_PROFILE_PIN_REQUIRED');
-       await (await control('Forgot PIN?', pinDialog(local))).click({ timeout: 6000 });
+       await report('profile_forgot_pin_opening');
+       const forgot = await control(/^Forgot (?:Profile )?PIN\??$/i,pinDialog(local)).catch(() => {
+         throw Error('PRIME_PROFILE_FORGOT_PIN_UNAVAILABLE');
+       });
+       await forgot.click({ timeout: 6000 });
        const reset = text('Reset '+name+' Profile PIN');
        await reset.waitFor({ timeout: 8000 });
        const confirm = reset.locator('xpath=ancestor::*[.//*[normalize-space(text())="Submit"] and .//*[normalize-space(text())="Cancel"]][1]');
        await guard();
+       if (typeof reauthenticate !== 'function') throw Error('PRIME_PROFILE_REAUTH_UNAVAILABLE');
+       await report('profile_forgot_pin_submitting');
        await onMutation();
        await (await control('Submit', confirm)).click({ timeout: 8000 });
        const create = text('Create '+name+' profile PIN');
-       if (typeof reauthenticate === 'function') await reauthenticate(page, create);
+       await reauthenticate(page, create);
        await create.waitFor({ timeout: 12000 });
        await guard();
+       await report('profile_forgot_pin_verified');
        return true;
      }
    }
@@ -214,16 +222,37 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return authorizePinGate(name, options);
  }
 
+ function profilePinControl(label) {
+   const setting = text('Prime Video Profile PIN');
+   const row = setting.locator('xpath=ancestor::*[not(self::body or self::html or self::main) and .//*[(self::button or self::a or @role="button") and (normalize-space(.)="Create" or normalize-space(.)="Update")]][1]');
+   return visible(row.getByRole('button',{name:label,exact:true}).or(row.getByRole('link',{name:label,exact:true})));
+ }
+
+ async function submitProfilePin(title, pin, {freshNotice=false} = {}) {
+   await report('profile_pin_submitting');
+   if (freshNotice) await saved().evaluateAll(nodes => nodes.forEach(node => node.setAttribute('data-prime-previous-notice','true')));
+   await onMutation();
+   await enterPin(title,pin);
+   await title.waitFor({state:'hidden',timeout:10000});
+   await saved().and(page.locator(':not([data-prime-previous-notice])')).first().waitFor({timeout:10000});
+   await profilePinControl('Update').waitFor({timeout:10000});
+   await report('profile_pin_saved');
+ }
+
+ async function completeTemporaryPinReset(name) {
+   const temporaryPin = String(randomInt(100000)).padStart(5,'0');
+   await submitProfilePin(text('Create '+name+' profile PIN'),temporaryPin);
+   return temporaryPin;
+ }
+
  async function setNewProfilePin(name,pin,{ existing = false } = {}){
    const options = { allowReset: existing };
    const reset = await openProfilePinSettings(name, options);
    const createTitle = text('Create '+name+' profile PIN');
    const updateTitle = text('Update '+name+' profile PIN').or(text('Change '+name+' profile PIN'));
    const title = createTitle.or(updateTitle);
-   const pinSetting = text('Prime Video Profile PIN');
-   const settingRow = pinSetting.locator('xpath=ancestor::*[not(self::body or self::html or self::main) and .//*[(self::button or self::a or @role="button") and (normalize-space(.)="Create" or normalize-space(.)="Update")]][1]');
-   const update = visible(settingRow.getByRole('button',{name:'Update',exact:true}).or(settingRow.getByRole('link',{name:'Update',exact:true})));
-   const create = visible(settingRow.getByRole('button',{name:'Create',exact:true}).or(settingRow.getByRole('link',{name:'Create',exact:true})));
+   const update = profilePinControl('Update');
+   const create = profilePinControl('Create');
    if (!pin) {
      await update.waitFor({ timeout: 5000 });
      await report('profile_pin_already_saved');
@@ -256,16 +285,8 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      }
    }
 
-   await report('profile_pin_submitting');
-   const isCreate = await createTitle.count() === 1;
-   await onMutation();
-   if (!isCreate) await saved().evaluateAll(nodes => nodes.forEach(node => node.setAttribute('data-prime-previous-notice','true')));
-   await enterPin(title, pin);
-   await title.waitFor({ state: 'hidden', timeout: 10000 });
-   await saved().and(page.locator(':not([data-prime-previous-notice])')).first().waitFor({ timeout: 10000 });
-   await update.waitFor({ timeout: 10000 });
-   await report('profile_pin_saved');
-   await saveProfileLock(name, true, pin);
+   await submitProfilePin(title,pin,{freshNotice:await createTitle.count() === 0});
+   await saveProfileLock(name,true,{knownPin:pin});
  }
 
  async function profileLockControl(){
@@ -280,7 +301,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  const lockState=lock=>lock.evaluate(el=>el.matches('input[type=checkbox]')?String(el.checked):
      el.getAttribute('aria-checked')||el.getAttribute('aria-pressed'));
 
- async function saveProfileLock(name, enabled, knownPin) {
+ async function saveProfileLock(name, enabled, {knownPin=profilePin, allowReset=false} = {}) {
    await guard();
    const lock = await profileLockControl();
    const state = await lockState(lock);
@@ -313,7 +334,11 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    await (await control('Save')).click({ timeout: 8000 });
    await report('profile_lock_save_clicked');
    await awaitAny([picker(),manage(),profileGate(name),gate(),fresh]);
-   await authorizePinGate(name,{knownPin});
+   if (await authorizePinGate(name,{knownPin,allowReset})) {
+     const recoveredPin = await completeTemporaryPinReset(name);
+     await saveProfileLock(name,enabled,{knownPin:recoveredPin});
+     return recoveredPin;
+   }
    await awaitAny([picker(),manage(),fresh]);
    if (await picker().count() || await manage().count()) {
      await guard();
@@ -345,12 +370,27 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      : { outcome:'verified', access:'pending-pin', pin:'' };
  }
 
+ function currentProfileListUrl() {
+   try { return primeProfileListUrl(page.url()); }
+   catch (error) {
+     if (error.message !== 'PRIME_PROFILE_LIST_UNEXPECTED_ROUTE') throw error;
+     return null;
+   }
+ }
+
  async function removeNamedProfile(name) {
-   let readback;
-   try { readback = primeProfileListUrl(page.url()); }
-   catch (error) { if (error.message !== 'PRIME_PROFILE_LIST_UNEXPECTED_ROUTE') throw error; }
+   const readback = currentProfileListUrl();
    const listReady = role('Edit profile').or(role('Edit profile','link')).or(role('Add new')).or(role('Add new','link'));
-   await editNamedProfile(name);
+   const editor = await editNamedProfile(name,{allowReset:Boolean(readback && reauthenticate)});
+   let knownPin = profilePin;
+   if (!editor) {
+     knownPin = await completeTemporaryPinReset(name);
+     const response = await page.goto(readback.href,{waitUntil:'domcontentloaded',timeout:12000});
+     if (!response?.ok() || new URL(page.url()).origin !== readback.origin) throw Error('PRIME_PROFILE_REMOVE_READBACK_UNAVAILABLE');
+     await picker().waitFor({timeout:8000});
+     // Reopen the exact editor with the PIN issued by Prime after owner authentication.
+     await editNamedProfile(name,{knownPin});
+   }
    const row = text('Remove profile').locator('xpath=ancestor::*[not(self::body or self::html) and .//*[normalize-space(text())="Remove"]][1]');
    await (await control('Remove',row)).click({timeout:8000});
    const candidates = role('Remove profile').or(role('Remove profile','link'));
@@ -377,7 +417,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      await report('profile_remove_clicked');
      const next = picker().or(manage()).or(gate()).or(profileGate(name));
      await next.first().waitFor({timeout:10000});
-     await authorizePinGate(name);
+     await authorizePinGate(name,{knownPin});
      await confirm.first().waitFor({state:'hidden',timeout:8000});
      await guard();
      if (await picker().count()) await listReady.first().waitFor({timeout:8000});
@@ -412,8 +452,20 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    if (action === 'pin') {
      await setNewProfilePin(name,pin,{existing:true});
    } else if (action === 'unpin') {
-     await openProfilePinSettings(name);
-     await saveProfileLock(name,false);
+     const readback = currentProfileListUrl();
+     const allowReset = Boolean(readback && reauthenticate);
+     const reset = await openProfilePinSettings(name,{allowReset});
+     const knownPin = reset ? await completeTemporaryPinReset(name) : profilePin;
+     const recoveredPin = await saveProfileLock(name,false,{knownPin,allowReset:allowReset && !reset});
+     if (reset || recoveredPin) {
+       await report('profile_lock_off_readback');
+       const response = await page.goto(readback.href,{waitUntil:'domcontentloaded',timeout:12000});
+       if (!response?.ok() || new URL(page.url()).origin !== readback.origin) throw Error('PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
+       await picker().waitFor({timeout:8000});
+       await openProfilePinSettings(name,{knownPin:recoveredPin || knownPin});
+       if (await lockState(await profileLockControl()) !== 'false') throw Error('PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
+       await report('profile_lock_off_verified_after_reset');
+     }
    } else {
      await removeNamedProfile(name);
    }

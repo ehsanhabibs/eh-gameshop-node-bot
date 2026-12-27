@@ -10,7 +10,7 @@ const prime = 'https://www.primevideo.com';
 const amazon = 'https://www.amazon.es';
 const credentials = { email: 'stock@example.test', password: 'fixture-password' };
 
-async function profileFixture({ locked = true, hasPin = true, useAccount = true, removal = 'normal' } = {}, fn) {
+async function profileFixture({ locked = true, hasPin = true, useAccount = true, removal = 'normal', pinGateAt = 'editor', emailFirst = false, temporaryReset = false } = {}, fn) {
   const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   try {
@@ -35,18 +35,25 @@ async function profileFixture({ locked = true, hasPin = true, useAccount = true,
       const bounce = path => route.fulfill({ contentType:'text/html', body:'<script>window.location.assign('+JSON.stringify(path)+');</script>' });
       let html;
       if (url.origin === amazon && url.pathname === '/ap/signin') {
-        if (request.method() === 'GET') html = '<form method="post" action="/ap/signin"><input id="ap_password" type="password" name="password"><button id="signInSubmit">Sign in</button></form>';
+        if (request.method() === 'GET') html = emailFirst
+          ? '<form method="post" action="/account/identifier"><input id="ap_email" name="email"><button id="continue">Continue</button></form>'
+          : '<form method="post" action="/ap/signin"><input id="ap_password" type="password" name="password"><button id="signInSubmit">Sign in</button></form>';
         else {
           assert.equal(submitted.get('password'),credentials.password);
           writes.push('reauthenticate');
           return bounce(prime+'/create-pin');
         }
       }
+      if (url.origin === amazon && url.pathname === '/account/identifier') {
+        assert.equal(submitted.get('email'),credentials.email);
+        writes.push('reauthenticate-email');
+        html = '<form method="post" action="/ap/signin"><input id="ap_password" type="password" name="password"><button id="signInSubmit">Sign in</button></form>';
+      }
       if (url.origin === prime) switch (url.pathname) {
         case '/':
         case '/profiles': html = picker(); break;
         case '/manage': html = '<h1>Manage profiles</h1><article><span>My Love</span> <a aria-label="Edit My Love" href="/editor">Edit</a></article>'; break;
-        case '/editor': html = authorized ? editor : localGate(); break;
+        case '/editor': html = authorized || pinGateAt !== 'editor' ? editor : localGate(); break;
         case '/enter-account': html = dialog('Enter Account PIN','account-gate','<a href="/editor">Use Profile PIN</a>'); break;
         case '/account-gate':
           assert.equal(submitted.get('pin'),'01928');
@@ -64,17 +71,19 @@ async function profileFixture({ locked = true, hasPin = true, useAccount = true,
           hasPin = false;
           authorized = true;
           return bounce(amazon+'/ap/signin');
-        case '/settings': html = settings(); break;
+        case '/settings': html = !authorized && pinGateAt === 'settings' ? settings()+localGate() : settings(); break;
         case '/create-pin': html = settings()+dialog('Create My Love profile PIN','save-pin'); break;
         case '/update-pin': html = settings()+dialog('Update My Love profile PIN','save-pin'); break;
         case '/save-pin':
           newPin = submitted.get('pin');
-          assert.equal(newPin,'01234');
+          if (temporaryReset) assert.match(newPin,/^\d{5}$/);
+          else assert.equal(newPin,'01234');
           writes.push('save-pin');
           hasPin = true;
           html = '<p role="status">PIN successfully saved</p>'+settings();
           break;
         case '/save-lock':
+          if (!authorized && pinGateAt === 'save') { html = settings()+localGate(); break; }
           locked = submitted.has('locked');
           writes.push(locked ? 'lock-on' : 'lock-off');
           html = '<p role="status">Settings successfully saved</p>'+picker();
@@ -191,5 +200,35 @@ test('A disabled Prime removal confirmation is reported before any irreversible 
     assert.equal(result.mutationPossible,false);
     assert.deepEqual(writes,[]);
     assert.equal(state().exists,true);
+  });
+});
+
+test('Prime unpin completes the official Forgot PIN recovery at settings or Save and verifies the lock is off', { skip:!executablePath }, async () => {
+  const { runPrimeProfileAction } = require('../hosted-worker/prime-stock-batch');
+  for (const pinGateAt of ['settings','save']) {
+    await profileFixture({pinGateAt,emailFirst:true,temporaryReset:true},async (page,writes,state) => {
+      const stages=[];
+      await page.goto(prime+'/profiles?step=manage&tr=us');
+      const result=await runPrimeProfileAction(page,{...credentials,action:'unpin'},{name:'My Love',pin:'',profilePin:''},
+        {verifyAccount:async()=>true,report:stage=>stages.push(stage),onStatus:async()=>{}});
+      assert.equal(result.outcome,'verified',JSON.stringify({pinGateAt,reason:result.reason,stages}));
+      assert.equal(result.pin,'');
+      assert.deepEqual(writes,['reset','reauthenticate-email','reauthenticate','save-pin','lock-off']);
+      assert.deepEqual(state(),{exists:true,locked:false,hasPin:true});
+      assert.ok(stages.includes('profile_lock_off_verified_after_reset'));
+    });
+  }
+});
+
+test('Prime live-only removal recovers a forgotten profile PIN before opening the exact removal dialog', { skip:!executablePath }, async () => {
+  const { runPrimeProfileAction } = require('../hosted-worker/prime-stock-batch');
+  await profileFixture({temporaryReset:true},async (page,writes,state) => {
+    await page.goto(prime+'/profiles?step=manage&tr=us');
+    const result=await runPrimeProfileAction(page,{...credentials,action:'remove-live'},{name:'My Love',pin:'',profilePin:''},
+      {verifyAccount:async()=>true,report(){},onStatus:async()=>{}});
+    assert.equal(result.outcome,'verified',result.reason);
+    assert.equal(result.pin,'');
+    assert.deepEqual(writes,['reset','reauthenticate','save-pin','remove']);
+    assert.equal(state().exists,false);
   });
 });
