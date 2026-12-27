@@ -983,6 +983,20 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const options = {
         verifyAccount: async candidate => candidate === page && candidate.context() === context && !candidate.isClosed(),
         accountPin, onStatus,
+        accountPinPolicy: credentials.action === 'add' ? {
+          defaultPin: (process.env.PRIME_DEFAULT_ACCOUNT_PIN || '').trim(),
+          stockPin: credentials.storedAccountPin,
+          onReset: credentials.accountPinResetSupported ? async newPin => {
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const ack = await primeStockAccess({
+                action:'account-pin-reset', jobTicket:task, accountPin:newPin,
+              }).catch(() => ({error:503}));
+              if (ack.ok === true) return;
+              if (ack.error < 500 && ack.error !== 429) break;
+            }
+            throw Error('PRIME_ACCOUNT_PIN_STOCK_SYNC_FAILED');
+          } : undefined,
+        } : undefined,
         onPinFormHelp: async waiting => {
           run.state = waiting ? 'awaiting_pin_form' : 'working';
           if (waiting) await page.bringToFront();
