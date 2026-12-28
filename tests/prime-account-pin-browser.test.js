@@ -153,3 +153,121 @@ test('Prime creation uses known Account PINs and resets only after rejection', {
     assert.equal(result.events.at(-1),'stock-synced-account-pin');
   });
 });
+
+test('Prime primary profile is deliverable only after its Account PIN and profile lock are verified', {skip:!executablePath}, async t => {
+  const { chromium } = require(process.env.PRIME_TEST_PLAYWRIGHT || 'playwright');
+  const { runPrimeProfileAction } = require('../hosted-worker/prime-stock-batch');
+  const browser = await chromium.launch({executablePath,args:['--no-sandbox']});
+  t.after(() => browser.close());
+
+  async function prepare({length=5,locked=true,initialPin=defaultPin,keepLockOff=false,secondary=false}) {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      const events = [];
+      let pin = initialPin;
+      const name = 'Mother Profile';
+      const defaults = {4:'2468',5:defaultPin};
+      const redirect = (route,path) => route.fulfill({
+        contentType:'text/html; charset=utf-8',body:'<script>location.replace('+JSON.stringify(path)+')</script>',
+      });
+      const form = (title,path,extra='') => '<form method="post" action="'+path+'"><h2>'+title+
+        '</h2><input name="pin" type="password" maxlength="'+length+'" oninput="this.form.querySelector(\'[role=alert]\')?.remove()">'+extra+
+        '<button>Continue</button></form>';
+      const accountGate = rejected => '<section role="dialog">'+form('Enter Account PIN','/authorize-primary',
+        rejected ? '<p role="alert">That PIN doesn’t match your account. Please try again.</p>' : '')+'<a href="/forgot-primary">Forgot PIN?</a></section>';
+      const settings = () => '<h1>Account PIN and locks</h1><section><h2>Prime Video Account PIN</h2><button>Update</button></section>'+
+        '<form method="post" action="/save-primary-lock"><label>Profile lock <input type="checkbox" name="locked"'+
+        (locked ? ' checked' : '')+' onchange="this.form.querySelector(\'button\').disabled=false"></label><button disabled>Save</button></form>';
+      await context.route('**/*',async route => {
+        const request = route.request(), url = new URL(request.url());
+        const fields = new URLSearchParams(request.postData());
+        let body;
+        if (url.origin === amazon && url.pathname === '/ap/signin') {
+          if (request.method() === 'POST') {
+            assert.equal(fields.get('password'),password);
+            events.push('owner-verified');
+            return redirect(route,prime+'/create-primary-pin');
+          }
+          body = '<form method="post" action="/ap/signin"><input id="ap_password" name="password" type="password"><button>Sign in</button></form>';
+        } else if (url.origin === prime) {
+          switch (url.pathname) {
+            case '/region/eu/profiles':
+              body = '<h1>Manage profiles</h1><article><span>'+name+'</span><a href="/edit-primary" aria-label="Edit '+name+'">Edit</a></article>';
+              break;
+            case '/edit-primary':
+              body = secondary ? '<h1>Profile PIN and locks</h1>' : accountGate(false);
+              break;
+            case '/authorize-primary':
+              events.push(['attempt',fields.get('pin')]);
+              if (fields.get('pin') !== pin) body = accountGate(true);
+              else return redirect(route,'/verified-primary-editor');
+              break;
+            case '/verified-primary-editor':
+              body = '<h1>Edit profile</h1><input value="'+name+'"><section><h2>Account PIN and locks</h2><a href="/account-settings">Manage</a></section>';
+              break;
+            case '/forgot-primary':
+              events.push('forgot');
+              body = '<form method="post" action="/confirm-primary-reset"><h1>Reset Account PIN</h1><button>Continue</button><a href="/edit-primary">Cancel</a></form>';
+              break;
+            case '/confirm-primary-reset': return redirect(route,amazon+'/ap/signin');
+            case '/create-primary-pin': body = form('Create Account PIN','/save-primary-pin'); break;
+            case '/save-primary-pin':
+              pin = fields.get('pin');
+              events.push('pin-saved');
+              body = '<p role="status">Successfully saved</p>'+settings();
+              break;
+            case '/account-settings': body = settings(); break;
+            case '/save-primary-lock':
+              events.push('lock-save');
+              if (!keepLockOff) locked = fields.has('locked');
+              body = '<p role="status">Settings successfully saved</p>'+settings();
+              break;
+          }
+        }
+        return body ? route.fulfill({contentType:'text/html; charset=utf-8',body}) : route.abort();
+      });
+      await page.goto(prime+list);
+      const result = await runPrimeProfileAction(page,{action:'motherpin',email:'fixture@example.test',password},{name},{
+        verifyAccount:async () => true,report(){},onStatus:async () => {},
+        accountPinPolicy:{
+          defaultPins:defaults,stockPin:length === 4 ? '1357' : stockPin,
+          onReset:async value => {
+            assert.equal(value,defaults[length]);
+            events.push('reset-synced');
+          },
+        },
+      });
+      return {result,events,locked};
+    } finally {
+      await context.close();
+    }
+  }
+
+  const known = await prepare({});
+  assert.equal(known.result.outcome,'verified');
+  assert.equal(known.result.pin,defaultPin);
+  assert.equal(known.result.mutationPossible,false);
+  assert.deepEqual(known.events,[['attempt',defaultPin]]);
+
+  const fourDigits = await prepare({length:4,initialPin:'1357'});
+  assert.equal(fourDigits.result.outcome,'verified');
+  assert.equal(fourDigits.result.pin,'1357');
+  assert.deepEqual(fourDigits.events,[['attempt','2468'],['attempt','1357']]);
+
+  const reset = await prepare({length:4,initialPin:'8642',locked:false});
+  assert.equal(reset.result.outcome,'verified');
+  assert.equal(reset.result.pin,'2468');
+  assert.equal(reset.locked,true);
+  assert.deepEqual(reset.events,[
+    ['attempt','2468'],['attempt','1357'],'forgot','owner-verified','pin-saved','reset-synced',['attempt','2468'],'lock-save',
+  ]);
+
+  const noLock = await prepare({locked:false,keepLockOff:true});
+  assert.equal(noLock.result.reason,'PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
+  assert.equal(noLock.result.pin,'');
+
+  const wrongType = await prepare({secondary:true});
+  assert.equal(wrongType.result.reason,'PRIME_PRIMARY_PROFILE_NOT_VERIFIED');
+  assert.deepEqual(wrongType.events,[]);
+});

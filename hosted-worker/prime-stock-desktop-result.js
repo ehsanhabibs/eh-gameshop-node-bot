@@ -6,6 +6,7 @@ const actionLabels = {
   remove:'Remove profiles',
   rename:'Rename profiles',
   pin:'Set profile PIN',
+  motherpin:'Verify primary profile PIN',
   unpin:'Turn off profile lock',
   import:'Import profiles to Stock',
   'remove-live':'Remove Prime Video profiles',

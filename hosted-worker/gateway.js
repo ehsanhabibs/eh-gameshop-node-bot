@@ -991,7 +991,7 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const options = {
         verifyAccount: async candidate => candidate === page && candidate.context() === context && !candidate.isClosed(),
         accountPin, onStatus,
-        accountPinPolicy: credentials.action === 'add' ? {
+        accountPinPolicy: ['add','motherpin'].includes(credentials.action) ? {
           defaultPins: {
             4: (process.env.PRIME_DEFAULT_ACCOUNT_PIN || '').trim(),
             5: (process.env.PRIME_DEFAULT_ACCOUNT_PIN_FIVE_DIGIT || '').trim(),
@@ -1094,7 +1094,8 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
         info.names.every(prime.validName) && Array.isArray(info.profilePins) && info.profilePins.length === pins.length : prime.validName(info.name);
       const validRename = info.action !== 'rename' || (batch ? Array.isArray(info.newNames) &&
         info.newNames.length === info.names.length && info.newNames.every(prime.validName) : prime.validName(info.newName));
-      if (!validTargets || !validRename || !['add','remove','rename','pin','unpin','import','remove-live'].includes(info.action) ||
+      if (!validTargets || !validRename || !['add','remove','rename','pin','unpin','import','remove-live','motherpin'].includes(info.action) ||
+          (info.action === 'motherpin' && (!fromQueue || batch || !info.accountPinResetSupported)) ||
           typeof info.email !== 'string' || typeof info.password !== 'string') return 422;
       for (const [id,run] of primeStockRuns) if (run.expires <= Date.now()) primeStockRuns.delete(id);
       const run = {admin,state:'signing_in',stockId:info.stockId,name:info.name,names:info.names,action:info.action,
