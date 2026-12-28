@@ -951,7 +951,7 @@ function newDeliveryPreviewHtml(expanded=false){
 bot.action(/^preview_delivery_new_more:[A-Za-z0-9-]+:[A-Za-z0-9-]+$/,async ctx=>{if(!await requireAdmin(ctx))return;await ctx.answerCbQuery();return ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:ctx.callbackQuery.message.message_id,rich_message:{html:newDeliveryPreviewHtml(true)}});});
 bot.action(/^preview_delivery_new_hide:[A-Za-z0-9-]+:[A-Za-z0-9-]+$/,async ctx=>{if(!await requireAdmin(ctx))return;await ctx.answerCbQuery();return ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:ctx.callbackQuery.message.message_id,rich_message:{html:newDeliveryPreviewHtml(false)}});});
 bot.action(/^preview_delivery_new_live:[A-Za-z0-9-]+:[A-Za-z0-9-]+$/,async ctx=>{if(!await requireAdmin(ctx))return;return ctx.answerCbQuery('LIVE UPDATE · Sample status: Completed',{show_alert:true});});
-bot.command('deliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;const at=new Date().toISOString(),expiry=isoPlusDays(dhakaToday(),30);for(const role of ['reseller','customer']){const product='Crunchyroll',template=selectedDeliveryTemplate(role),order={id:'DEMO-STOCK',product,price:250,status:'Completed',paymentStatus:role==='reseller'?'Due':'Verified',createdAt:at,acceptedAt:at,processingAt:at,completedAt:at},item={id:'DEMO-STOCK-01',product,packageName:'1 Month',price:250,status:'Completed',customerExpiry:expiry,deliveredAt:at},stock={product,email:'demo@example.com',password:'DemoPass123'},profile={profile:'Sample Profile',pin:'1234',customerExpiry:expiry};const rendered=renderPreview(template,deliveryTemplateValues(order,item,stock,profile));await ctx.reply('SAMPLE ONLY · '+role.toUpperCase()+' · '+template+' · no order created');await sendPreviewMessage(ctx.chat.id,rendered);}});
+bot.command(['deliverydemo','stockdeliverydemo'],async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;const at=new Date().toISOString(),expiry=isoPlusDays(dhakaToday(),30);for(const product of ['Crunchyroll','Prime'])for(const role of ['reseller','customer']){const template=selectedDeliveryTemplate(role),order={id:'DEMO-STOCK',product,price:250,status:'Completed',paymentStatus:role==='reseller'?'Due':'Verified',createdAt:at,acceptedAt:at,processingAt:at,completedAt:at},item={id:'DEMO-STOCK-01',product,packageName:'1 Month',price:250,status:'Completed',customerExpiry:expiry,deliveredAt:at},stock={product,email:'demo@example.com',password:'DemoPass123'},profile={profile:'Sample Profile',pin:'1234',customerExpiry:expiry};const rendered=renderPreview(template,deliveryTemplateValues(order,item,stock,profile));await ctx.reply('SAMPLE ONLY · '+role.toUpperCase()+' · '+product+' · '+template+' · no order created');await sendPreviewMessage(ctx.chat.id,rendered);}});
 bot.action(/^preview_due_action:(confirm|reject)$/,async ctx=>ctx.answerCbQuery('Admin preview only · no due or payment record was changed.',{show_alert:true}));
 bot.action(/^stock_preview_action:(edit|delete):profile[1-3]$/,async ctx=>ctx.answerCbQuery('Sample preview only · no stock profile was changed.',{show_alert:true}));
 bot.action(/^preview_reseller_action:(active|credit|buy|order|due|support|open|menu|live)$/,async ctx=>ctx.answerCbQuery('Sample preview only · no reseller setting was changed.',{show_alert:true}));
@@ -1363,6 +1363,7 @@ const handleCrunchyrollText = crunchyrollStock.mount({
   save: () => saveData({ strict: true }), syncStock: syncStockTelegramMessages, stockBecameAvailable, commitConnection:commitConnectedCrunchyroll
 });
 const youtubeFamilyInvites = require('./lib/youtube-family-invites').mount({
+  retireSandboxTests:true,
   app, bot, data, requireAdmin, save: () => saveData({ strict: true }),
   updateParent: updateYoutubeParentStatus, notifyOwner: notifyYoutubeRequestOwner,
   notifyWhatsapp: (order,job,event)=>require('./lib/whatsapp-youtube-notify').notify({order,job,event,identity:whatsappLinkPilot.youtubeIdentity}),
@@ -2404,6 +2405,12 @@ async function startApplication() {
     let messageRemoved=0;for(const ref of cleanup.refs){if(!ADMIN_IDS.has(String(ref.chatId))&&String(ref.chatId)!==sandbox.UID)continue;try{await bot.telegram.deleteMessage(Number(ref.chatId),Number(ref.messageId));messageRemoved++;}catch{}}
     console.info('TEST_RETIREMENT_RESULT',JSON.stringify({removed:cleanup.removed,blocked:cleanup.blocked,messageRemoved}));
   }catch(e){console.warn('TEST_RETIREMENT_SAVE_FAILED');}
+  try{
+    const cleanup=require('./lib/retire-test-orders').retireYoutube(data);
+    try{if(cleanup.removed||cleanup.policyDisabled)await saveData({strict:true});}catch(e){cleanup.rollback();throw e;}
+    let messagesRemoved=0;for(const ref of cleanup.refs){if(!ADMIN_IDS.has(String(ref.chatId))&&String(ref.chatId)!==sandbox.UID)continue;try{await bot.telegram.deleteMessage(Number(ref.chatId),Number(ref.messageId));messagesRemoved++;}catch{}}
+    console.info('YOUTUBE_TEST_RETIREMENT_RESULT',JSON.stringify({removed:cleanup.removed,jobsRemoved:cleanup.jobsRemoved,ticketsRemoved:cleanup.ticketsRemoved,blocked:cleanup.blocked,messagesRemoved}));
+  }catch(e){console.warn('YOUTUBE_TEST_RETIREMENT_SAVE_FAILED');}
   await youtubeFamilyInvites.initialize().catch(() => console.error('YOUTUBE_FAMILY_MANAGER_NOT_SAVED'));
   if(!data.settings.netflixLinkDeliveryInitialized){const existing=(data.products||[]).find(p=>direct.netflix(p.name));if(existing){Object.assign(existing,{price:150,package:'1 Month',durationDays:30,active:true});}else if((data.products||[]).length){data.products.push({id:'netflix-monthly',name:'Netflix',category:'Entertainment',package:'1 Month',durationDays:30,price:150,active:true,logo:'/assets/netflix.svg',createdAt:new Date().toISOString()});}data.settings.netflixLinkDeliveryInitialized=true;await saveData({strict:true});}
   startSmsMaintenance();
