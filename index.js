@@ -2305,6 +2305,21 @@ app.get("/bridge/update",(_req,res)=>{
 app.get("/health",(_req,res)=>res.json({ok:true,service:"EH Gameshop"}));
 const PORT=Number(process.env.PORT||3000);
 
+// Only unhandled private reseller text reaches this fallback; checkout and payment flows take precedence.
+bot.on('text',async(ctx,next)=>{
+ const id=String(ctx.from?.id||''),input=String(ctx.message?.text||'').trim();
+ if(ctx.chat?.type!=='private'||String(ctx.chat.id)!==id||isAdmin(ctx)||sandbox.isOwner(id)||!resellerAccess.enabled(data.resellers?.[id])||!input||input.startsWith('/'))return next();
+ if(stockFlows.has(ctx.from.id)||directFlows.has(id))return next();
+ const name=String(data.resellers[id].name||ctx.from.first_name||'Reseller'),at=new Date().toISOString();
+ const messageKey='tg:'+id+':'+String(ctx.message.message_id);
+ if((data.tickets||[]).some(t=>t.telegramMessageKey===messageKey))return;
+ const ticket={id:'EH-'+String(data.nextTicketId++).padStart(5,'0'),customerId:id,customerName:name,orderId:'',subject:'Reseller message',issue:input.slice(0,4000),status:'Open',telegramMessageKey:messageKey,messages:[{id:'MSG-'+crypto.randomBytes(8).toString('hex'),senderRole:'customer',senderId:id,senderName:name,message:input.slice(0,4000),createdAt:at}],statusHistory:[],createdAt:at};
+ (data.tickets||=[]).push(ticket);
+ try{await saveData({strict:true});}catch{data.tickets=data.tickets.filter(t=>t!==ticket);return ctx.reply('মেসেজ সংরক্ষণ করা যায়নি। আবার পাঠাও।');}
+ for(const a of ADMIN_IDS){try{await supportLinks.sendTicketNotice(adminTopics.telegram('support',bot.telegram),a,data,ticket,{heading:'RESELLER MESSAGE',message:ticket.issue});}catch{console.warn('RESELLER_MESSAGE_NOTICE_FAILED',ticket.id);}}
+ return ctx.reply('✅ মেসেজ Support Inbox-এ জমা হয়েছে।');
+});
+
 bot.catch(error => console.error("Telegram bot error:", error));
 function logCommandMenuError(error) { console.error('Telegram command menu update failed:', error.message); }
 
