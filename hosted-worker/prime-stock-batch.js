@@ -5,6 +5,8 @@ const { reauthenticatePrimeProfile } = require('./prime-stock-login');
 
 const preMutationSkips = new Set([
   'PRIME_NAME_ALREADY_EXISTS',
+  'PRIME_IMPORT_PROFILE_NOT_FOUND',
+  'PRIME_IMPORT_PROFILE_NOT_UNIQUE',
   'PRIME_PIN_PROFILE_NOT_UNIQUE',
   'PRIME_PRIMARY_PROFILE_PROTECTED',
   'PRIME_PROFILE_PIN_REQUIRED',
@@ -49,7 +51,7 @@ async function runPrimeProfileAction(page, credentials, target, {
     const { action } = credentials;
     const { name, newName, pin } = target;
     let result;
-    if (action === 'import') result = await worker.inspectNamedProfile({name,pin});
+    if (action === 'import') result = await worker.inspectNamedProfile({name});
     else if (action === 'add') result = await worker.createNamedProfile({name,pin,approved:true,avatar:true});
     else if (action === 'rename') result = await worker.renameNamedProfile({name,newName});
     else result = await worker.updateNamedProfile({name,pin,action:action === 'remove-live' ? 'remove' : action});
