@@ -229,15 +229,12 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return resetCreationAccountPin(title,defaultPin,length);
  }
 
- const deferredProfilePin = Symbol('deferred profile PIN');
- const deferImportPin = async (name, options) =>
-   options?.inspectOnly && !validPin(options.knownPin) && await profileGate(name).count() === 1;
  async function authorizePinGate(name, {
-   allowReset = false, knownPin = profilePin, onProfilePinAccepted, creation = false, resetReadback,
+   allowReset = false, knownPin = profilePin, creation = false, resetReadback,
  } = {}) {
    const local = name ? profileGate(name) : null;
    if (local && await local.count()) {
-     if (validPin(accountPin) && !onProfilePinAccepted && await pinDialog(local).getByText('Use Account PIN', { exact: true }).count() === 1) {
+     if (validPin(accountPin) && await pinDialog(local).getByText('Use Account PIN', { exact: true }).count() === 1) {
        await report('profile_authorizing_with_account_pin');
        await (await control('Use Account PIN', pinDialog(local))).click({ timeout: 6000 });
        await gate().waitFor({ timeout: 6000 });
@@ -245,7 +242,6 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
        await enterPin(local, knownPin);
        try {
          await local.waitFor({ state: 'hidden', timeout: 6000 });
-         onProfilePinAccepted?.();
          return false;
        } catch (error) {
          if (error?.name !== 'TimeoutError' || !allowReset) throw Error('PRIME_PROFILE_PIN_NOT_ACCEPTED');
@@ -320,7 +316,6 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    const primaryLabel=text('Account PIN and locks');
    await awaitAny([pinRowLabel,primaryLabel,profileGate(name),gate()]);
    if (await primaryLabel.count()) throw Error('PRIME_PRIMARY_PROFILE_PROTECTED');
-   if (await deferImportPin(name, options)) return deferredProfilePin;
    if (await authorizePinGate(name, options)) return null;
    await awaitAny([pinRowLabel,primaryLabel]);
    if (await primaryLabel.count()) throw Error('PRIME_PRIMARY_PROFILE_PROTECTED');
@@ -334,14 +329,12 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  async function openProfilePinSettings(name, options){
    await guard();
    const pinRowLabel=await editNamedProfile(name, options);
-   if (pinRowLabel === deferredProfilePin) return deferredProfilePin;
    if (!pinRowLabel) return true;
    const pinRow=pinRowLabel.locator('xpath=ancestor::*[.//*[normalize-space(text())="Manage"]][1]');
    await guard();
    await report('profile_pin_settings_opening');
    await (await control('Manage',pinRow)).click({timeout:8000});
    await awaitAny([text('Prime Video Profile PIN'),profileGate(name),gate()]);
-   if (await deferImportPin(name, options)) return deferredProfilePin;
    return authorizePinGate(name, options);
  }
 
@@ -531,19 +524,21 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    await report('profile_lock_saved');
  }
 
- async function inspectNamedProfile({ name, pin = '' }) {
-   if (!validName(name) || (pin && !validPin(pin))) throw Error('PRIME_INVALID_PROFILE_ACTION');
-   let accepted = false;
-   const settings = await openProfilePinSettings(name,{
-     inspectOnly:true, knownPin:pin, onProfilePinAccepted:() => { accepted=true; },
-   });
+ async function inspectNamedProfile({ name }) {
+   if (!validName(name)) throw Error('PRIME_INVALID_PROFILE_ACTION');
    await guard();
-   if (settings === deferredProfilePin) return { outcome:'verified', access:'pending-pin', pin:'' };
-   const lock = await lockState(await profileLockControl());
-   if (lock === 'false') return { outcome:'verified', access:'open', pin:'' };
-   if (lock !== 'true') throw Error('PRIME_PROFILE_LOCK_STATE_UNKNOWN');
-   return accepted ? { outcome:'verified', access:'verified-pin', pin }
-     : { outcome:'verified', access:'pending-pin', pin:'' };
+   const profilePicker = text(/^who['’]s watching\??$/i);
+   const profileManager = currentProfileListUrl() ? manage() : null;
+   if (await profilePicker.count() !== 1 && await profileManager?.count() !== 1) {
+     throw Error('PRIME_IMPORT_PROFILE_LIST_NOT_VERIFIED');
+   }
+   // Match the visible list without selecting an avatar or opening an editor.
+   const controls = /^(?:add new|add profile|edit profile|manage profiles|who['’]s watching\??)$/i;
+   const matches = controls.test(name) ? 0 : await checkName(name);
+   if (matches === 0) throw Error('PRIME_IMPORT_PROFILE_NOT_FOUND');
+   if (matches !== 1) throw Error('PRIME_IMPORT_PROFILE_NOT_UNIQUE');
+   await report('profile_import_list_verified');
+   return { outcome:'verified', access:'pending-pin', pin:'' };
  }
 
  function currentProfileListUrl() {

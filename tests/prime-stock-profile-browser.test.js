@@ -146,23 +146,24 @@ test('Prime profile removal stops at the PIN gate without an authorized PIN', { 
   });
 });
 
-test('Prime import verifies the existing PIN when supplied and otherwise identifies a locked profile without mutation', { skip:!executablePath }, async () => {
-  await profileFixture({}, async (page,writes,state,resetAuthorization) => {
+test('Prime imports a visible locked profile without opening its profile or entering a PIN', { skip:!executablePath }, async () => {
+  await profileFixture({}, async (page,writes,state) => {
+    const requests=[];
+    page.on('request',request=>requests.push(new URL(request.url()).pathname));
     const worker=controller(page,{verifyAccount:async()=>true,accountPin:'01928'});
-    assert.deepEqual(await worker.inspectNamedProfile({name:'My Love'}),
+    assert.deepEqual(await worker.inspectNamedProfile({name:'my LOVE',pin:'09876'}),
       {outcome:'verified',access:'pending-pin',pin:''});
+    await assert.rejects(worker.inspectNamedProfile({name:'My'}),/PRIME_IMPORT_PROFILE_NOT_FOUND/);
+    await assert.rejects(worker.inspectNamedProfile({name:'Edit profile'}),/PRIME_IMPORT_PROFILE_NOT_FOUND/);
     assert.deepEqual(writes,[]);
-    resetAuthorization();
-    await page.goto(prime);
-    assert.deepEqual(await worker.inspectNamedProfile({name:'My Love',pin:'09876'}),
-      {outcome:'verified',access:'verified-pin',pin:'09876'});
-    assert.deepEqual(writes,['profile-gate']);
-    assert.deepEqual(state(),{exists:true,locked:true,hasPin:true});
+    assert.deepEqual(requests,[]);
+    assert.equal(state().locked,true);
   });
-  await profileFixture({locked:false}, async (page,writes) => {
+  await profileFixture({duplicate:true},async (page,writes) => {
+    await page.goto(prime+'/profiles?step=manage');
+    await page.locator('article').first().evaluate(el=>el.parentNode.append(el.cloneNode(true)));
     const worker=controller(page,{verifyAccount:async()=>true});
-    assert.deepEqual(await worker.inspectNamedProfile({name:'My Love'}),
-      {outcome:'verified',access:'open',pin:''});
+    await assert.rejects(worker.inspectNamedProfile({name:'My Love'}),/PRIME_IMPORT_PROFILE_NOT_UNIQUE/);
     assert.deepEqual(writes,[]);
   });
 });

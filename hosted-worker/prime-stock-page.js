@@ -4,7 +4,7 @@ function primeStockPage(desktopUrl) {
   return `<h1>Prime Video Stock</h1><p id="prime-status" role="status"></p>
     <form id="prime-form" hidden>
       <div id="prime-profiles"></div>
-      <details><summary>প্রধান প্রোফাইলের Account PIN (যদি সেট করা থাকে)</summary>
+      <details id="prime-account-pin-options"><summary>প্রধান প্রোফাইলের Account PIN (যদি সেট করা থাকে)</summary>
         <label for="account-pin">Prime Video Account PIN</label>
         <input id="account-pin" type="password" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" autocomplete="off">
       </details>
@@ -44,7 +44,7 @@ function primeStockPage(desktopUrl) {
         if (run.state === 'done') {
           status.textContent = '✅ ' + (run.names ? count+'টি প্রোফাইল' : run.name) + ' · কাজ সম্পন্ন। ' +
             (run.action === 'remove-live' ? 'Prime Video থেকে সরানো হয়েছে।' :
-              run.action === 'import' ? 'Stock-এ আনা হয়েছে। PIN যাচাইয়ের অবস্থা Telegram-এ দেখো।' : 'Telegram Stock আপডেট হয়েছে।');
+              run.action === 'import' ? 'Stock-এ আনা হয়েছে। ডেলিভারি বন্ধ আছে।' : 'Telegram Stock আপডেট হয়েছে।');
           return;
         }
         if (['review','failed','partial'].includes(run.state)) {
@@ -71,10 +71,11 @@ function primeStockPage(desktopUrl) {
       const batch = Array.isArray(info.names);
       const names = batch ? info.names : [info.name];
       status.textContent = info.stockId+' · '+labels[info.action]+(batch ? ' · '+names.length+'টি প্রোফাইল' : '');
+      document.getElementById('prime-account-pin-options').hidden = info.action === 'import';
       const inputs = names.map((name,index) => {
         const row = document.createElement('div');
         profiles.append(row);
-        if (!['add','pin','import','remove-live'].includes(info.action)) {
+        if (!['add','pin','remove-live'].includes(info.action)) {
           row.textContent = name;
           return null;
         }
@@ -86,7 +87,7 @@ function primeStockPage(desktopUrl) {
         field.maxLength = 5;
         field.autocomplete = 'off';
         field.required = info.action === 'pin';
-        const existingPin = ['import','remove-live'].includes(info.action);
+        const existingPin = info.action === 'remove-live';
         field.placeholder = existingPin ? 'বর্তমান Profile PIN (জানা থাকলে)' :
           field.required ? '৫ সংখ্যার PIN' : '৫ সংখ্যার PIN (ঐচ্ছিক)';
         const label = document.createElement('label');
