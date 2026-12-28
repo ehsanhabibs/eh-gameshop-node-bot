@@ -231,6 +231,9 @@ async function notifyYoutubeResellerAdmins(parent,r){
 }
 
 const unpaidCheckout=require("./lib/unpaid-checkout-expiry");
+const orderRecovery=require('./lib/order-recovery');
+orderRecovery.register({bot,isAdmin,getData:()=>data});
+const runOrderRecoveryAlerts=orderRecovery.createAlerts({getData:()=>data,save:saveData,notify:message=>Promise.all([...ADMIN_IDS].map(id=>adminTopics.telegram('orders',bot.telegram).sendMessage(Number(id),message))),log:console.warn});
 bot.use(require('./lib/eh-admin-assistant').createAssistant({getStocks:()=>data.stocks,getData:()=>mongoCollection?data:null,isAdmin,hasFlow:ctx=>stockFlows.has(ctx.from.id)||directFlows.has(String(ctx.from.id))}));
 const customerRichCheckout=require("./lib/customer-rich-checkout");
 bot.__ehCustomerRichHome=customerRichCheckout.register(bot,{data,isAdmin,getCatalog:()=>portalCatalog(),createOrder:(u,body)=>createCustomerCheckout(u,body,{native:true}),createFreeFireOrder:createNativeFreeFireCheckout,submitFreeFireUid:submitNativeFreeFireUid,submitPayment:submitCustomerCheckoutPayment}).sendHome;
@@ -2424,6 +2427,7 @@ async function startApplication() {
   runTicketHoldChecks().catch(e => console.error("Initial ticket reminder:", e.message));
   await stockBecameAvailable();
   setInterval(()=>stockBecameAvailable().catch(e=>console.error('Scheduled pending reseller stock check:',e.message)),30*1000);
+  setInterval(()=>runOrderRecoveryAlerts().catch(()=>console.warn('ORDER_RECOVERY_ALERT_CHECK_FAILED')),5*60000).unref();
   setInterval(()=>whatsappPayment.notifyResults().catch(()=>console.warn('WHATSAPP_PAYMENT_NOTICE_CHECK_FAILED')),5000);
   setInterval(()=>checkDueReviewWindows().catch(e=>console.error('Due review window check:',e.message)),1000);
   runUnpaidCheckoutExpiry().catch(e=>console.error('Initial unpaid checkout expiry:',e.message));
