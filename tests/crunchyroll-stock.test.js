@@ -1276,31 +1276,33 @@ test('Prime live-only removal leaves empty Stock untouched and import protects p
     assert.deepEqual(refreshed,[]);
     assert.match(messages[0][1],/শুধু Prime Video থেকে সরানো হয়েছে/);
 
-    const imported=await start('import',['Open','Locked','Verified'],['','','02468']);
-    const importedRows=[
-      {index:0,outcome:'verified',mutationPossible:false,access:'open',pin:''},
-      {index:1,outcome:'verified',mutationPossible:false,access:'pending-pin',pin:''},
-      {index:2,outcome:'verified',mutationPossible:false,access:'verified-pin',pin:'02468'},
-    ];
-    assert.equal((await call(worker,{...imported,results:importedRows})).body.state,'done');
+    const importReply=await command('import',['Mother','Locked']);
+    assert.match(importReply[0],/কিউতে আছে/);
+    assert.equal(importReply.length,1);
+    const {body:{jobTicket}}=await call(worker,{action:'next'});
+    const {body:imported}=await call(worker,{action:'claim',jobTicket});
+    assert.equal(imported.action,'import');
+    assert.deepEqual(imported.requestedPins,['','']);
+    const importedRows=imported.names.map((_,index)=>({index,outcome:'verified',mutationPossible:false,access:'pending-pin',pin:''}));
+    assert.equal((await call(worker,{action:'finish',jobTicket,results:importedRows})).body.state,'done');
     assert.equal(refreshed.length,1);
-    assert.equal(available,1);
+    assert.equal(available,0);
     assert.deepEqual(prime.profiles.map(p=>[p.profile,p.status,p.pin]),[
-      ['Open','Available',''],['Locked','Inactive',''],['Verified','Available','02468'],
+      ['Mother','Inactive',''],['Locked','Inactive',''],
     ]);
     const locked=prime.profiles[1];
     assert.equal(locked.primeImportPinPending,true);
     assert.equal(require('../lib/domain').isAvailableProfile({...locked,status:'Available'}),false);
     assert.equal(require('../lib/domain').findAvailableProfile({profiles:[{...locked,status:'Available',reservedForItemId:'order-item'}]},
       {id:'order-item',stockProfileId:locked.id}),null);
-    assert.match(messages[1][1],/Locked · সম্পন্ন · PIN যাচাই বাকি/);
-    assert.match((await command('remove-live',['Open']))[0],/remove ব্যবহার করো/);
+    assert.match(messages[1][1],/Mother · সম্পন্ন · তালিকা থেকে যাচাই হয়েছে/);
+    assert.match((await command('remove-live',['Mother']))[0],/remove ব্যবহার করো/);
     const recover=await start('pin',['Locked'],['03157']);
     assert.equal((await call(worker,{...recover,outcome:'verified',mutationPossible:true,pin:'03157'})).body.state,'done');
     assert.equal(prime.profiles[1].pin,'03157');
     assert.equal(prime.profiles[1].primeImportPinPending,false);
     assert.equal(require('../lib/domain').isAvailableProfile(prime.profiles[1]),true);
-    assert.equal(available,2);
+    assert.equal(available,1);
     assert.doesNotMatch(JSON.stringify(data.primeProfileJobs),/fixture-secret|02468|03157/);
   } finally {
     if (oldToken===undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
