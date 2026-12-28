@@ -89,3 +89,73 @@ test('Prime multi-profile rename and PIN run from Telegram and commit verified r
   {state:'review',reason:'PRIME_PROFILE_RENAME_NOT_VERIFIED'});
   assert.equal(stock.profiles.find(row=>row.id==='p2').profile,'Rai');
 });
+
+test('Prime motherpin imports and activates the verified primary profile in one job', async () => {
+  const {isAvailableProfile} = require('../lib/domain');
+  const stock = {id:'STK-0040',email:'prime@example.test',password:'fixture-password',product:'Amazon Prime',profiles:[]};
+  const data = {}, replies = [];
+  let worker, refreshed = 0, deliveryReady = 0, failSave = false;
+  const {draft} = createPrimeStockOperations({
+    data,stocks:[stock],eligibleStock:row => row === stock,blockers:() => [],
+    save:async () => { if (failSave) throw Error('fixture write failure'); },
+    syncStock:async () => { refreshed++; },stockBecameAvailable:async () => { deliveryReady++; },
+    adminPrivate:async () => true,bridgeAccess:() => true,
+    app:{post(_path,handler) { worker=handler; }},
+    bot:{action(){},command(){},telegram:{sendMessage:async (_chat,message) => replies.push(message)}},
+  });
+  const ctx = {chat:{id:1},reply:async (...args) => replies.push(args)};
+  async function call(body) {
+    const result = {};
+    await worker({body},{set(){},json(value){result.body=value;},sendStatus(code){result.code=code;}});
+    return result;
+  }
+  async function claim(name) {
+    await draft(ctx,'STK-0040 motherpin '+name);
+    assert.match(replies.at(-1)[0],/কিউতে আছে/);
+    assert.equal(replies.at(-1).length,1);
+    const {body:{jobTicket}} = await call({action:'next'});
+    const {body:job} = await call({action:'claim',jobTicket});
+    assert.equal(job.action,'motherpin');
+    assert.equal(job.name,name);
+    assert.deepEqual(job.requestedPins,['']);
+    assert.equal(job.accountPinResetSupported,true);
+    return jobTicket;
+  }
+
+  data.orders = [{items:[{stockId:stock.id,profileName:'Assigned',status:'Processing'}]}];
+  await draft(ctx,'STK-0040 motherpin Assigned');
+  assert.match(replies.at(-1)[0],/অর্ডারের সঙ্গে যুক্ত/);
+  assert.deepEqual((await call({action:'next'})).body,{});
+
+  const wrong = await claim('Secondary');
+  assert.equal((await call({action:'finish',jobTicket:wrong,outcome:'review',mutationPossible:false,
+    reason:'PRIME_PRIMARY_PROFILE_NOT_VERIFIED',pin:''})).body.state,'failed');
+  assert.deepEqual(stock.profiles,[]);
+
+  const jobTicket = await claim('Mother Profile');
+  assert.deepEqual((await call({action:'account-pin-reset',jobTicket,accountPin:'0736'})).body,{ok:true});
+  assert.deepEqual(stock.profiles,[]);
+  assert.equal(deliveryReady,0);
+  const verified = {action:'finish',jobTicket,outcome:'verified',mutationPossible:true,pin:'0736'};
+  failSave = true;
+  assert.equal((await call(verified)).code,503);
+  assert.deepEqual(stock.profiles,[]);
+  assert.equal(deliveryReady,0);
+  failSave = false;
+  assert.equal((await call(verified)).body.state,'done');
+  assert.equal((await call(verified)).body.state,'done');
+  assert.equal(stock.profiles.length,1);
+  const [primary] = stock.profiles;
+  assert.equal(primary.profile,'Mother Profile');
+  assert.equal(primary.pin,'0736');
+  assert.equal(primary.primary,true);
+  assert.equal(isAvailableProfile(primary),true);
+  assert.equal(refreshed,1);
+  assert.equal(deliveryReady,1);
+  await draft(ctx,'STK-0040 motherpin Mother Profile');
+  assert.match(replies.at(-1)[0],/আগেই খালি আছে/);
+  await draft(ctx,'STK-0040 motherpin Another Name');
+  assert.match(replies.at(-1)[0],/মাদার প্রোফাইল আগে থেকেই আছে/);
+  assert.deepEqual((await call({action:'next'})).body,{});
+  assert.doesNotMatch(JSON.stringify(replies),/0736/);
+});
