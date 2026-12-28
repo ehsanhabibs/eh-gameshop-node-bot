@@ -1303,6 +1303,29 @@ test('Prime live-only removal leaves empty Stock untouched and import protects p
     assert.equal(prime.profiles[1].primeImportPinPending,false);
     assert.equal(require('../lib/domain').isAvailableProfile(prime.profiles[1]),true);
     assert.equal(available,1);
+
+    assert.match((await command('motherpin',['Mother','Locked']))[0],/একটি মাদার প্রোফাইল/);
+    const mother = prime.profiles[0];
+    mother.pin = '0412';
+    const motherReply = await command('motherpin',['Mother']);
+    assert.match(motherReply[0],/ডেলিভারিতে Account PIN যাবে/);
+    assert.equal(motherReply.length,1);
+    const {body:{jobTicket:motherTicket}} = await call(worker,{action:'next'});
+    const {body:motherJob} = await call(worker,{action:'claim',jobTicket:motherTicket});
+    assert.equal(motherJob.accountPinResetSupported,true);
+    assert.equal(motherJob.storedAccountPin,'0412');
+    assert.deepEqual(motherJob.requestedPins,['']);
+    assert.equal(require('../lib/domain').isAvailableProfile(mother),false);
+    assert.deepEqual((await call(worker,{action:'account-pin-reset',jobTicket:motherTicket,accountPin:'0736'})).body,{ok:true});
+    assert.equal(mother.pin,'0412');
+    assert.equal((await call(worker,{action:'finish',jobTicket:motherTicket,outcome:'verified',mutationPossible:true,pin:'0736'})).body.state,'done');
+    const availableMother = prime.profiles.find(row => row.id === mother.id);
+    assert.equal(availableMother.primary,true);
+    assert.equal(availableMother.pin,'0736');
+    assert.equal(require('../lib/domain').isAvailableProfile(availableMother),true);
+    assert.equal(available,2);
+    assert.match((await command('remove',['Mother']))[0],/সুরক্ষিত/);
+    assert.doesNotMatch(JSON.stringify(messages),/0412|0736/);
     assert.doesNotMatch(JSON.stringify(data.primeProfileJobs),/fixture-secret|02468|03157/);
   } finally {
     if (oldToken===undefined) delete process.env.CRUNCHYROLL_WORKER_TOKEN;
