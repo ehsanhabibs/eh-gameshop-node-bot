@@ -91,17 +91,18 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    await report(`profile_avatar_selected ${preferred.length?'preferred':'random'} ${Date.now()-started}ms`);
  }
 
- function pinDialog(title) {
-   return title.locator('xpath=ancestor::*[.//input[not(@type="hidden")] and .//*[normalize-space(text())="Submit"]][1]');
+ function pinDialog(title, account=false) {
+   const submit = account ? 'normalize-space(text())="Submit" or normalize-space(text())="Continue"' : 'normalize-space(text())="Submit"';
+   return title.locator('xpath=ancestor::*[.//input[not(@type="hidden")] and .//*['+submit+']][1]');
  }
 
- function pinFields(title) {
-   return visible(pinDialog(title).locator('input:not([type="hidden"]):not([readonly]):enabled'));
+ function pinFields(dialog) {
+   return visible(dialog.locator('input:not([type="hidden"]):not([readonly]):enabled'));
  }
 
  async function accountPinLength(title) {
-   const dialog = pinDialog(title);
-   const fields = pinFields(title);
+   const dialog = pinDialog(title,true);
+   const fields = pinFields(dialog);
    const count = await fields.count();
    const description = await dialog.innerText();
    const lengths = new Set(Array.from(description.matchAll(/\b([45])[-\s]+(?:digit|number)/gi), match => Number(match[1])));
@@ -119,10 +120,11 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return [...lengths][0];
  }
 
- async function enterPin(title, pin, {length=5,beforeSubmit}={}) {
+ const accountSubmit = /^(?:Submit|Continue)$/;
+ async function enterPin(title, pin, {length=5,beforeSubmit,account=false}={}) {
    await guard();
-   const dialog = pinDialog(title);
-   const fields = pinFields(title);
+   const dialog = pinDialog(title,account);
+   const fields = pinFields(dialog);
    const count = await fields.count();
    if (typeof pin !== 'string' || !/^\d+$/.test(pin) || pin.length !== length ||
        (count !== 1 && count !== length)) throw Error('PRIME_PROFILE_PIN_FORM_UNEXPECTED');
@@ -131,7 +133,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      await field.fill(value);
      if (await field.inputValue() !== value) throw Error('PRIME_PROFILE_PIN_INPUT_INCOMPLETE');
    }
-   const submit = await control('Submit', dialog);
+   const submit = await control(account ? accountSubmit : 'Submit', dialog);
    await beforeSubmit?.();
    await submit.click({ timeout: 8000 });
  }
@@ -139,18 +141,17 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  const accountPinReset = Symbol('account PIN reset');
  const accountPinRejected = /^(?:(?:(?:that|this|the) )?(?:(?:account )?PIN) (?:doesn['’]t match your account|is incorrect|is invalid)|incorrect (?:account )?PIN|invalid (?:account )?PIN)[.!]?(?: Please try again[.!]?)?$/i;
 
- async function tryAccountPin(title, pin, length) {
-   const rejection = visible(pinDialog(title).getByText(accountPinRejected)).first();
+ async function tryAccountPin(title, pin, length, ready=chooser().or(newProfile()).or(picker()).or(manage())) {
+   const rejection = visible(pinDialog(title,true).getByText(accountPinRejected)).first();
    let staleError;
-   await enterPin(title, pin, {length,beforeSubmit:async () => {
+   await enterPin(title, pin, {account:true,length,beforeSubmit:async () => {
      if (await rejection.count()) staleError = await rejection.elementHandle({timeout:1000});
    }});
    try {
      return await Promise.any([
        (async () => {
-         const ready = chooser().or(newProfile()).or(picker()).or(manage()).first();
          await title.waitFor({state:'hidden',timeout:6500});
-         await ready.waitFor({timeout:6500});
+         await ready.first().waitFor({timeout:6500});
          if (await title.count()) throw Error('PRIME_ACCOUNT_PIN_GATE_STILL_VISIBLE');
          return 'accepted';
        })(),
@@ -169,40 +170,51 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    }
  }
 
- async function resetCreationAccountPin(title, defaultPin, length) {
+ const accountSettings = () => text('Prime Video Account PIN');
+ const createAccountPin = () => text(/^Create (?:Prime Video )?Account PIN$/i);
+
+ async function saveAccountPin(create, defaultPin, length, trackMutation) {
+   if (await accountPinLength(create) !== length) throw Error('PRIME_DEFAULT_ACCOUNT_PIN_LENGTH_MISMATCH');
+   const notice = text(/^(?:(?:Prime Video )?Account PIN )?Successfully saved[.!]?$/i);
+   if (await notice.count()) throw Error('PRIME_ACCOUNT_PIN_SAVE_UNCONFIRMED');
+   await enterPin(create,defaultPin,{account:true,length,beforeSubmit:trackMutation ? onMutation : undefined});
+   await Promise.all([
+     create.waitFor({state:'hidden',timeout:8000}),
+     notice.waitFor({timeout:8000}),
+     accountSettings().waitFor({timeout:8000}),
+   ]).catch(() => { throw Error('PRIME_ACCOUNT_PIN_SAVE_UNCONFIRMED'); });
+   await guard();
+   await accountPinPolicy.onReset(defaultPin);
+   accountPinPolicy.accepted = defaultPin;
+ }
+
+ async function resetAccountPin(title, defaultPin, length, trackMutation) {
    if (typeof reauthenticate !== 'function') throw Error('PRIME_PROFILE_REAUTH_UNAVAILABLE');
    await guard();
-   const forgot = await control(/^Forgot (?:Account )?PIN\??$/i,pinDialog(title)).catch(() => {
+   const forgotLabels = ['Forgot PIN','Forgot PIN?','Forgot Account PIN','Forgot Account PIN?'];
+   const forgotText = forgotLabels.map(label => 'normalize-space(text())="'+label+'"').join(' or ');
+   const resetScope = title.locator('xpath=ancestor::*[not(self::body or self::html) and .//input and .//*['+forgotText+']][1]');
+   const forgot = await control(/^Forgot (?:Account )?PIN\??$/i,resetScope).catch(() => {
      throw Error('PRIME_ACCOUNT_FORGOT_PIN_UNAVAILABLE');
    });
    await report('account_pin_reset_opening');
    await forgot.click({timeout:6000});
    const reset = text(/^Reset (?:Prime Video )?Account PIN$/i);
-   const create = text(/^Create (?:Prime Video )?Account PIN$/i);
+   const create = createAccountPin();
    await reset.waitFor({timeout:8000});
-   const confirm = reset.locator('xpath=ancestor::*[.//*[normalize-space(text())="Submit"] and .//*[normalize-space(text())="Cancel"]][1]');
+   const confirm = reset.locator('xpath=ancestor::*[.//*[normalize-space(text())="Submit" or normalize-space(text())="Continue"] and .//*[normalize-space(text())="Cancel"]][1]');
    await guard();
-   await (await control('Submit',confirm)).click({timeout:8000});
+   const proceed = await control(accountSubmit,confirm);
+   if (trackMutation) await onMutation();
+   await proceed.click({timeout:8000});
    await reauthenticate(page,create);
    await create.waitFor({timeout:8000});
-   if (await accountPinLength(create) !== length) throw Error('PRIME_DEFAULT_ACCOUNT_PIN_LENGTH_MISMATCH');
-   const notice = text(/^(?:(?:Prime Video )?Account PIN )?Successfully saved[.!]?$/i);
-   if (await notice.count()) throw Error('PRIME_ACCOUNT_PIN_SAVE_UNCONFIRMED');
-   await enterPin(create,defaultPin,{length});
-   const settings = text('Prime Video Account PIN');
-   await Promise.all([
-     create.waitFor({state:'hidden',timeout:8000}),
-     notice.waitFor({timeout:8000}),
-     settings.waitFor({timeout:8000}),
-   ]).catch(() => { throw Error('PRIME_ACCOUNT_PIN_SAVE_UNCONFIRMED'); });
-   await guard();
-   await accountPinPolicy.onReset(defaultPin);
-   accountPinPolicy.accepted = defaultPin;
+   await saveAccountPin(create,defaultPin,length,trackMutation);
    await report('account_pin_reset_verified');
    return accountPinReset;
  }
 
- async function authorizeCreationAccountPin(title, readback) {
+ async function authorizeAccountPinPolicy(title, {readback,ready,trackMutation=false}={}) {
    const length = await accountPinLength(title);
    const {accepted,defaultPins,stockPin,onReset} = accountPinPolicy;
    const defaultPin = defaultPins?.[length];
@@ -212,7 +224,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    const candidates = fits(accepted) ? [accepted] : [...new Set([first,stockPin].filter(fits))];
    if (!candidates.length) throw Error(defaultPin ? 'PRIME_DEFAULT_ACCOUNT_PIN_LENGTH_MISMATCH' : 'PRIME_ACCOUNT_PIN_REQUIRED');
    for (const pin of candidates) {
-     const status = await tryAccountPin(title,pin,length);
+     const status = await tryAccountPin(title,pin,length,ready);
      if (status === 'accepted') {
        await guard();
        accountPinPolicy.accepted = pin;
@@ -226,7 +238,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    }
    if (!fits(defaultPin)) throw Error(defaultPin ? 'PRIME_DEFAULT_ACCOUNT_PIN_LENGTH_MISMATCH' : 'PRIME_ACCOUNT_PIN_NOT_ACCEPTED');
    if (!candidates.includes(defaultPin)) throw Error('PRIME_ACCOUNT_PIN_NOT_ACCEPTED');
-   return resetCreationAccountPin(title,defaultPin,length);
+   return resetAccountPin(title,defaultPin,length,trackMutation);
  }
 
  async function authorizePinGate(name, {
@@ -271,7 +283,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      }
    }
    if (await gate().count()) {
-     if (creation && accountPinPolicy) return authorizeCreationAccountPin(gate(),resetReadback);
+     if (creation && accountPinPolicy) return authorizeAccountPinPolicy(gate(),{readback:resetReadback});
      if (!validPin(accountPin)) throw Error('PRIME_ACCOUNT_PIN_REQUIRED');
      await enterPin(gate(), accountPin);
      try { await gate().waitFor({ state: 'hidden', timeout: 6000 }); }
@@ -283,7 +295,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return false;
  }
 
- async function editNamedProfile(name, options){
+ async function openNamedProfileEditor(name){
    await report('profile_pin_edit_start');
    if(!await manage().count()){
      await (await control('Edit profile')).click({timeout:8000});
@@ -312,6 +324,17 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    }
    await report('profile_pin_edit_opening');
    await target.click({timeout:8000});
+ }
+
+ async function verifyEditorName(name) {
+   await guard();
+   const editableNames=visible(page.locator('input:not([type]), input[type="text"]'));
+   const values=await editableNames.evaluateAll(inputs=>inputs.map(input=>input.value));
+   if(values.filter(value=>normalize(value)===normalize(name)).length!==1)throw Error('PRIME_PIN_PROFILE_EDITOR_MISMATCH');
+ }
+
+ async function editNamedProfile(name, options){
+   await openNamedProfileEditor(name);
    const pinRowLabel=text('Profile PIN and locks');
    const primaryLabel=text('Account PIN and locks');
    await awaitAny([pinRowLabel,primaryLabel,profileGate(name),gate()]);
@@ -319,10 +342,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    if (await authorizePinGate(name, options)) return null;
    await awaitAny([pinRowLabel,primaryLabel]);
    if (await primaryLabel.count()) throw Error('PRIME_PRIMARY_PROFILE_PROTECTED');
-   await guard();
-   const editableNames=visible(page.locator('input:not([type]), input[type="text"]'));
-   const values=await editableNames.evaluateAll(inputs=>inputs.map(input=>input.value));
-   if(values.filter(value=>normalize(value)===normalize(name)).length!==1)throw Error('PRIME_PIN_PROFILE_EDITOR_MISMATCH');
+   await verifyEditorName(name);
    return pinRowLabel;
  }
 
@@ -470,7 +490,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  const lockState=lock=>lock.evaluate(el=>el.matches('input[type=checkbox]')?String(el.checked):
      el.getAttribute('aria-checked')||el.getAttribute('aria-pressed'));
 
- async function saveProfileLock(name, enabled, {knownPin=profilePin, allowReset=false} = {}) {
+ async function saveProfileLock(name, enabled, {knownPin=profilePin, allowReset=false, authorize, reopen} = {}) {
    await guard();
    const lock = await profileLockControl();
    const state = await lockState(lock);
@@ -503,7 +523,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    await (await control('Save')).click({ timeout: 8000 });
    await report('profile_lock_save_clicked');
    await awaitAny([picker(),manage(),profileGate(name),gate(),fresh]);
-   if (await authorizePinGate(name,{knownPin,allowReset})) {
+   if (authorize ? await authorize() : await authorizePinGate(name,{knownPin,allowReset})) {
      const recoveredPin = await completeTemporaryPinReset(name);
      await saveProfileLock(name,enabled,{knownPin:recoveredPin});
      return recoveredPin;
@@ -518,7 +538,10 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      });
      if (enabled && hasLockBadge) { await report('profile_lock_saved'); return; }
    }
-   if (await picker().count() || await manage().count()) await openProfilePinSettings(name,{knownPin});
+   if (await picker().count() || await manage().count()) {
+     if (reopen) await reopen();
+     else await openProfilePinSettings(name,{knownPin});
+   }
    await guard();
    if (await lockState(await profileLockControl()) !== expected) throw Error('PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED');
    await report('profile_lock_saved');
@@ -539,6 +562,77 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    if (matches !== 1) throw Error('PRIME_IMPORT_PROFILE_NOT_UNIQUE');
    await report('profile_import_list_verified');
    return { outcome:'verified', access:'pending-pin', pin:'' };
+ }
+
+ async function preparePrimaryProfile({name}) {
+   if (!validName(name) || typeof accountPinPolicy?.onReset !== 'function') throw Error('PRIME_PRIMARY_PIN_UNAVAILABLE');
+   await guard();
+   const readback = currentProfileListUrl();
+   if (!readback) throw Error('PRIME_PROFILE_LIST_READBACK_UNAVAILABLE');
+   const primary = text('Account PIN and locks');
+   const secondary = text('Profile PIN and locks').or(profileGate(name));
+   const settings = accountSettings();
+   const returnToProfiles = async () => {
+     await guard();
+     const response = await page.goto(readback.href,{waitUntil:'domcontentloaded',timeout:12000});
+     if (!response?.ok() || new URL(page.url()).origin !== readback.origin) throw Error('PRIME_PROFILE_LIST_READBACK_UNAVAILABLE');
+     await awaitAny([picker(),manage()]);
+   };
+   const authorize = async (ready, allowReset=false) => {
+     if (!await gate().count()) return false;
+     const useProfilePin = text('Use Profile PIN');
+     if (await secondary.count() || await useProfilePin.count()) throw Error('PRIME_PRIMARY_PROFILE_NOT_VERIFIED');
+     return authorizeAccountPinPolicy(gate(),{ready,readback:allowReset ? readback : null,trackMutation:true});
+   };
+   const openSettings = async (allowReset=false) => {
+     await openNamedProfileEditor(name);
+     await awaitAny([primary,secondary,gate()]);
+     if (await authorize(primary.or(secondary),allowReset) === accountPinReset) return accountPinReset;
+     if (await primary.count() !== 1 || await secondary.count()) throw Error('PRIME_PRIMARY_PROFILE_NOT_VERIFIED');
+     await verifyEditorName(name);
+     const primaryRow = primary.locator('xpath=ancestor::*[.//*[normalize-space(text())="Manage"]][1]');
+     await (await control('Manage',primaryRow)).click({timeout:8000});
+     await reauthenticate(page,settings.or(gate()).first());
+     if (await authorize(settings,allowReset) === accountPinReset) return accountPinReset;
+     await settings.waitFor({timeout:8000});
+     await guard();
+     return false;
+   };
+   const reopen = async () => {
+     await returnToProfiles();
+     await openSettings();
+   };
+   if (await openSettings(true) === accountPinReset) await reopen();
+
+   if (!accountPinPolicy.accepted) {
+     const accountControl = /^(?:Create|Manage|Update)$/;
+     const row = settings.locator('xpath=ancestor::*[.//*[normalize-space(text())="Create" or normalize-space(text())="Manage" or normalize-space(text())="Update"]][1]');
+     await (await control(accountControl,row)).click({timeout:8000});
+     const create = createAccountPin();
+     const update = text(/^(?:Update|Change) (?:Prime Video )?Account PIN$/i);
+     await reauthenticate(page,gate().or(create).or(update).first());
+     if (await create.count()) {
+       const length = await accountPinLength(create);
+       const defaultPin = accountPinPolicy.defaultPins?.[length];
+       if (typeof defaultPin !== 'string' || !/^\d+$/.test(defaultPin) || defaultPin.length !== length) {
+         throw Error('PRIME_DEFAULT_ACCOUNT_PIN_LENGTH_MISMATCH');
+       }
+       await saveAccountPin(create,defaultPin,length,true);
+     } else if (await gate().count()) {
+       const result = await authorize(settings.or(update),true);
+       if (result === accountPinReset || await update.count()) await reopen();
+     }
+   }
+   if (!accountPinPolicy.accepted) throw Error('PRIME_PRIMARY_ACCOUNT_PIN_NOT_VERIFIED');
+   await settings.waitFor({timeout:8000});
+   if (await lockState(await profileLockControl()) !== 'true') {
+     await saveProfileLock(name,true,{
+       authorize:() => authorize(settings.or(picker()).or(manage())),
+       reopen,
+     });
+   }
+   await report('primary_profile_pin_verified');
+   return {outcome:'verified',pin:accountPinPolicy.accepted};
  }
 
  function currentProfileListUrl() {
@@ -761,6 +855,6 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    return {outcome:'review',reason,submitted,...(profileCreated?{profileCreated:true}:{})};
   }
  }
- return {createNamedProfile,updateNamedProfile,inspectNamedProfile,renameNamedProfile};
+ return {createNamedProfile,updateNamedProfile,inspectNamedProfile,renameNamedProfile,preparePrimaryProfile};
 }
 module.exports={controller,validName,validPin,isPrimePage,primeOrigin,primeProfileListUrl};

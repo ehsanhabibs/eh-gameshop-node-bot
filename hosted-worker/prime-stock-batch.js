@@ -52,12 +52,14 @@ async function runPrimeProfileAction(page, credentials, target, {
     const { name, newName, pin } = target;
     let result;
     if (action === 'import') result = await worker.inspectNamedProfile({name});
+    else if (action === 'motherpin') result = await worker.preparePrimaryProfile({name});
     else if (action === 'add') result = await worker.createNamedProfile({name,pin,approved:true,avatar:true});
     else if (action === 'rename') result = await worker.renameNamedProfile({name,newName});
     else result = await worker.updateNamedProfile({name,pin,action:action === 'remove-live' ? 'remove' : action});
     const savePin = result.outcome === 'verified' && (action === 'add' || action === 'pin');
     return { outcome:result.outcome, reason:result.reason || '', mutationPossible, profileCreated,
-      ...(action === 'import' ? {access:result.access} : {}), pin:action === 'import' ? result.pin : savePin ? pin : '' };
+      ...(action === 'import' ? {access:result.access} : {}),
+      pin:action === 'import' || action === 'motherpin' ? result.pin : savePin ? pin : '' };
   } catch (error) {
     let reason = failureCode(error);
     if (crashed) reason = 'PRIME_CHROME_TAB_CRASHED';
