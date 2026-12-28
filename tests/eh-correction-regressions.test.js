@@ -137,9 +137,19 @@ test('YouTube request notifications expose direct Admin item actions and owner e
  assert.match(reseller,/New email supplied by reseller\/customer/);
 });
 
-test('Telegram delivery demo uses the same five stages without changing real orders',()=>{
- assert.match(index,/bot\.command\('deliverydemo'/);
- assert.match(index,/customer_delivery_reference/);
+test('Stock delivery demo uses the active delivery renderer and does not create orders; legacy YouTube demo has a separate command',()=>{
+ const widget=fs.readFileSync(path.join(root,'lib','widget-demo.js'),'utf8');
+ const command=index.split('\n').find(l=>l.startsWith("bot.command(['deliverydemo','stockdeliverydemo'],"));
+ assert.ok(command);
+ assert.ok(command.includes("['Crunchyroll','Prime']"));
+ assert.ok(command.includes("['reseller','customer']"));
+ assert.ok(command.includes("selectedDeliveryTemplate(role)"));
+ assert.ok(command.includes("renderPreview(template,deliveryTemplateValues(order,item,stock,profile))"));
+ assert.ok(command.includes("sendPreviewMessage(ctx.chat.id,rendered)"));
+ assert.ok(command.includes("requireAdmin(ctx)"));
+ assert.doesNotMatch(command,/saveData|createOrder|data\.orders|deliverFulfillment/);
+ assert.doesNotMatch(widget,/bot\.command\('deliverydemo'/);
+ assert.match(widget,/bot\.command\('ytinvitedemo'/);
 });
 
 
