@@ -17,6 +17,7 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
     const profiles = new Map();
     const events = [];
     let expectedRemovalFailure = '';
+    let expectedPinFailure = '';
     const escape = text => text.replace(/&/g,'&amp;').replace(/"/g,'&quot;');
     const routeFor = (step,name='') => '/region/eu/profiles?step='+step+'&amp;name='+encodeURIComponent(name);
     const picker = () => "<h1>Who's watching?</h1>"+[...profiles].map(([name,p])=>
@@ -75,7 +76,7 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
           break;
         case 'editing':
           body='<h1>Edit profile</h1>'+form('rename',name,'<input name="name" value="'+escape(name)+'"><button>Save changes</button>')+
-            '<section><h2>Profile PIN and locks</h2><a href="'+routeFor('settings',name)+'">Manage</a></section>'+
+            '<section><h2>Profile PIN and locks</h2>'+(name===expectedPinFailure?'':'<a href="'+routeFor('settings',name)+'">Manage</a>')+'</section>'+
             '<section style="margin-top:550px"><h2>Remove profile</h2><a href="'+routeFor('remove-confirm',name)+'">Remove</a></section>';
           break;
         case 'rename': {
@@ -131,15 +132,16 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
     ]);
     assert.deepEqual([...profiles].map(([name,p])=>[name,p.pin,p.lock]),names.map((name,i)=>[name,pins[i],true]));
 
-    const rename = async (oldNames,newNames) => {
+    const rename = async (oldNames,newNames,newPins=oldNames.map(()=>'')) => {
       await page.goto(origin+list);
-      return runPrimeProfileBatch({context,page},{action:'rename',names:oldNames,newNames,profilePins:pins.slice(0,2)},['',''],
+      return runPrimeProfileBatch({context,page},{action:'rename',names:oldNames,newNames,profilePins:oldNames.map(name=>profiles.get(name).pin)},newPins,
         {onProgress(){},report(){},onStatus:async()=>{}});
     };
-    const renamed = await rename(['Aster','Kai'],['Aster Vale','Kai Ren']);
+    const renamed = await rename(['Aster','Kai'],['Aster Vale','Kai Ren'],['01987','']);
     assert.deepEqual(renamed.results.map(row => row.outcome),['verified','verified']);
+    assert.deepEqual(renamed.results.map(row => row.pin),['01987','']);
     assert.equal(profiles.has('Aster'),false);
-    assert.deepEqual(profiles.get('Aster Vale'),{pin:pins[0],lock:true});
+    assert.deepEqual(profiles.get('Aster Vale'),{pin:'01987',lock:true});
     assert.deepEqual(profiles.get('Kai Ren'),{pin:pins[1],lock:true});
     const restored = await rename(['Aster Vale','Kai Ren'],['Aster','Kai']);
     assert.deepEqual(restored.results.map(row => row.outcome),['verified','verified']);
@@ -160,6 +162,12 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
     assert.deepEqual([...profiles.keys()],['Kai','Mira Sun']);
     assert.deepEqual(progress,[0,1,2,0,1,2,0,1,2,0,1]);
     assert.equal(context.pages().length,1);
+
+    expectedPinFailure='Mira Vale';
+    const partial=await rename(['Mira Sun'],[expectedPinFailure],['05321']);
+    assert.deepEqual(partial.results.map(({outcome,mutationPossible,renameVerified,pin})=>[outcome,mutationPossible,renameVerified,pin]),
+      [['review',true,true,'']]);
+    assert.equal(profiles.get(expectedPinFailure).pin,'01235');
   } finally {
     await browser.close();
   }
