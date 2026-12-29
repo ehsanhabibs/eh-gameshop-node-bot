@@ -979,13 +979,19 @@ async function runDeliveryGallery(ctx,product,variant){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const final=variant==='original'?deliveryReviewCard(false,product):deliveryGalleryCard(product,variant);
- // All three designs use the same visible loading message, never a draft-only
- // animation that may be invisible on some Telegram clients.
+ // Compare distinct loading animations on one visible message per design.
+ // Keep the same text and duration so only motion differs.
+ const frames={
+  original:['◜','◝','◞','◟'],
+  plain:['● ○ ○','○ ● ○','○ ○ ●','○ ● ○'],
+  border:['·','··','···','··']
+ }[variant];
+ if(!frames)throw Error('Unknown delivery preview');
  const frame=glyph=>'<p>'+glyph+' ⛟ Preparing account delivery…</p>';
- const first=await api('sendRichMessage',{rich_message:{html:frame('◜')}});
+ const first=await api('sendRichMessage',{rich_message:{html:frame(frames[0])}});
  if(!Number.isInteger(first?.message_id))throw Error('Loading message was not confirmed');
  const edit=html=>api('editMessageText',{message_id:first.message_id,rich_message:{html}});
- for(const glyph of ['◝','◞','◟']){await wait(850);try{await edit(frame(glyph));}catch{}}
+ for(const glyph of frames.slice(1)){await wait(850);try{await edit(frame(glyph));}catch{}}
  await wait(850);
  // One loading message, then three distinct completion transitions.
  if(variant==='original'){
