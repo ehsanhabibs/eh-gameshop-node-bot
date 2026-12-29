@@ -986,16 +986,9 @@ async function runDeliveryGallery(ctx,product,variant){
  // Same native thinking block as the payment preview; no simulated percentages.
  if(variant==='plain'){
   const draft_id=require('node:crypto').randomInt(1,2147483647);
-  try{
-   const result=await api('sendRichMessageDraft',{draft_id,rich_message:{blocks:[{type:'thinking',text:'⛟ Preparing account delivery…'}]}});
-   if(result!==true)throw Error('Native draft unavailable');
-   await wait(1600);
-   return await api('sendRichMessage',{rich_message:{html:final}});
-  }catch(e){
-   // Use one ordinary loading card if the client rejects native drafts.
-   // Do not retry the final send if a draft was accepted.
-   if(e.message!=='Native draft unavailable'&&!/draft|thinking|method|unsupported/i.test(e.message||''))throw e;
-  }
+  let accepted=false;
+  try{accepted=(await api('sendRichMessageDraft',{draft_id,rich_message:{blocks:[{type:'thinking',text:'⛟ Preparing account delivery…'}]}}))===true;}catch{}
+  if(accepted){await wait(1600);return api('sendRichMessage',{rich_message:{html:final}});}
  }
  if(variant==='border'){
   // Native celebration effect is optional and client-dependent.
