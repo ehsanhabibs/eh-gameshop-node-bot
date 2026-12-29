@@ -344,12 +344,18 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     if(nav.length)html+=`<tg-button-row>${nav.join('')}</tg-button-row>`;
     return html+`<table compact><tr><td><tg-button type="callback_data" style="link" data="rs:manage">← Back</tg-button></td><td align="right"><tg-button type="callback_data" style="link" data="rs:listpage:${page}">↻ Refresh</tg-button></td></tr></table>`;
   }
-  function resellerDetailHtml(id,page=0){
+  function telegramResellerLink(id,r,label){return /^\d{5,20}$/.test(String(id))&&r?.channel!=='whatsapp_only'?'<a href="tg://user?id='+safe(id)+'">'+safe(label)+'</a>':safe(label);}
+  // Keep a stable sequence per admin/date while refreshing balances from live data.
+  const financeContexts=new Map();
+  function financeContext(ctx,rid){const c=financeContexts.get(String(ctx.from.id));return c&&c.rid===String(rid)?c:null;}
+  function financeBack(ctx,rid){const c=financeContext(ctx,rid);return c?'rf:list:'+c.page+':'+c.day:'rs:detail:'+rid;}
+  function financeReturnButtons(ctx,rid){const c=financeContext(ctx,rid);return c?[[styledCallback('‹ Purchase & Due','rf:list:'+c.page+':'+c.day,'primary'),styledCallback('Next reseller ›','rf:next:'+rid,'primary')]]:[];}
+  function resellerDetailHtml(id,page=0,back=null){
     const r=data.resellers?.[String(id)];if(!membership.registered(r))return '<h2>RESELLER NOT FOUND</h2>';
     const c=data.customers?.[String(id)]||{},active=Boolean(r.active),credit=Boolean(r.creditAuthorized),due=domain.dueForReseller(data,id);
     const date=v=>v?formatDhaka(v):'Not available';
     const summary=finance.financialSummary(data,id);
-    return `<table compact><tr><td align="center"><b>WELCOME</b></td></tr><tr><td align="center"><b>TO</b></td></tr></table><aside><b>✨ RESELLER NETWORK ✨</b></aside><table bordered compact><caption>RESELLER INFORMATION</caption><tr><th>NAME</th><td><b>${safe(r.name||c.name||id)}</b></td></tr><tr><th>CHANNEL</th><td>${r.channel==="whatsapp_only"?"WHATSAPP ONLY":"TELEGRAM"}</td></tr><tr><th>USERNAME</th><td>${safe(r.username||c.username?'@'+(r.username||c.username):'Not set')}</td></tr><tr><th>RESELLER ID</th><td><code>R-${safe(id)}</code></td></tr><tr><th>ACCOUNT STATUS</th><td><tg-button type="disabled" style="${active?'success':'danger'}">${active?'ACTIVE':'INACTIVE'}</tg-button></td></tr><tr><th>CREDIT STATUS</th><td><tg-button type="disabled" style="${credit?'success':'danger'}">${credit?'CREDIT ON':'CREDIT OFF'}</tg-button></td></tr><tr><th>TIER</th><td>${safe(r.tier||'Rate 1')}</td></tr><tr><th>${due<0?'ADVANCE BALANCE':'OUTSTANDING DUE'}</th><td><b>${money(Math.abs(due))}</b></td></tr><tr><th>TODAY'S PURCHASE</th><td>${money(summary.daily.sales)}</td></tr><tr><th>MONTHLY PURCHASE</th><td>${money(summary.monthly.sales)}</td></tr><tr><th>JOINED</th><td>${safe(date(r.createdAt))}</td></tr><tr><th>LAST SEEN</th><td>${safe(date(c.lastSeen||r.lastSeen||c.joinedAt))}</td></tr></table><h3>RESELLER PRIORITY PRIVILEGES</h3><blockquote><b>⚡ Priority Order Processing</b></blockquote><blockquote><b>⏱ 30-Minute Delivery Guarantee</b></blockquote><blockquote><b>🏷 Special Reseller Pricing</b></blockquote><blockquote><b>💳 Credit Purchase Facility</b></blockquote><blockquote><b>📊 Personal Order History &amp; Reports</b></blockquote>${whatsappLinkPilot&&r.channel!=="whatsapp_only"?`<tg-button-row><tg-button type="callback_data" style="primary" data="walink:open:${safe(id)}">🔗 WHATSAPP ACCOUNT</tg-button></tg-button-row>`:""}<tg-button-row><tg-button type="callback_data" style="primary" data="rs:rate:${safe(id)}:0">💰 SPECIAL PRODUCT RATE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="al:view:${safe(id)}:all:0">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="ra:open:${safe(id)}">💵 PRICE ADJUSTMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="dm:open:${safe(id)}">DUE MANAGEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rf:remind:${safe(id)}">SEND DUE REMINDER</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rm:open:${safe(id)}">REMOVE RESELLER</tg-button></tg-button-row><p><tg-button type="callback_data" style="link" data="rs:listpage:${page}">← BACK TO DIRECTORY</tg-button></p>`;
+    return `<table compact><tr><td align="center"><b>WELCOME</b></td></tr><tr><td align="center"><b>TO</b></td></tr></table><aside><b>✨ RESELLER NETWORK ✨</b></aside><table bordered compact><caption>RESELLER INFORMATION</caption><tr><th>NAME</th><td><b>${telegramResellerLink(id,r,r.name||c.name||id)}</b></td></tr><tr><th>CHANNEL</th><td>${r.channel==="whatsapp_only"?"WHATSAPP ONLY":"TELEGRAM"}</td></tr><tr><th>USERNAME</th><td>${r.username||c.username?telegramResellerLink(id,r,'@'+(r.username||c.username)):'Not set'}</td></tr><tr><th>RESELLER ID</th><td><code>R-${safe(id)}</code></td></tr><tr><th>ACCOUNT STATUS</th><td><tg-button type="disabled" style="${active?'success':'danger'}">${active?'ACTIVE':'INACTIVE'}</tg-button></td></tr><tr><th>CREDIT STATUS</th><td><tg-button type="disabled" style="${credit?'success':'danger'}">${credit?'CREDIT ON':'CREDIT OFF'}</tg-button></td></tr><tr><th>TIER</th><td>${safe(r.tier||'Rate 1')}</td></tr><tr><th>${due<0?'ADVANCE BALANCE':'OUTSTANDING DUE'}</th><td><b>${money(Math.abs(due))}</b></td></tr><tr><th>TODAY'S PURCHASE</th><td>${money(summary.daily.sales)}</td></tr><tr><th>MONTHLY PURCHASE</th><td>${money(summary.monthly.sales)}</td></tr><tr><th>JOINED</th><td>${safe(date(r.createdAt))}</td></tr><tr><th>LAST SEEN</th><td>${safe(date(c.lastSeen||r.lastSeen||c.joinedAt))}</td></tr></table><h3>RESELLER PRIORITY PRIVILEGES</h3><blockquote><b>⚡ Priority Order Processing</b></blockquote><blockquote><b>⏱ 30-Minute Delivery Guarantee</b></blockquote><blockquote><b>🏷 Special Reseller Pricing</b></blockquote><blockquote><b>💳 Credit Purchase Facility</b></blockquote><blockquote><b>📊 Personal Order History &amp; Reports</b></blockquote>${whatsappLinkPilot&&r.channel!=="whatsapp_only"?`<tg-button-row><tg-button type="callback_data" style="primary" data="walink:open:${safe(id)}">🔗 WHATSAPP ACCOUNT</tg-button></tg-button-row>`:""}<tg-button-row><tg-button type="callback_data" style="primary" data="rs:rate:${safe(id)}:0">💰 SPECIAL PRODUCT RATE</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="al:view:${safe(id)}:all:0">💳 ACCOUNT STATEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="ra:open:${safe(id)}">💵 PRICE ADJUSTMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="dm:open:${safe(id)}">DUE MANAGEMENT</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="primary" data="rf:remind:${safe(id)}">SEND DUE REMINDER</tg-button></tg-button-row><tg-button-row><tg-button type="callback_data" style="danger" data="rm:open:${safe(id)}">REMOVE RESELLER</tg-button></tg-button-row>${back?`<p><tg-button type="callback_data" style="link" data="${safe(back)}">‹ Purchase &amp; Due</tg-button></p>`:`<p><tg-button type="callback_data" style="link" data="rs:listpage:${page}">← BACK TO DIRECTORY</tg-button></p>`}`;
   }
   async function sendRichDirectory(ctx,html,fallbackText) {
     try{return await ctx.telegram.callApi('sendRichMessage',{chat_id:ctx.chat.id,rich_message:{html}});}
@@ -414,13 +420,13 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   }
   const adjustmentAdmin=async ctx=>ctx.chat?.type==='private'&&await adminOnly(ctx);
   const dueAdmin=require('./lib/admin-due-management');
-  const dueMenu=(ctx,rid)=>ctx.reply('𝗗ᴜᴇ 𝗠ᴀɴᴀɢᴇᴍᴇɴᴛ\n\n'+safe(data.resellers[rid]?.name||rid)+'\nCurrent outstanding: '+money(domain.dueForReseller(data,rid)),adjustmentKeyboard([['set','minus','plus','clear'].map((m,i)=>styledCallback(['SET CUSTOM DUE','REDUCE DUE','ADD DUE','CLEAR FULL DUE'][i],'dm:mode:'+m+':'+rid,'primary')).slice(0,2),['plus','clear'].map((m,i)=>styledCallback(['ADD DUE','CLEAR FULL DUE'][i],'dm:mode:'+m+':'+rid,'primary')),[styledCallback('← Reseller details','rs:detail:'+rid,'primary')]]));
+  const dueMenu=(ctx,rid)=>ctx.reply('𝗗ᴜᴇ 𝗠ᴀɴᴀɢᴇᴍᴇɴᴛ\n\n'+safe(data.resellers[rid]?.name||rid)+'\nCurrent outstanding: '+money(domain.dueForReseller(data,rid)),adjustmentKeyboard([['set','minus','plus','clear'].map((m,i)=>styledCallback(['SET CUSTOM DUE','REDUCE DUE','ADD DUE','CLEAR FULL DUE'][i],'dm:mode:'+m+':'+rid,'primary')).slice(0,2),['plus','clear'].map((m,i)=>styledCallback(['ADD DUE','CLEAR FULL DUE'][i],'dm:mode:'+m+':'+rid,'primary')),[styledCallback('‹ Reseller details','rs:detail:'+rid,'primary')],...financeReturnButtons(ctx,rid)]));
   bot.action(/^dm:open:(\d+|WA-[a-f0-9]{12})$/,async ctx=>{await ctx.answerCbQuery();if(!await adjustmentAdmin(ctx)||!data.resellers?.[ctx.match[1]])return;flows.delete(ctx.from.id);return dueMenu(ctx,ctx.match[1]);});
   const dueReasons=(ctx,f)=>{f.step='reason';return ctx.reply('Select adjustment reason',adjustmentKeyboard(dueAdmin.reasons.map((r,i)=>[styledCallback(r,'dm:reason:'+f.token+':'+i,'primary')]).concat([[styledCallback('Cancel','dm:open:'+f.rid,'danger')]])));};
   const duePreview=(ctx,f)=>{try{f.quote=dueAdmin.quote(data,f.rid,f.operation,f.amount,f.reason,f.tx);f.step='confirm';const q=f.quote;return ctx.reply('𝗖ᴏɴꜰɪʀᴍ ᴀᴅᴊᴜꜱᴛᴍᴇɴᴛ\n\nPrevious due: '+money(q.before)+'\nAdjustment: '+(q.delta<0?'−':'+')+money(Math.abs(q.delta))+'\nNew outstanding: '+money(q.after)+'\nReason: '+q.reason+(q.tx?'\nTransaction: '+q.tx:''),adjustmentKeyboard([[styledCallback('CONFIRM ADJUSTMENT','dm:confirm:'+f.token,'success')],[styledCallback('Cancel','dm:open:'+f.rid,'danger')]]));}catch(e){return ctx.reply(e.message);}};
   bot.action(/^dm:mode:(set|minus|plus|clear):(\d+|WA-[a-f0-9]{12})$/,async ctx=>{await ctx.answerCbQuery();if(!await adjustmentAdmin(ctx)||!data.resellers?.[ctx.match[2]])return;const f={mode:'dueManagement',operation:ctx.match[1],rid:ctx.match[2],token:adjToken(),step:'amount',amount:0};flows.set(ctx.from.id,f);if(f.operation==='clear')return dueReasons(ctx,f);return ctx.reply('Enter amount (৳).');});
   bot.action(/^dm:reason:([a-f0-9]{12}):(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await adjustmentAdmin(ctx))return;const f=flows.get(ctx.from.id);if(f?.mode!=='dueManagement'||f.token!==ctx.match[1]||f.step!=='reason'||!dueAdmin.reasons[Number(ctx.match[2])])return ctx.reply('Selection expired.');f.reason=dueAdmin.reasons[Number(ctx.match[2])];if(f.reason===dueAdmin.reasons[0]){f.step='tx';return ctx.reply('Enter the payment Transaction ID, or type SKIP if unknown. Unknown IDs cannot be automatically protected against later duplicate submission.');}return duePreview(ctx,f);});
-  bot.action(/^dm:confirm:([a-f0-9]{12})$/,async ctx=>{await ctx.answerCbQuery();if(!await adjustmentAdmin(ctx))return;const f=flows.get(ctx.from.id);if(f?.mode!=='dueManagement'||f.token!==ctx.match[1]||f.step!=='confirm')return ctx.reply('Confirmation expired.');if(adjustmentLocks.has(f.rid))return ctx.reply('Adjustment in progress.');flows.delete(ctx.from.id);adjustmentLocks.add(f.rid);let entry;try{entry=dueAdmin.apply(data,f.quote,ctx.from.id);await saveData({strict:true});}catch(e){return ctx.reply('Adjustment not confirmed: '+e.message+(entry?' — persistence uncertain; check statement before retrying.':''));}finally{adjustmentLocks.delete(f.rid);}let sent=false;try{if(/^\d+$/.test(f.rid)){await bot.telegram.sendMessage(f.rid,'DUE ADJUSTED\nReason: '+f.quote.reason+'\nPrevious due: '+money(f.quote.before)+'\nNew due: '+money(f.quote.after));sent=true;}}catch{}return ctx.reply('✅ DUE ADJUSTED\nNew due: '+money(f.quote.after)+'\nReference: '+entry.id+'\nReseller notification: '+(sent?'Sent':'Not sent'));});
+  bot.action(/^dm:confirm:([a-f0-9]{12})$/,async ctx=>{await ctx.answerCbQuery();if(!await adjustmentAdmin(ctx))return;const f=flows.get(ctx.from.id);if(f?.mode!=='dueManagement'||f.token!==ctx.match[1]||f.step!=='confirm')return ctx.reply('Confirmation expired.');if(adjustmentLocks.has(f.rid))return ctx.reply('Adjustment in progress.');flows.delete(ctx.from.id);adjustmentLocks.add(f.rid);let entry;try{entry=dueAdmin.apply(data,f.quote,ctx.from.id);await saveData({strict:true});}catch(e){return ctx.reply('Adjustment not confirmed: '+e.message+(entry?' — persistence uncertain; check statement before retrying.':''));}finally{adjustmentLocks.delete(f.rid);}let sent=false;try{if(/^\d+$/.test(f.rid)){await bot.telegram.sendMessage(f.rid,'DUE ADJUSTED\nReason: '+f.quote.reason+'\nPrevious due: '+money(f.quote.before)+'\nNew due: '+money(f.quote.after));sent=true;}}catch{}return ctx.reply('✅ DUE ADJUSTED\nNew due: '+money(f.quote.after)+'\nReference: '+entry.id+'\nReseller notification: '+(sent?'Sent':'Not sent'),adjustmentKeyboard([...financeReturnButtons(ctx,f.rid),[styledCallback('‹ Reseller details','rs:detail:'+f.rid,'primary')]]));});
 
   bot.action(/^ra:open:(\d+|WA-[a-f0-9]{12})$/,async ctx=>{await ctx.answerCbQuery();if(!await adjustmentAdmin(ctx))return;return adjustmentList(ctx,ctx.match[1]);});
   bot.action(/^ra:(pick|group|page):([a-f0-9]{12}):(\d+)$/,async ctx=>{
@@ -481,16 +487,23 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   async function showResellerFinance(ctx,page=0,selected=dateKey()){
     const today=dateKey(),day=dateKey(selected);if(!day||day!==selected||day>today)return ctx.reply('Invalid report date.');
     const historical=day!==today,suffix=':'+day,listRoute=p=>'rf:list:'+p+suffix;
-    const rows=finance.financialRows(data,day),date=formatDhakaDateTime(day),view=financeView.pageOf(rows,page),kb=[],actionsById=new Map();
+    const key=String(ctx.from.id),fresh=finance.financialRows(data,day),old=financeContexts.get(key);
+    const ids=old?.day===day?old.ids.filter(id=>fresh.some(r=>String(r.id)===id)):[];
+    for(const r of fresh)if(!ids.includes(String(r.id)))ids.push(String(r.id));
+    const rows=ids.map(id=>fresh.find(r=>String(r.id)===id)),date=formatDhakaDateTime(day),view=financeView.pageOf(rows,page),kb=[],actionsById=new Map(),profileLinks=new Map();
+    financeContexts.set(key,{day,page:view.page,ids,rid:null});
     for(const r of view.list){
       const buttons=[];
+      const ref='rf:detail:'+r.id+':'+view.page+suffix;
+      profileLinks.set(String(r.id),telegramResellerLink(r.id,data.resellers?.[r.id],shortLabel(r.name,64)));
+      buttons.push(styledCallback('Details · '+shortLabel(r.name,18),ref,'primary'));
       buttons.push(styledCallback('Ledger · '+shortLabel(r.name,18),'al:view:'+r.id+':all:0','primary'));
       if(r.daily.orders)buttons.push(styledCallback('Orders · '+shortLabel(r.name,18),'rf:orders:'+r.id+':0:'+view.page+suffix,'primary'));
       if(r.daily.products.length>5)buttons.push(styledCallback('Products · '+shortLabel(r.name,18),'rf:products:'+r.id+':0:'+view.page+suffix,'primary'));
       if(!historical&&finance.reminderRecipients(data,r.id).length)buttons.push(styledCallback('Remind · '+shortLabel(r.name,20),'rf:remind:'+r.id,'primary'));
       if(buttons.length)kb.push(buttons);
-      const names=['⌕ ʟᴇᴅɢᴇʀ','ᴏʀᴅᴇʀꜱ','ᴘʀᴏᴅᴜᴄᴛꜱ','ʀᴇᴍɪɴᴅ'];
-      const prefixes=['al:view:','rf:orders:','rf:products:','rf:remind:'];
+      const names=['ᴅᴇᴛᴀɪʟꜱ','⌕ ʟᴇᴅɢᴇʀ','ᴏʀᴅᴇʀꜱ','ᴘʀᴏᴅᴜᴄᴛꜱ','ʀᴇᴍɪɴᴅ'];
+      const prefixes=['rf:detail:','al:view:','rf:orders:','rf:products:','rf:remind:'];
       actionsById.set(String(r.id),buttons.map(btn=>({label:names[prefixes.findIndex(prefix=>btn.callback_data.startsWith(prefix))]||btn.text,data:btn.callback_data,style:'link'})));
     }
     const nav=[];if(view.page>0)nav.push(styledCallback('‹ Previous',listRoute(view.page-1),'primary'));
@@ -503,7 +516,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
       dayNav.map(btn=>({label:btn.text,data:btn.callback_data,style:'link'})),
       [{label:'‹ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ',data:'rs:manage',style:'link'},...(!historical?[{label:'ʀᴇᴍɪɴᴅ ᴀʟʟ',data:'rf:remind:all',style:'danger'}]:[])]
     ];
-    const rich=financeView.renderRichPage(rows,date,view.page,{actionsById,footer,historical});
+    const rich=financeView.renderRichPage(rows,date,view.page,{actionsById,footer,historical,profileLinks});
     return richFinanceScreen(ctx,rich.html,kb,financeView.renderPage(rows,date,view.page,{historical}).html);
   }
   function ledgerDate(value){try{return value?safe(formatDhaka(value)):'Date unavailable';}catch{return 'Date unavailable';}}
@@ -526,10 +539,10 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     if(!data.resellers?.[rid]&&!adminLedger.resellerLedger(data,rid).rows.length)return ctx.reply('Reseller not found.');
     const query=statementQueries.get(statementKey(ctx,rid))||'';
     const view=liveStatement.view(data,rid,filter,page,query);
-    const admin=isAdmin(ctx),html=liveStatement.render(view,ctx.botInfo?.username||'',{admin});
+    const admin=isAdmin(ctx),back=admin&&financeContext(ctx,rid)?financeBack(ctx,rid):null,html=liveStatement.render(view,ctx.botInfo?.username||'',{admin}).replace(/data="rs:detail:[^"]+"/g,match=>back?'data="'+back+'"':match);
     const fallback='<b>ACCOUNT STATEMENT</b>\n'+safe(view.name)+'\n'+(view.due<0?'Advance: ':'Current due: ')+money(Math.abs(view.due))+'\n\n'+(view.visible.map(ledgerRow).join('\n\n')||'No matching transactions.')+'\nPage '+(view.page+1)+' / '+view.pages;
     const nav=[...(view.page>0?[styledCallback('‹ Prev','st:v:'+rid+':'+filter+':'+(view.page-1))]:[]),styledCallback('Refresh','st:v:'+rid+':'+filter+':'+view.page),...(view.page+1<view.pages?[styledCallback('Next ›','st:v:'+rid+':'+filter+':'+(view.page+1))]:[])];
-    const kb=[['a','p','m'].map((x,i)=>styledCallback(['All','Purchases','Payments'][i],'st:v:'+rid+':'+x+':0')),nav,[styledCallback('Back',admin?'rs:detail:'+rid:'rs:menu')]];
+    const kb=[['a','p','m'].map((x,i)=>styledCallback(['All','Purchases','Payments'][i],'st:v:'+rid+':'+x+':0')),nav,[styledCallback('Back',admin?financeBack(ctx,rid):'rs:menu')]];
     return richFinanceScreen(ctx,html,kb,fallback);
   }
   async function showLiveStatementDetail(ctx,rid,filter,page,key){
@@ -550,7 +563,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     if(action==='search')return ctx.reply('Search by Order ID, transaction ID or product name:\n/statementsearch R-'+rid+' your search\n\nClear with /statementsearch R-'+rid);
     if(action==='clear'){statementQueries.delete(statementKey(ctx,rid));return showLiveStatement(ctx,rid,filter,0);}
     if(action==='more'){
-      const admin=isAdmin(ctx),html='<p><b>ꜱᴛᴀᴛᴇᴍᴇɴᴛ · ᴍᴏʀᴇ</b></p><p><tg-button type="callback_data" style="link" data="st:clear:'+safe(rid)+':'+filter+':0">Clear search</tg-button></p><p><tg-button type="callback_data" style="link" data="'+(admin?'rf:list:0':'rs:sales')+'">'+(admin?'Purchase &amp; Due':'Purchase report')+'</tg-button></p>'+(admin?'':'<p><tg-button type="callback_data" style="success" data="rs:request">Pay / Add advance</tg-button></p>')+'<p><tg-button type="callback_data" style="link" data="st:v:'+safe(rid)+':'+filter+':'+p+'">‹ Statement</tg-button></p>';
+      const admin=isAdmin(ctx),html='<p><b>ꜱᴛᴀᴛᴇᴍᴇɴᴛ · ᴍᴏʀᴇ</b></p><p><tg-button type="callback_data" style="link" data="st:clear:'+safe(rid)+':'+filter+':0">Clear search</tg-button></p><p><tg-button type="callback_data" style="link" data="'+(admin?(financeContext(ctx,rid)?financeBack(ctx,rid):'rf:list:0'):'rs:sales')+'">'+(admin?'Purchase &amp; Due':'Purchase report')+'</tg-button></p>'+(admin?'':'<p><tg-button type="callback_data" style="success" data="rs:request">Pay / Add advance</tg-button></p>')+'<p><tg-button type="callback_data" style="link" data="st:v:'+safe(rid)+':'+filter+':'+p+'">‹ Statement</tg-button></p>';
       return richFinanceScreen(ctx,html,[[styledCallback('Statement','st:v:'+rid+':'+filter+':'+p)]],'Statement options');
     }
     return showLiveStatement(ctx,rid,filter,Number(p));
@@ -568,7 +581,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
   }
   bot.action(/^al:view:(\d+|WA-[a-f0-9]{12}):(all|debit|credit):(\d+)$/,async ctx=>{
     await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
-    return showAdminLedger(ctx,ctx.match[1],ctx.match[2],Number(ctx.match[3]));
+    const rid=ctx.match[1],c=financeContexts.get(String(ctx.from.id));if(c&&c.ids.slice(c.page*3,c.page*3+3).includes(rid))c.rid=rid;return showAdminLedger(ctx,rid,ctx.match[2],Number(ctx.match[3]));
   });
   bot.command('ledger',async ctx=>{
     if(!await financeAdmin(ctx))return;
@@ -602,7 +615,22 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     const nav=[];if(page>0)nav.push(styledCallback('‹ Previous','rf:products:'+id+':'+(page-1)+':'+back+':'+day,'primary'));if(page+1<pages)nav.push(styledCallback('Next ›','rf:products:'+id+':'+(page+1)+':'+back+':'+day,'primary'));
     return financeScreen(ctx,html,[...(nav.length?[nav]:[]),[styledCallback('← Purchase & Due','rf:list:'+back+':'+day,'primary')]]);
   });
-  bot.hears('📊 PURCHASE & DUE',async ctx=>{if(!await financeAdmin(ctx))return;return showResellerFinance(ctx,0);});
+  bot.action(/^rf:detail:(\d+|WA-[a-f0-9]{12}):(\d+):(\d{4}-\d{2}-\d{2})$/,async ctx=>{
+    await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
+    const [,rid,p,day]=ctx.match;if(!membership.registered(data.resellers?.[rid])||day>dateKey()||dateKey(day)!==day)return ctx.reply('Reseller or report unavailable.');
+    const old=financeContexts.get(String(ctx.from.id)),ids=old?.day===day?old.ids:finance.financialRows(data,day).map(r=>String(r.id));
+    financeContexts.set(String(ctx.from.id),{rid,day,page:Number(p),ids});
+    return editRichDirectory(ctx,resellerDetailHtml(rid,0,'rf:list:'+p+':'+day),'Reseller details unavailable.');
+  });
+  bot.action(/^rf:next:(\d+|WA-[a-f0-9]{12})$/,async ctx=>{
+    await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
+    const c=financeContext(ctx,ctx.match[1]);if(!c)return ctx.reply('Reopen Purchase & Due to continue.');
+    const i=c.ids.indexOf(c.rid),next=c.ids.slice(i+1).find(id=>membership.registered(data.resellers?.[id]));
+    if(!next)return showResellerFinance(ctx,c.page,c.day);
+    c.rid=next;c.page=Math.floor(c.ids.indexOf(next)/3);
+    return editRichDirectory(ctx,resellerDetailHtml(next,0,'rf:list:'+c.page+':'+c.day),'Reseller details unavailable.');
+  });
+  bot.hears('📊 PURCHASE & DUE',async ctx=>{if(!await financeAdmin(ctx))return;financeContexts.delete(String(ctx.from.id));return showResellerFinance(ctx,0);});
   bot.action(/^rf:list:(\d+)(?::(\d{4}-\d{2}-\d{2}))?$/,async ctx=>{await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;return showResellerFinance(ctx,Number(ctx.match[1]),ctx.match[2]||dateKey());});
   bot.action(/^rf:remind:(all|\d+|WA-[a-f0-9]{12})$/,async ctx=>{
     await ctx.answerCbQuery();if(!await financeAdmin(ctx))return;
@@ -664,7 +692,7 @@ ${whatsappLinkPilot?`<tr><th>WHATSAPP</th><td>${safe(whatsappLinkPilot.status(id
     try{const command='LINK '+issued.code;await bot.telegram.sendMessage(Number(id),'🔗 <b>WHATSAPP ACCOUNT LINKING</b>\n\nTap the button below to open WhatsApp with your verification code already filled in. Then press Send from your own WhatsApp number.\n\n<code>'+safe(command)+'</code>\n\nExpires in 10 minutes. Keep this code private. No order will be placed.',{parse_mode:'HTML',protect_content:false,reply_markup:{inline_keyboard:[[{text:'OPEN WHATSAPP',url:'https://wa.me/8801745605080?text='+encodeURIComponent(command)}]]}});return ctx.reply('One-time link code sent to reseller’s private Telegram chat.');}
     catch{whatsappLinkPilot.cancel(id);return ctx.reply('Code delivery failed. No link created.');}
   });
-  bot.action(/^rs:detail:(\d+|WA-[a-f0-9]{12})$/,async ctx=>{await ctx.answerCbQuery();if(!await adminOnly(ctx))return;const id=ctx.match[1],page=resellerPageFor(id,directoryMode(ctx));if(!data.resellers?.[id])return ctx.answerCbQuery('Reseller not found',{show_alert:true});return editRichDirectory(ctx,resellerDetailHtml(id,page),'Reseller details are unavailable.');});
+  bot.action(/^rs:detail:(\d+|WA-[a-f0-9]{12})$/,async ctx=>{await ctx.answerCbQuery();if(!await adminOnly(ctx))return;const id=ctx.match[1],page=resellerPageFor(id,directoryMode(ctx));if(!data.resellers?.[id])return ctx.answerCbQuery('Reseller not found',{show_alert:true});return editRichDirectory(ctx,resellerDetailHtml(id,page,financeContext(ctx,id)?financeBack(ctx,id):null),'Reseller details are unavailable.');});
 
   // Persistent Reply Keyboard: each bottom-menu item opens its corresponding Telegram Rich Message screen.
   // Stale inline keyboards from older messages cannot initiate purchases.
