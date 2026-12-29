@@ -25,6 +25,11 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
       '<a href="'+routeFor('edit')+'">Edit profile</a>';
     const form = (step,name,contents) => '<form method="post" action="'+routeFor(step,name)+'">'+contents+'</form>';
     const bounce = (route,path) => route.fulfill({contentType:'text/html',body:'<script>location.href='+JSON.stringify(path)+'</script>'});
+    const existingChoice = () => '<section><h1>New profile</h1><p>Create an Amazon profile for Prime Video or add an existing one below.</p>'+
+      '<a href="'+routeFor('restore-existing')+'">Aster</a>'+
+      '<a href="'+routeFor('manage')+'">Cancel</a><a href="'+routeFor('create-new')+'">Create profile</a></section>';
+    const profileType = () => '<section><h1>Choose a profile type</h1><label><input type="radio" checked>Adult profile</label>'+
+      '<a href="'+routeFor('new-with-previous-panels')+'">Continue</a></section>';
     await context.route('**/*',async route => {
       const request=route.request(),url=new URL(request.url());
       const step=url.searchParams.get('step'),name=url.searchParams.get('name')||'';
@@ -39,21 +44,20 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
       switch(step) {
         case 'manage': body=picker(); break;
         case 'existing-choice':
-          body='<main><h1>New profile</h1><p>Create an Amazon profile for Prime Video or add an existing one below.</p>'+
-            '<a href="'+routeFor('restore-existing')+'">Aster</a>'+
-            '<a href="'+routeFor('manage')+'">Cancel</a><a href="'+routeFor('create-new')+'">Create profile</a></main>';
+          body=existingChoice();
           break;
         case 'restore-existing':
           events.push(['restore']);
           return bounce(route,list);
         case 'create-new':
           events.push(['new-profile-choice']);
-          body='<main><h1>Choose a profile type</h1><label><input type="radio" checked>Adult profile</label>'+
-            '<a href="'+routeFor('new')+'">Continue</a></main>';
+          body=existingChoice()+profileType();
           break;
+        case 'new-with-previous-panels':
         case 'new':
         case 'selected':
-          body='<main><h1>New profile</h1>'+form('create','',
+          body=(step==='new-with-previous-panels' ? existingChoice()+profileType() : '')+
+            '<main><h1>New profile</h1>'+form('create','',
             '<a href="'+routeFor('avatars')+'"><img src="/'+(step==='selected'?'second':'first')+'.png" alt="Profile image"></a>'+
             '<input name="name" placeholder="Enter name"><button>Save changes</button>')+'</main>';
           break;
@@ -110,15 +114,21 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
     const names=['Aster','Kai','Mira Sun'];
     const pins=['01230','01231','01232'];
     const progress=[];
+    const stages=[];
     const run=async (action,pinValues)=>{
       await page.goto(origin+list);
       return runPrimeProfileBatch({context,page},{action,names,profilePins:names.map(()=>''),email:'fixture@example.test'},
-        pinValues,{onProgress:index=>progress.push(index),report(){},onStatus:async()=>{}});
+        pinValues,{onProgress:index=>progress.push(index),report:stage=>stages.push(stage),onStatus:async()=>{}});
     };
 
     const created=await run('add',pins);
-    assert.deepEqual(created.results.map(row=>row.outcome),['verified','verified','verified']);
+    assert.deepEqual(created.results.map(({outcome,reason})=>[outcome,reason]),[
+      ['verified',''],['verified',''],['verified',''],
+    ]);
     assert.deepEqual(events.filter(([kind])=>kind === 'new-profile-choice' || kind === 'restore'),[['new-profile-choice']]);
+    assert.deepEqual(stages.slice(0,5),[
+      'profile_create_new_opening','profile_create_new_selected','profile_adult_type_confirmed','profile_new_form_ready','profile_avatar_opening',
+    ]);
     assert.deepEqual([...profiles].map(([name,p])=>[name,p.pin,p.lock]),names.map((name,i)=>[name,pins[i],true]));
 
     const rename = async (oldNames,newNames) => {
