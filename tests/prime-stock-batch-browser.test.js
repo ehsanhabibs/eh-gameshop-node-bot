@@ -21,7 +21,8 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
     const routeFor = (step,name='') => '/region/eu/profiles?step='+step+'&amp;name='+encodeURIComponent(name);
     const picker = () => "<h1>Who's watching?</h1>"+[...profiles].map(([name,p])=>
       '<article><span>'+escape(name)+'</span>'+(p.lock?'<span aria-label="Profile locked">🔒</span>':'')+'</article>').join('')+
-      (profiles.size<5?'<a href="'+routeFor('new')+'">Add new</a>':'')+'<a href="'+routeFor('edit')+'">Edit profile</a>';
+      (profiles.size<5?'<a href="'+routeFor(profiles.size === 0 ? 'existing-choice' : 'new')+'">Add new</a>':'')+
+      '<a href="'+routeFor('edit')+'">Edit profile</a>';
     const form = (step,name,contents) => '<form method="post" action="'+routeFor(step,name)+'">'+contents+'</form>';
     const bounce = (route,path) => route.fulfill({contentType:'text/html',body:'<script>location.href='+JSON.stringify(path)+'</script>'});
     await context.route('**/*',async route => {
@@ -37,6 +38,19 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
       let body;
       switch(step) {
         case 'manage': body=picker(); break;
+        case 'existing-choice':
+          body='<main><h1>New profile</h1><p>Create an Amazon profile for Prime Video or add an existing one below.</p>'+
+            '<a href="'+routeFor('restore-existing')+'">Aster</a>'+
+            '<a href="'+routeFor('manage')+'">Cancel</a><a href="'+routeFor('create-new')+'">Create profile</a></main>';
+          break;
+        case 'restore-existing':
+          events.push(['restore']);
+          return bounce(route,list);
+        case 'create-new':
+          events.push(['new-profile-choice']);
+          body='<main><h1>Choose a profile type</h1><label><input type="radio" checked>Adult profile</label>'+
+            '<a href="'+routeFor('new')+'">Continue</a></main>';
+          break;
         case 'new':
         case 'selected':
           body='<main><h1>New profile</h1>'+form('create','',
@@ -104,6 +118,7 @@ test('Prime keeps one browser session for multiple adds, PIN updates and removal
 
     const created=await run('add',pins);
     assert.deepEqual(created.results.map(row=>row.outcome),['verified','verified','verified']);
+    assert.deepEqual(events.filter(([kind])=>kind === 'new-profile-choice' || kind === 'restore'),[['new-profile-choice']]);
     assert.deepEqual([...profiles].map(([name,p])=>[name,p.pin,p.lock]),names.map((name,i)=>[name,pins[i],true]));
 
     const rename = async (oldNames,newNames) => {
