@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {createPrimeStockOperations} = require('../lib/prime-stock-operations');
+const {isAvailableProfile} = require('../lib/domain');
 
 test('Prime multi-profile rename and PIN run from Telegram and commit verified results together', async () => {
   const stock = {id:'STK-0040',email:'prime@example.test',password:'fixture-password',product:'Amazon Prime',
@@ -43,24 +44,29 @@ test('Prime multi-profile rename and PIN run from Telegram and commit verified r
   assert.match(messages.at(-1)[0],/ব্যবহার হচ্ছে/);
   await draft(ctx,'STK-0040 rename Main to New Main');
   assert.match(messages.at(-1)[0],/সুরক্ষিত/);
-  await draft(ctx,'STK-0040 rename\nNova to Mira\nKai Ren -> Rai');
+  data.orders = [{items:[{stockId:stock.id,profileName:'Nova',status:'Processing'}]}];
+  await draft(ctx,'STK-0040 rename Nova to Mira pin 02468');
+  assert.match(messages.at(-1)[0],/সুরক্ষিত/);
+  data.orders = [];
+  await draft(ctx,'STK-0040 rename Nova to Mira pin 02468\nKai Ren -> Rai');
   assert.match(messages.at(-1)[0],/Nova → Mira/);
   assert.equal(messages.at(-1).length,1);
   assert.equal((await bridge({action:'next'},false)).code,403);
   const rename = await claim();
   assert.deepEqual(rename.result.names,['Nova','Kai Ren']);
   assert.deepEqual(rename.result.newNames,['Mira','Rai']);
+  assert.deepEqual(rename.result.requestedPins,['02468','']);
   assert.deepEqual(stock.profiles.slice(0,2).map(p=>p.profile),['Nova','Kai Ren']);
   assert.deepEqual((await bridge({action:'next'})).body,{});
-  assert.deepEqual((await finish(rename.jobTicket,['',''])).body,{state:'done',reason:'',completed:2,total:2});
+  assert.deepEqual((await finish(rename.jobTicket,['02468',''])).body,{state:'done',reason:'',completed:2,total:2});
   assert.deepEqual(stock.profiles.slice(0,2).map(p=>[p.id,p.profile,p.pin]),[
-    ['p1','Mira','13579'],['p2','Rai','24680'],
+    ['p1','Mira','02468'],['p2','Rai','24680'],
   ]);
   assert.equal(saves,2);
   assert.equal(refreshed.length,1);
 
   await draft(ctx,'prime@example.test pin\nMira 01357\nRai 09753');
-  assert.equal(deleted,1);
+  assert.equal(deleted,2);
   assert.equal(messages.at(-1).length,1);
   const pin = await claim();
   assert.deepEqual(pin.result.requestedPins,['01357','09753']);
@@ -73,6 +79,18 @@ test('Prime multi-profile rename and PIN run from Telegram and commit verified r
   assert.equal(saves,4);
   assert.equal(refreshed.length,2);
 
+  await draft(ctx,'STK-0040 add New Profile pin 2468');
+  assert.match(messages.at(-1)[0],/৫ অঙ্কের PIN/);
+  assert.deepEqual((await bridge({action:'next'})).body,{});
+  await draft(ctx,'STK-0040 add\nWren pin 13570\nLeo pin 35790');
+  assert.equal(messages.at(-1).length,1);
+  const add = await claim();
+  assert.deepEqual(add.result.names,['Wren','Leo']);
+  assert.deepEqual(add.result.requestedPins,['13570','35790']);
+  assert.deepEqual((await finish(add.jobTicket,['13570','35790'])).body,{state:'done',reason:'',completed:2,total:2});
+  assert.deepEqual(stock.profiles.slice(-2).map(p=>[p.profile,p.pin]),[['Wren','13570'],['Leo','35790']]);
+  assert.doesNotMatch(JSON.stringify(data.primeProfileJobs),/02468|13570|35790/);
+
   await draft(ctx,'STK-0040 rename Rai to Kai');
   await commands.get('primestatus')({...ctx,message:{text:'/primestatus STK-0040'}});
   const callback = messages.at(-1)[1].reply_markup.inline_keyboard[0][0].callback_data;
@@ -80,18 +98,21 @@ test('Prime multi-profile rename and PIN run from Telegram and commit verified r
   await cancel({...ctx,answerCbQuery:async()=>{},match:callback.match(pattern)});
   assert.deepEqual((await bridge({action:'next'})).body,{});
 
-  await draft(ctx,'STK-0040 rename Rai to Kai');
+  await draft(ctx,'STK-0040 rename Rai to Kai pin 05862');
   const unconfirmed = await claim();
   assert.equal((await bridge({action:'finish',jobTicket:unconfirmed.jobTicket,
     outcome:'verified',mutationPossible:false,pin:''})).code,422);
   assert.deepEqual((await bridge({action:'finish',jobTicket:unconfirmed.jobTicket,
-    outcome:'review',mutationPossible:true,reason:'PRIME_PROFILE_RENAME_NOT_VERIFIED',pin:''})).body,
-  {state:'review',reason:'PRIME_PROFILE_RENAME_NOT_VERIFIED'});
-  assert.equal(stock.profiles.find(row=>row.id==='p2').profile,'Rai');
+    outcome:'review',mutationPossible:true,reason:'PRIME_PROFILE_LOCK_SAVE_NOT_VERIFIED',renameVerified:true,pin:''})).body,
+  {state:'review',reason:'PRIME_RENAME_PIN_PENDING'});
+  const partial=stock.profiles.find(row=>row.id==='p2');
+  assert.equal(partial.profile,'Kai');
+  assert.equal(partial.pin,'09753');
+  assert.ok(partial.reservedForItemId);
+  assert.equal(isAvailableProfile({...partial,reservedForItemId:null}),false);
 });
 
 test('Prime motherpin imports and activates the verified primary profile in one job', async () => {
-  const {isAvailableProfile} = require('../lib/domain');
   const stock = {id:'STK-0040',email:'prime@example.test',password:'fixture-password',product:'Amazon Prime',profiles:[]};
   const data = {}, replies = [];
   let worker, refreshed = 0, deliveryReady = 0, failSave = false;
