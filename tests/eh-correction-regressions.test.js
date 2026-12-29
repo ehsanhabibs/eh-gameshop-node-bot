@@ -139,7 +139,7 @@ test('YouTube request notifications expose direct Admin item actions and owner e
 
 test('Stock delivery demo uses the active delivery renderer and does not create orders; legacy YouTube demo has a separate command',()=>{
  const widget=fs.readFileSync(path.join(root,'lib','widget-demo.js'),'utf8');
- const command=index.split('\n').find(l=>l.startsWith("bot.command(['deliverydemo','stockdeliverydemo'],"));
+ const command=index.split('\n').find(l=>l.startsWith("bot.command('stockdeliverydemo',"));
  assert.ok(command);
  assert.ok(command.includes("['Crunchyroll','Prime']"));
  assert.ok(command.includes("['reseller','customer']"));
@@ -163,3 +163,5 @@ test('Customer Mini App can view completed delivery details after the same five-
  assert.match(portal,/ACCOUNT INFORMATION/);
  assert.match(portal,/Tap to view more details/);
 });
+
+ test('Delivery review is isolated, native copy retains text symbols, and details toggle only the sample',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf("bot.command('stockdeliverydemo',",start);assert.ok(start>=0&&end>start);const demo=index.slice(start,end);for(const token of ['icons.mail','icons.password','icons.profile','icons.pin','icons.hourglass','type="copy_text"','ACCOUNT INFORMATION','align="center"','delivery_review:','requireAdmin(ctx)','editMessageText'])assert.ok(demo.includes(token),token);assert.doesNotMatch(demo,/saveData|data\.orders|deliverFulfillment|mainDeliveryTemplate/);});
