@@ -231,6 +231,7 @@ async function notifyYoutubeResellerAdmins(parent,r){
 }
 
 const unpaidCheckout=require("./lib/unpaid-checkout-expiry");
+require('./lib/order-recovery').register({bot,isAdmin,getData:()=>mongoCollection?data:null});
 bot.use(require('./lib/eh-admin-assistant').createAssistant({getStocks:()=>data.stocks,getData:()=>mongoCollection?data:null,isAdmin,hasFlow:ctx=>stockFlows.has(ctx.from.id)||directFlows.has(String(ctx.from.id))}));
 const customerRichCheckout=require("./lib/customer-rich-checkout");
 bot.__ehCustomerRichHome=customerRichCheckout.register(bot,{data,isAdmin,getCatalog:()=>portalCatalog(),createOrder:(u,body)=>createCustomerCheckout(u,body,{native:true}),createFreeFireOrder:createNativeFreeFireCheckout,submitFreeFireUid:submitNativeFreeFireUid,submitPayment:submitCustomerCheckoutPayment}).sendHome;
