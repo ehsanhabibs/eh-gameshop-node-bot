@@ -41,6 +41,8 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  const profileGate = name => text(exactName('Enter '+name+' Profile PIN'));
  const chooser=()=>text('Choose a profile type');
  const newProfile=()=>text('New profile');
+ const newProfileName=()=>visible(page.getByPlaceholder('Enter name',{exact:true}));
+ const existingProfileChoice=()=>text(/^Create an Amazon profile for Prime Video or add an existing one below\.?$/i);
  const picker=()=>text("Who's watching?");
  const manage=()=>text('Manage profiles');
  const checkName=async name=>await profileLabel(name).count();
@@ -85,7 +87,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
    await guard();
    await choices.nth(pool[randomInt(pool.length)].index).click({timeout:5000});
    await heading.waitFor({state:'hidden',timeout:10000});
-   await newProfile().waitFor({timeout:10000});
+   await newProfileName().waitFor({timeout:10000});
    const selected=await imageKey(opener);
    if(!selected||selected===original)throw Error('PRIME_AVATAR_NOT_VERIFIED');
    await report(`profile_avatar_selected ${preferred.length?'preferred':'random'} ${Date.now()-started}ms`);
@@ -778,7 +780,7 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
  async function openNewProfile(name, resetReadback) {
    const authorize = () => authorizePinGate(undefined,{creation:true,resetReadback});
    if (await authorize() === accountPinReset) return accountPinReset;
-   if(await picker().count()&&!await chooser().count()){
+   if(await picker().count()&&!await chooser().count()&&!await newProfile().count()){
     if(await checkName(name))throw Error('PRIME_NAME_ALREADY_EXISTS');
     if(await role('Add new').or(role('Add new','link')).or(text('Add new')).count()){
      await (await control('Add new')).click();
@@ -794,7 +796,40 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
     await guard();await (await control('Add new')).click();
     await awaitAny([gate(),chooser(),newProfile()]);
    }
-   return authorize();
+   const choice = existingProfileChoice();
+   const profileType = chooser();
+   const input = newProfileName();
+   const stage = gate().or(choice).or(profileType).or(input);
+   for (let step = 0; step < 5; step++) {
+     await stage.first().waitFor({timeout:15000}).catch(() => {
+       throw Error('PRIME_NEW_PROFILE_SCREEN_NOT_VERIFIED');
+     });
+     if (await gate().count()) {
+       if (await authorize() === accountPinReset) return accountPinReset;
+     } else if (await choice.count()) {
+       if (await choice.count() !== 1 || await newProfile().count() !== 1) {
+         throw Error('PRIME_NEW_PROFILE_SCREEN_NOT_VERIFIED');
+       }
+       await guard();
+       const screen = choice.locator('xpath=ancestor::*[.//*[normalize-space(text())="Create profile"]][1]');
+       await (await control('Create profile',screen)).click({timeout:8000});
+       await choice.waitFor({state:'hidden',timeout:10000});
+       await report('profile_create_new_selected');
+     } else if (await profileType.count()) {
+       await guard();
+       const adult = role(/^Adult\b/i,'radio');
+       if (await adult.count() !== 1) throw Error('PRIME_PROFILE_TYPE_NOT_VERIFIED');
+       if (!await adult.isChecked()) throw Error('PRIME_ADULT_PROFILE_NOT_SELECTED');
+       await (await control('Continue')).click();
+       await profileType.waitFor({state:'hidden',timeout:10000});
+     } else {
+       if (await newProfile().count() !== 1 || await input.count() !== 1) {
+         throw Error('PRIME_NEW_PROFILE_SCREEN_NOT_VERIFIED');
+       }
+       return false;
+     }
+   }
+   throw Error('PRIME_NEW_PROFILE_SCREEN_NOT_VERIFIED');
  }
 
  async function createNamedProfile({name,approved=false,avatar=false,pin='',resumePin=false}={}){
@@ -820,19 +855,9 @@ function controller(page,{verifyAccount,report=async()=>{},onPinFormHelp, accoun
      await guard();
      await openNewProfile(name,null);
    }
-   await awaitAny([chooser(),newProfile()]);
-   if(await chooser().count()){
-    await guard();
-    const adult=role(/^Adult\b/i,'radio');
-    if(await adult.count()!==1)return {outcome:'review',reason:'PRIME_PROFILE_TYPE_NOT_VERIFIED'};
-    if(!await adult.isChecked())return {outcome:'review',reason:'PRIME_ADULT_PROFILE_NOT_SELECTED'};
-    await (await control('Continue')).click();
-    await newProfile().first().waitFor({state:'visible',timeout:15000});
-   }
-   if(await newProfile().count()!==1)return {outcome:'review',reason:'PRIME_NEW_PROFILE_SCREEN_NOT_VERIFIED'};
    await guard();
    if(avatar)await pickAvatar();
-   const input=visible(page.getByPlaceholder('Enter name',{exact:true}));
+   const input=newProfileName();
    if(await input.count()!==1)return {outcome:'review',reason:'PRIME_NAME_FIELD_NOT_VERIFIED'};
    await input.fill(name);
    if(normalize(await input.inputValue())!==normalize(name))throw Error('PRIME_NAME_INPUT_MISMATCH');
