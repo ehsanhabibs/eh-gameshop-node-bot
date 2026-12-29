@@ -959,8 +959,8 @@ function deliveryReviewCard(expanded=false,product='prime'){
  const title=(preset==='neutral'?store.storeLabel(name):store.selectedSerifLabel(name,preset)).replace(/[\u2060\u2007\u2009\u200a]/g,'').trim();
  const fields=[[icons.mail,'Email','sample@example.com'],[icons.password,'Password','SamplePass123'],[icons.profile,'Profile','Profile 1'],[icons.pin,'PIN','1234'],[icons.hourglass,'Expiry Date','29 Jan 2027']];
  const order=product==='crunchy'?'CR-DEMO-0010':'PR-DEMO-0010',amount=product==='crunchy'?'৳250':'৳80';
- const copyText=[name+' — 1 Month','',...fields.map(([symbol,label,value])=>symbol+' '+label+': '+value)].join('\n');
  const labels=['ᴇᴍᴀɪʟ','ᴘᴀꜱꜱᴡᴏʀᴅ','ᴘʀᴏꜰɪʟᴇ','ᴘɪɴ','Expiry Date'];
+ const copyText=[title+' — 1 Month','',...fields.map(([symbol,label,value],i)=>symbol+'  '+labels[i]+': '+value)].join('\n');
  return '<table compact><tr><td align="center"><b>EH Gameshop</b><br/><i>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</i></td></tr></table><table compact><tr><td align="center"><b>'+esc(title)+'</b> · 1 Month</td></tr></table><table bordered compact><tr><td><b>ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ</b></td><td align="right"><tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy</tg-button></td></tr></table><table bordered compact>'+fields.map(([symbol,label,value],i)=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left" valign="middle"><b>'+labels[i]+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table><table compact><tr><td><small>ᴏʀᴅᴇʀ ɴᴜᴍʙᴇʀ</small><br/><b>'+order+'</b></td><td align="right" valign="middle"><b>'+amount+'</b></td></tr></table><tg-button-row align="left"><tg-button type="callback_data" style="link" data="delivery_review:'+product+':'+(expanded?'hide':'view')+'">'+(expanded?'▴ ʜɪᴅᴇ ᴅᴇᴛᴀɪʟꜱ':'▾ ᴍᴏʀᴇ ᴅᴇᴛᴀɪʟꜱ')+'</tg-button></tg-button-row>'+(expanded?'<table compact><tr><td>ᴏʀᴅᴇʀ ꜱᴛᴀᴛᴜꜱ</td><td align="right">√ Completed</td></tr><tr><td>ᴅᴇʟɪᴠᴇʀᴇᴅ ʙʏ</td><td align="right">EH Gameshop</td></tr></table>':'')+'<p><i>Sample only</i></p>';
 }
 // Review gallery only: no business data is written and no credentials are read.
@@ -969,28 +969,43 @@ function deliveryGalleryCard(product,variant){
  const {SYMBOLS:icons}=require('./lib/telegram-text-symbols'),store=require('./lib/reseller-store-ui');
  const name=product==='crunchy'?'Crunchyroll':'Prime Video',title=store.serifStoreLabel(name,'title');
  const fields=[[icons.mail,'ᴇᴍᴀɪʟ','sample@example.com'],[icons.password,'ᴘᴀꜱꜱᴡᴏʀᴅ','SamplePass123'],[icons.profile,'ᴘʀᴏꜰɪʟᴇ','Profile 1'],[icons.pin,'ᴘɪɴ','1234'],[icons.hourglass,'Expiry Date','29 Jan 2027']];
- const copyText=['EH Gameshop','“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”','',title+' — 1 Month','',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\n');
+ const copyText=[title+' — 1 Month','',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\n');
  const brand='<table compact><tr><td align="center"><b>EH Gameshop</b><br/><i>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</i></td></tr></table>';
  const heading='<table compact><tr><td align="center"><b>'+esc(title)+'</b> · 1 Month</td></tr></table>';
  const header='<table'+(variant==='border'?' bordered':'')+' compact><tr><td><b>ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ</b></td><td align="right"><tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy</tg-button></td></tr></table>';
- const rows='<table compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
- // Native bordered table has cell rules; a single outer cell avoids row rules.
- const body=variant==='border'?'<table bordered compact><tr><td>'+rows+'</td></tr></table>':rows;
+ const rows='<table'+(variant==='border'?' bordered':'')+' compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
+ // Native bordered tables render cell rules. Do not nest tables.
+ const body=rows;
  const order=product==='crunchy'?'CR-4826':'PR-4827',amount=product==='crunchy'?'৳250':'৳80';
  return brand+heading+header+body+'<table compact><tr><td>📦 <b>'+order+'</b></td><td align="right"><b>'+amount+'</b></td></tr></table><table compact><tr><td align="center"><sup>ᴘᴏᴡᴇʀᴇᴅ ʙʏ <b>EH Gameshop</b></sup></td></tr></table>';
 }
 async function runDeliveryGallery(ctx,product,variant){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
- const steps=['Order confirmed','Checking available account','Preparing account details','Delivery completed'];
- const progress=n=>'<h3>⛟ '+(product==='crunchy'?'Crunchyroll':'Prime Video')+'</h3><p><i>Preview · simulated delivery</i></p><p><code>'+('▰'.repeat(n+1)+'▱'.repeat(3-n))+'</code> '+(n+1)*25+'%</p>'+steps.slice(0,n+1).map((step,i)=>'<p>'+(i<n||n===3?'✓ ':'⧖ ')+step+'</p>').join('');
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const final=variant==='original'?deliveryReviewCard(false,product):deliveryGalleryCard(product,variant);
- const first=await api('sendRichMessage',{rich_message:{html:progress(0)}});
+ // Same native thinking block as the payment preview; no simulated percentages.
+ if(variant==='plain'){
+  const draft_id=require('node:crypto').randomInt(1,2147483647);
+  try{
+   const result=await api('sendRichMessageDraft',{draft_id,rich_message:{blocks:[{type:'thinking',text:'⛟ Preparing account delivery…'}]}});
+   if(result!==true)throw Error('Native draft unavailable');
+   await wait(1600);
+   return await api('sendRichMessage',{rich_message:{html:final}});
+  }catch(e){
+   // Use one ordinary loading card if the client rejects native drafts.
+   // Do not retry the final send if a draft was accepted.
+   if(e.message!=='Native draft unavailable'&&!/draft|thinking|method|unsupported/i.test(e.message||''))throw e;
+  }
+ }
+ if(variant==='border'){
+  // Native celebration effect is optional and client-dependent.
+  return api('sendRichMessage',{rich_message:{html:final},message_effect_id:'5046509860389126442'});
+ }
+ const frame=glyph=>'<p>'+glyph+' ⛟ Preparing account delivery…</p>';
+ const first=await api('sendRichMessage',{rich_message:{html:frame('◜')}});
  if(!Number.isInteger(first?.message_id))return;
  const edit=html=>api('editMessageText',{message_id:first.message_id,rich_message:{html}});
- for(let n=1;n<4;n++){await new Promise(resolve=>setTimeout(resolve,1100));try{await edit(progress(n));}catch{break;}}
- if(variant==='border'){
-  try{const sent=await api('sendRichMessage',{rich_message:{html:final},message_effect_id:'5046509860389126442'});if(Number.isInteger(sent?.message_id)&&sent.message_id!==first.message_id){try{await api('deleteMessage',{message_id:first.message_id});}catch{}return;}}catch{}
- }
+ for(const glyph of ['◝','◞','◟']){await wait(800);try{await edit(frame(glyph));}catch{break;}}
  await edit(final);
 }
 bot.command('deliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return ctx.reply('DELIVERY PREVIEW · Choose a design',{reply_markup:{inline_keyboard:[[{text:'Original',callback_data:'delivery_gallery:original'}],[{text:'Borderless',callback_data:'delivery_gallery:plain'},{text:'Border + celebration',callback_data:'delivery_gallery:border'}]]}});});
