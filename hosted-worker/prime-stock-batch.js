@@ -34,6 +34,7 @@ async function runPrimeProfileAction(page, credentials, target, {
 }) {
   let mutationPossible = false;
   let profileCreated = false;
+  let renameVerified = false;
   let crashed = false;
   const crash = () => { crashed = true; report('prime_tab_crashed'); };
   page.once('crash',crash);
@@ -54,18 +55,24 @@ async function runPrimeProfileAction(page, credentials, target, {
     if (action === 'import') result = await worker.inspectNamedProfile({name});
     else if (action === 'motherpin') result = await worker.preparePrimaryProfile({name});
     else if (action === 'add') result = await worker.createNamedProfile({name,pin,approved:true,avatar:true});
-    else if (action === 'rename') result = await worker.renameNamedProfile({name,newName});
+    else if (action === 'rename') {
+      result = await worker.renameNamedProfile({name,newName});
+      renameVerified = result.outcome === 'verified';
+      if (renameVerified && pin) result = await worker.updateNamedProfile({name:newName,pin,action:'pin'});
+    }
     else result = await worker.updateNamedProfile({name,pin,action:action === 'remove-live' ? 'remove' : action});
-    const savePin = result.outcome === 'verified' && (action === 'add' || action === 'pin');
+    const savePin = result.outcome === 'verified' && ['add','pin','rename'].includes(action);
     return { outcome:result.outcome, reason:result.reason || '', mutationPossible, profileCreated,
       ...(action === 'import' ? {access:result.access} : {}),
+      ...(renameVerified && result.outcome === 'review' ? {renameVerified:true} : {}),
       pin:action === 'import' || action === 'motherpin' ? result.pin : savePin ? pin : '' };
   } catch (error) {
     let reason = failureCode(error);
     if (crashed) reason = 'PRIME_CHROME_TAB_CRASHED';
     else if (page.isClosed()) reason = 'PRIME_CHROME_TAB_CLOSED';
     else if (reason === 'PRIME_STOCK_ACTION_UNCONFIRMED' && error?.name === 'TimeoutError') reason = 'PRIME_PROFILE_ACTION_TIMEOUT';
-    return { outcome:'review', reason, mutationPossible, profileCreated, pin:'' };
+    return { outcome:'review', reason, mutationPossible, profileCreated, pin:'',
+      ...(renameVerified ? {renameVerified:true} : {}) };
   } finally {
     page.off('crash',crash);
   }

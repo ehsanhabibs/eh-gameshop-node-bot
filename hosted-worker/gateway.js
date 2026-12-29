@@ -1084,8 +1084,10 @@ function startGateway({ chromeDir, chromeDebugPort, health, desktop = () => 'DES
       const prime = require('../scripts/prime-profile-name-worker');
       const batch = Array.isArray(info.names);
       if (fromQueue) {
+        const optionalPin = info.action === 'add' || info.action === 'rename';
         if (!Array.isArray(info.requestedPins) ||
-            !info.requestedPins.every(value => info.action === 'pin' ? prime.validPin(value) : value === '')) return 422;
+            !info.requestedPins.every(value => value === '' ? info.action !== 'pin' :
+              (optionalPin || info.action === 'pin') && prime.validPin(value))) return 422;
         if (batch) pins = info.requestedPins;
         else if (info.requestedPins.length === 1) [pin] = info.requestedPins;
         else return 422;
