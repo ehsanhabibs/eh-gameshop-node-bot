@@ -3,12 +3,6 @@ on:
   push:
     branches: [feature/sms-payment-hardening, feature/sms-reconcile-sandbox, feature/sms-durable-retry-ack, feature/unified-payment-reconcile]
   pull_request:
-    paths:
-      - 'lib/sms-activity.js'
-      - 'index.js'
-      - 'reseller-system.js'
-      - 'tests/**'
-      - '.github/workflows/sms-payment-tests.yml'
 permissions:
   contents: read
 jobs:
@@ -17,9 +11,38 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --ignore-scripts --no-package-lock
-      - run: npm run check
-      - run: npm test
+      - name: Classify change scope (default to full validation)
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          scope=full
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+            if files=$(git diff --no-renames --name-only "$BASE...$HEAD") && [[ -n "$files" ]]; then
+              scope=ui
+              while IFS= read -r file; do
+                case "$file" in
+                  lib/reseller-store-ui.js|tests/reseller-store-ui.test.js) ;;
+                  *) scope=full ;;
+                esac
+              done <<< "$files"
+            fi
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Validation scope: $scope"
+      - if: steps.scope.outputs.scope != 'ui'
+        run: npm install --ignore-scripts --no-package-lock
+      - if: steps.scope.outputs.scope != 'ui'
+        run: npm run check
+      - if: steps.scope.outputs.scope != 'ui'
+        run: npm test
+      - if: steps.scope.outputs.scope == 'ui'
+        name: Targeted store UI regression
+        run: node --check lib/reseller-store-ui.js && node --test tests/reseller-store-ui.test.js tests/telegram-text-symbols.test.js
