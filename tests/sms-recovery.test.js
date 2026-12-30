@@ -60,13 +60,13 @@ test('authenticated delayed Rocket settles exactly once despite failed commit, r
 });
 
 test('both targets use original receipt age, independent of upload time',async()=>{
-  for(const age of [10000,sms.DAY+1]){
+  for(const age of [10000,2*sms.DAY,sms.RECEIPT_WINDOW_MS,sms.RECEIPT_WINDOW_MS+1]){
     const {data,post}=fixture();
     data.orders.push({id:'O',paymentMethodAuto:true,paymentStatus:'Pending Verification',price:2150,
       paymentSubmittedAt:new Date(stamp+age).toISOString(),transactionId:'1234567890'});
     const res=await post(payload());
     assert.equal(res.body.stored,true);
-    assert.equal(res.body.action,age>sms.DAY?'manual_review':'auto_verified');
+    assert.equal(res.body.action,age>sms.RECEIPT_WINDOW_MS?'manual_review':'auto_verified');
   }
   const {data,post}=fixture();
   await post(payload());
