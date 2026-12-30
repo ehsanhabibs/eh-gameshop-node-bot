@@ -978,38 +978,42 @@ function deliveryGalleryCard(product,variant){
 async function runDeliveryGallery(ctx,product,variant){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- const final=variant==='original'?deliveryReviewCard(false,product):deliveryGalleryCard(product,variant);
- // Compare distinct loading animations on one visible message per design.
- // Keep the same text and duration so only motion differs.
- const frames={
-  original:['◜','◝','◞','◟'],
-  plain:['● ○ ○','○ ● ○','○ ○ ●','○ ● ○'],
-  border:['·','··','···','··']
- }[variant];
- if(!frames)throw Error('Unknown delivery preview');
- const frame=glyph=>'<p>'+glyph+' ⛟ Preparing account delivery…</p>';
- const first=await api('sendRichMessage',{rich_message:{html:frame(frames[0])}});
+ // All variants are sample-only. Use free Telegram native effects on the
+ // actual final message, not simulated success symbols or a delayed effect.
+ const modes={
+  original:{layout:'original',effect:'5046509860389126442',frames:['⌕ Finding available account…','⌕ Finding available account ··','⌕ Account found']},
+  plain:{layout:'plain',effect:'5107584321108051014',frames:['⌕ ● ○ ○  Finding free slot…','⌕ ○ ● ○  Finding free slot…','⌕ ○ ○ ●  Free slot found']},
+  border:{layout:'border',effect:'5159385139981059251',frames:['◜ ⌕ Checking account availability…','◝ ⌕ Checking account availability…','◞ ⌕ Account found']},
+  scan:{layout:'plain',effect:'5046509860389126442',frames:['⌕  ▪ ▫ ▫  Finding available account…','⌕  ▫ ▪ ▫  Finding available account…','⌕  ▫ ▫ ▪  Account found']},
+  match:{layout:'plain',effect:'5107584321108051014',frames:['⌕ Matching account…','⌕ Matching account ··','⌕ Preparing account details…']},
+  pulse:{layout:'plain',effect:'5104841245755180586',frames:['⌕  ◇  Finding free slot…','⌕  ◆  Finding free slot…','⌕  ◇  Free slot found']}
+ };
+ const mode=modes[variant];if(!mode)throw Error('Unknown delivery preview');
+ const final=mode.layout==='original'?deliveryReviewCard(false,product):deliveryGalleryCard(product,mode.layout);
+ const frame=line=>'<p>'+esc(line)+'</p>';
+ const started=Date.now();
+ const first=await api('sendRichMessage',{rich_message:{html:frame(mode.frames[0])}});
  if(!Number.isInteger(first?.message_id))throw Error('Loading message was not confirmed');
  const edit=html=>api('editMessageText',{message_id:first.message_id,rich_message:{html}});
- for(const glyph of frames.slice(1)){await wait(850);try{await edit(frame(glyph));}catch{}}
- await wait(850);
- // One loading message, then three distinct completion transitions.
- if(variant==='original'){
-  try{await edit('<p>✓ <b>Account delivered</b></p>');await wait(850);}catch{}
- }else if(variant==='plain'){
-  try{await edit('<p>◇ <b>Account delivered</b></p>');await wait(650);await edit('<p>✦ <b>Account delivered</b></p>');await wait(650);}catch{}
- }else if(variant==='border'){
-  try{
-   const sent=await api('sendRichMessage',{rich_message:{html:final},message_effect_id:'5046509860389126442'});
-   if(Number.isInteger(sent?.message_id)&&sent.message_id!==first.message_id){try{await api('deleteMessage',{message_id:first.message_id});}catch{}return;}
-  }catch{}
-  // Client/API fallback: show a visible success transition on the same card.
-  try{await edit('<p>🎉 <b>Account delivered</b></p>');await wait(850);}catch{}
+ for(const line of mode.frames.slice(1)){await wait(850);try{await edit(frame(line));}catch{}}
+ await wait(650);
+ // Apply each native effect as the card is sent, then immediately remove
+ // the single loading message. Never delay completion to play another text effect.
+ let sent;
+ try{sent=await api('sendRichMessage',{rich_message:{html:final},message_effect_id:mode.effect});}
+ catch(e){
+  console.warn('DELIVERY_DEMO_EFFECT_FALLBACK',variant,e?.response?.error_code||'unknown');
+  // Only retry as an edit for a definitive API rejection; ambiguous network
+  // failures must not produce duplicate final cards.
+  if(!Number.isInteger(e?.response?.error_code)||e.response.error_code!==400)throw e;
+  await edit(final);return;
  }
- await edit(final);
+ if(!Number.isInteger(sent?.message_id)||sent.message_id===first.message_id)throw Error('Final delivery preview was not confirmed');
+ console.info('DELIVERY_DEMO_TIMING',JSON.stringify({variant,loadingMs:Date.now()-started,effectAccepted:sent.effect_id===mode.effect||String(sent.effect_id||'')===mode.effect}));
+ try{await api('deleteMessage',{message_id:first.message_id});}catch{}
 }
-bot.command('deliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return ctx.reply('DELIVERY PREVIEW · Choose a design',{reply_markup:{inline_keyboard:[[{text:'Original',callback_data:'delivery_gallery:original'}],[{text:'Borderless',callback_data:'delivery_gallery:plain'},{text:'Border + celebration',callback_data:'delivery_gallery:border'}]]}});});
-bot.action(/^delivery_gallery:(original|plain|border)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;await ctx.answerCbQuery();const id=String(ctx.from.id);if(deliveryGalleryBusy.has(id))return;deliveryGalleryBusy.add(id);try{await runDeliveryGallery(ctx,ctx.match[1]==='plain'?'crunchy':'prime',ctx.match[1]);}finally{deliveryGalleryBusy.delete(id);}});
+bot.command('deliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return ctx.reply('DELIVERY PREVIEW · Choose a loading + delivery effect\nAll previews are simulated.',{reply_markup:{inline_keyboard:[[{text:'Original · Search + 🎉',callback_data:'delivery_gallery:original'}],[{text:'Borderless · Slot + 👍',callback_data:'delivery_gallery:plain'}],[{text:'Bordered · Spinner + ❤️',callback_data:'delivery_gallery:border'}],[{text:'Scan + 🎉',callback_data:'delivery_gallery:scan'},{text:'Match + 👍',callback_data:'delivery_gallery:match'}],[{text:'Pulse + 🔥',callback_data:'delivery_gallery:pulse'}]]}});});
+bot.action(/^delivery_gallery:(original|plain|border|scan|match|pulse)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;await ctx.answerCbQuery();const id=String(ctx.from.id);if(deliveryGalleryBusy.has(id))return;deliveryGalleryBusy.add(id);try{await runDeliveryGallery(ctx,ctx.match[1]==='plain'?'crunchy':'prime',ctx.match[1]);}finally{deliveryGalleryBusy.delete(id);}});
 bot.action(/^delivery_review:(?:(prime|crunchy):)?(view|hide)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;await ctx.answerCbQuery();return ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:ctx.callbackQuery.message.message_id,rich_message:{html:deliveryReviewCard(ctx.match[2]==='view',ctx.match[1]||'prime')}});});
 bot.command('stockdeliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;const at=new Date().toISOString(),expiry=isoPlusDays(dhakaToday(),30);for(const product of ['Crunchyroll','Prime'])for(const role of ['reseller','customer']){const template=selectedDeliveryTemplate(role),order={id:'DEMO-STOCK',product,price:250,status:'Completed',paymentStatus:role==='reseller'?'Due':'Verified',createdAt:at,acceptedAt:at,processingAt:at,completedAt:at},item={id:'DEMO-STOCK-01',product,packageName:'1 Month',price:250,status:'Completed',customerExpiry:expiry,deliveredAt:at},stock={product,email:'demo@example.com',password:'DemoPass123'},profile={profile:'Sample Profile',pin:'1234',customerExpiry:expiry};const rendered=renderPreview(template,deliveryTemplateValues(order,item,stock,profile));await ctx.reply('SAMPLE ONLY · '+role.toUpperCase()+' · '+product+' · '+template+' · no order created');await sendPreviewMessage(ctx.chat.id,rendered);}});
 bot.action(/^preview_due_action:(confirm|reject)$/,async ctx=>ctx.answerCbQuery('Admin preview only · no due or payment record was changed.',{show_alert:true}));
