@@ -961,7 +961,7 @@ function deliveryReviewCard(expanded=false,product='prime'){
 }
 // Review gallery only: no business data is written and no credentials are read.
 const deliveryGalleryBusy=new Set();
-function deliveryGalleryCard(product,variant){
+function deliveryGalleryCard(product){
  const {SYMBOLS:icons}=require('./lib/telegram-text-symbols'),store=require('./lib/reseller-store-ui');
  const name=product==='crunchy'?'Crunchyroll':'Prime Video',title=store.serifStoreLabel(name,'title');
  const fields=[[icons.mail,'ᴇᴍᴀɪʟ','sample@example.com'],[icons.password,'ᴘᴀꜱꜱᴡᴏʀᴅ','SamplePass123'],[icons.profile,'ᴘʀᴏꜰɪʟᴇ','Profile 1'],[icons.pin,'ᴘɪɴ','1234'],[icons.hourglass,'ᴇxᴘɪʀʏ ᴅᴀᴛᴇ','29 Jan 2027']];
@@ -970,53 +970,48 @@ function deliveryGalleryCard(product,variant){
  const heading='<table compact><tr><td align="center"><b>'+esc(title)+'</b> · 1 Month</td></tr></table>';
  const copyButton='<tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy</tg-button>';
  const accountHeading='<b>ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ</b>';
- const header='<table'+(variant==='border'?' bordered':'')+' compact><tr><td>'+accountHeading+'</td><td align="right">'+copyButton+'</td></tr></table>';
- const rows='<table bordered compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
- // One native bordered cell with inline content only: outer outline, no nested tables or inner grid.
- const outline='<table bordered compact><tr><td>'+fields.map(([symbol,label,value])=>esc(symbol)+'  <b>'+esc(label)+'</b>:  '+esc(value)).join('<br/>')+'</td></tr></table>';
- const body=header+(variant==='border'?rows:outline);
+ const header='<table compact><tr><td>'+accountHeading+'</td><td align="right">'+copyButton+'</td></tr></table>';
+ // Keep the aligned account fields from the middle Prime Video preview, without any table borders.
+ const rows='<table compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
+ const body=header+rows;
  const order=product==='crunchy'?'CR-4826':'PR-4827',amount=product==='crunchy'?'৳250':'৳80';
  return brand+heading+body+'<table compact><tr><td>📦 <b>'+order+'</b></td><td align="right"><b>'+amount+'</b></td></tr><tr><td colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop</small></td></tr></table>';
 }
 async function runDeliveryGallery(ctx,product,variant){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- // All variants are sample-only. Use free Telegram native effects on the
- // actual final message, not simulated success symbols or a delayed effect.
+ // Sample-only: send the same native celebration effect on the final card.
  const modes={
-  original:{layout:'original',effect:'5046509860389126442',frames:['⌕ Finding available account…','⌕ Finding available account ··','⌕ Account found']},
-  plain:{layout:'plain',effect:'5107584321108051014',frames:['⌕ ● ○ ○  Finding free slot…','⌕ ○ ● ○  Finding free slot…','⌕ ○ ○ ●  Free slot found']},
-  border:{layout:'border',effect:'5159385139981059251',frames:['◜ ⌕ Checking account availability…','◝ ⌕ Checking account availability…','◞ ⌕ Account found']},
-  scan:{layout:'plain',effect:'5046509860389126442',frames:['⌕  ▪ ▫ ▫  Finding available account…','⌕  ▫ ▪ ▫  Finding available account…','⌕  ▫ ▫ ▪  Account found']},
-  match:{layout:'plain',effect:'5107584321108051014',frames:['⌕ Matching account…','⌕ Matching account ··','⌕ Preparing account details…']},
-  pulse:{layout:'plain',effect:'5104841245755180586',frames:['⌕  ◇  Finding free slot…','⌕  ◆  Finding free slot…','⌕  ◇  Free slot found']}
+  spinner:['◜ ⌕ Checking account availability…','◝ ⌕ Checking account availability…','◞ ⌕ Checking account availability…','◟ ⌕ Account found'],
+  dots:['⌕ ● ○ ○  Finding free slot…','⌕ ○ ● ○  Finding free slot…','⌕ ○ ○ ●  Free slot found']
  };
- const mode=modes[variant];if(!mode)throw Error('Unknown delivery preview');
- const final=mode.layout==='original'?deliveryReviewCard(false,product):deliveryGalleryCard(product,mode.layout);
+ const frames=modes[variant];if(!Array.isArray(frames))throw Error('Unknown delivery preview');
+ const final=deliveryGalleryCard(product);
+ const effect='5046509860389126442'; // Telegram native celebration 🎉
  const frame=line=>'<p>'+esc(line)+'</p>';
  const started=Date.now();
- const first=await api('sendRichMessage',{rich_message:{html:frame(mode.frames[0])}});
+ const first=await api('sendRichMessage',{rich_message:{html:frame(frames[0])}});
  if(!Number.isInteger(first?.message_id))throw Error('Loading message was not confirmed');
  const edit=html=>api('editMessageText',{message_id:first.message_id,rich_message:{html}});
- for(const line of mode.frames.slice(1)){await wait(850);try{await edit(frame(line));}catch{}}
+ for(const line of frames.slice(1)){await wait(850);try{await edit(frame(line));}catch{}}
  await wait(650);
- // Apply each native effect as the card is sent, then immediately remove
- // the single loading message. Never delay completion to play another text effect.
+ // Send the native effect with the final card, then remove the loading message.
  let sent;
- try{sent=await api('sendRichMessage',{rich_message:{html:final},message_effect_id:mode.effect});}
+ try{sent=await api('sendRichMessage',{rich_message:{html:final},message_effect_id:effect});}
  catch(e){
   console.warn('DELIVERY_DEMO_EFFECT_FALLBACK',variant,e?.response?.error_code||'unknown');
   // Only retry as an edit for a definitive API rejection; ambiguous network
   // failures must not produce duplicate final cards.
   if(!Number.isInteger(e?.response?.error_code)||e.response.error_code!==400)throw e;
-  await edit(final);return;
+  await edit(final+'<p>🎉 <b>Account delivered</b></p>');return;
  }
  if(!Number.isInteger(sent?.message_id)||sent.message_id===first.message_id)throw Error('Final delivery preview was not confirmed');
- console.info('DELIVERY_DEMO_TIMING',JSON.stringify({variant,loadingMs:Date.now()-started,effectAccepted:sent.effect_id===mode.effect||String(sent.effect_id||'')===mode.effect}));
+ console.info('DELIVERY_DEMO_TIMING',JSON.stringify({variant,loadingMs:Date.now()-started,effectAccepted:String(sent.effect_id||'')===effect}));
  try{await api('deleteMessage',{message_id:first.message_id});}catch{}
 }
-bot.command('deliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return ctx.reply('DELIVERY PREVIEW · Choose a loading + delivery effect\nAll previews are simulated.',{reply_markup:{inline_keyboard:[[{text:'Original · Search + 🎉',callback_data:'delivery_gallery:original'}],[{text:'Outline · Slot + 👍',callback_data:'delivery_gallery:plain'}],[{text:'Bordered · Spinner + ❤️',callback_data:'delivery_gallery:border'}],[{text:'Scan + 🎉',callback_data:'delivery_gallery:scan'},{text:'Match + 👍',callback_data:'delivery_gallery:match'}],[{text:'Pulse + 🔥',callback_data:'delivery_gallery:pulse'}]]}});});
-bot.action(/^delivery_gallery:(original|plain|border|scan|match|pulse)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;await ctx.answerCbQuery();const id=String(ctx.from.id);if(deliveryGalleryBusy.has(id))return;deliveryGalleryBusy.add(id);try{await runDeliveryGallery(ctx,ctx.match[1]==='plain'?'crunchy':'prime',ctx.match[1]);}finally{deliveryGalleryBusy.delete(id);}});
+bot.command('deliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return ctx.reply('DELIVERY PREVIEW · Choose a loading animation\nAll previews are simulated.',{reply_markup:{inline_keyboard:[[{text:'Spinner',callback_data:'delivery_gallery:spinner'},{text:'Search Dots',callback_data:'delivery_gallery:dots'}]]}});});
+bot.action(/^delivery_gallery:(spinner|dots)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;await ctx.answerCbQuery();const id=String(ctx.from.id);if(deliveryGalleryBusy.has(id))return;deliveryGalleryBusy.add(id);try{await runDeliveryGallery(ctx,'prime',ctx.match[1]);}finally{deliveryGalleryBusy.delete(id);}});
+bot.action(/^delivery_gallery:(original|plain|border|scan|match|pulse)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return ctx.answerCbQuery('Preview updated. Send /deliverydemo again.',{show_alert:true});});
 bot.action(/^delivery_review:(?:(prime|crunchy):)?(view|hide)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;await ctx.answerCbQuery();return ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:ctx.callbackQuery.message.message_id,rich_message:{html:deliveryReviewCard(ctx.match[2]==='view',ctx.match[1]||'prime')}});});
 bot.command('stockdeliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;const at=new Date().toISOString(),expiry=isoPlusDays(dhakaToday(),30);for(const product of ['Crunchyroll','Prime'])for(const role of ['reseller','customer']){const template=selectedDeliveryTemplate(role),order={id:'DEMO-STOCK',product,price:250,status:'Completed',paymentStatus:role==='reseller'?'Due':'Verified',createdAt:at,acceptedAt:at,processingAt:at,completedAt:at},item={id:'DEMO-STOCK-01',product,packageName:'1 Month',price:250,status:'Completed',customerExpiry:expiry,deliveredAt:at},stock={product,email:'demo@example.com',password:'DemoPass123'},profile={profile:'Sample Profile',pin:'1234',customerExpiry:expiry};const rendered=renderPreview(template,deliveryTemplateValues(order,item,stock,profile));await ctx.reply('SAMPLE ONLY · '+role.toUpperCase()+' · '+product+' · '+template+' · no order created');await sendPreviewMessage(ctx.chat.id,rendered);}});
 bot.action(/^preview_due_action:(confirm|reject)$/,async ctx=>ctx.answerCbQuery('Admin preview only · no due or payment record was changed.',{show_alert:true}));
