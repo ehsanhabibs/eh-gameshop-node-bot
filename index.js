@@ -349,7 +349,7 @@ async function sendPreviewMessage(chatId,rendered){
 }
 function orderStatusHtml(order){
  const items=(order.items||[]).map(i=>`<tr><td>${esc(i.product||order.product||'Item')}</td><td>${esc(i.packageName||'—')}</td><td><b>${esc(i.status||order.status||'Pending')}</b></td></tr>`).join('');
- return `<h2>🧾 EH GAMESHOP · ORDER UPDATE</h2><table bordered compact><tr><th>ORDER ID</th><td><code>${esc(order.id)}</code></td></tr><tr><th>PRODUCT</th><td>${esc(order.product||order.packageName||'Order')}</td></tr><tr><th>ORDER STATUS</th><td><b>${esc(order.status||'Pending')}</b></td></tr><tr><th>PAYMENT STATUS</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr></table>${items?`<h3>ORDER ITEMS</h3><table bordered compact><tr><th>PRODUCT</th><th>PACKAGE</th><th>STATUS</th></tr>${items}</table>`:''}<p>EH Gameshop · Your order status is kept up to date in this message.</p>${unpaidCheckout.lateClaimable(order)?'<p>Payment time expired. Do not pay again. If you already paid, submit your original Transaction ID for verification.</p><tg-button-row><tg-button type="callback_data" data="cc:late:'+esc(order.id)+'">ALREADY PAID?</tg-button></tg-button-row>':''}${topup.awaitingUid(order)?'<p>Payment verified. Submit your Player UID.</p><tg-button-row><tg-button type="callback_data" style="primary" data="cc:ffuid:'+esc(order.id)+'">SUBMIT PLAYER UID</tg-button></tg-button-row>':''}`;
+ return `<h2>🧾 EH GAMESHOP · ORDER UPDATE</h2><table bordered compact><tr><th>ORDER ID</th><td><code>${esc(order.id)}</code></td></tr><tr><th>PRODUCT</th><td>${esc(order.product||order.packageName||'Order')}</td></tr><tr><th>ORDER STATUS</th><td><b>${esc(order.status||'Pending')}</b></td></tr><tr><th>PAYMENT STATUS</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr></table>${order.customerCredit?'<p>Previous credit: ৳'+(order.customerCredit.appliedMinor/100).toFixed(2)+' · New payment: ৳'+customerCredit.payable(order).toFixed(2)+'</p>':''}${order.customerCreditIssued?'<p>Verified payment credited: ৳'+(order.customerCreditIssued.minor/100).toFixed(2)+'</p>':''}${items?`<h3>ORDER ITEMS</h3><table bordered compact><tr><th>PRODUCT</th><th>PACKAGE</th><th>STATUS</th></tr>${items}</table>`:''}<p>EH Gameshop · Your order status is kept up to date in this message.</p>${unpaidCheckout.lateClaimable(order)?'<p>Payment time expired. Do not pay again. If you already paid, submit your original Transaction ID for verification.</p><tg-button-row><tg-button type="callback_data" data="cc:late:'+esc(order.id)+'">ALREADY PAID?</tg-button></tg-button-row>':''}${topup.awaitingUid(order)?'<p>Payment verified. Submit your Player UID.</p><tg-button-row><tg-button type="callback_data" style="primary" data="cc:ffuid:'+esc(order.id)+'">SUBMIT PLAYER UID</tg-button></tg-button-row>':''}`;
 }
 function dueReviewHtml(request){
  const actions=duePayment.awaitingAuto(request)?'':request.status==='Pending'?`<tg-button-row>${request.transactionOnly?'':'<tg-button type="callback_data" style="success" data="duepay:confirm:'+esc(request.id)+'">CONFIRM PAYMENT</tg-button>'}<tg-button type="callback_data" style="danger" data="duepay:reject:${esc(request.id)}">REJECT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${request.status==='Confirmed'?'success':'danger'}">${esc(request.status)}</tg-button></tg-button-row>`;
@@ -1785,21 +1785,22 @@ async function persistCustomerCreditCheckout(order,expected){
  return q;
 }
 const creditAdminQuotes=new Map();
-bot.command('customercredit',async ctx=>{
+async function openCustomerCreditReview(ctx,action,oid){
  if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
- const args=String(ctx.message?.text||'').trim().split(/\s+/),action=args[1]==='release'?'release':'issue',oid=args[action==='release'?2:1];
  if(!oid)return ctx.reply('Usage: /customercredit ORDER_ID\nFor an expired unpaid credit reservation: /customercredit release ORDER_ID');
  const order=(data.orders||[]).find(o=>o.id===oid);if(!order)return ctx.reply('Order not found.');
  try{if(action==='issue'){const reason=customerCredit.sourceError(data,order);if(reason)throw Error(reason);}else if(!order.customerCredit||order.customerCreditReleasedAt||order.paymentStatus!=='Expired')throw Error('No expired credit reservation to release.');}catch(e){return ctx.reply(e.message);}
  const token=require('node:crypto').randomBytes(8).toString('hex');
- creditAdminQuotes.set(String(ctx.from.id),{token,action,oid,price:order.price,expires:Date.now()+300000});
+ creditAdminQuotes.set(String(ctx.from.id),{token,action,oid,price:order.price,transactionId:order.transactionId,customerId:order.customerId,expires:Date.now()+300000});
  return ctx.reply((action==='issue'?'CANCEL & CREDIT VERIFIED PAYMENT':'RELEASE EXPIRED CREDIT RESERVATION')+'\nOrder: '+oid+'\nCustomer: '+String(order.customerName||order.customerId)+'\n'+(action==='issue'?'Credit: ৳'+Number(order.price).toFixed(2)+'\nConfirm no product was delivered and no refund was paid.':'Confirm no new cash was received for this expired order. The old payment instruction will no longer be valid.')+'\nOriginal financial history is retained.',{reply_markup:{inline_keyboard:[[{text:'CONFIRM',callback_data:'ccredit:confirm:'+token}]]}});
-});
+}
+bot.command('customercredit',async ctx=>{const args=String(ctx.message?.text||'').trim().split(/\s+/),action=args[1]==='release'?'release':'issue';return openCustomerCreditReview(ctx,action,args[action==='release'?2:1]);});
+bot.action(/^ccredit:open:([A-Za-z0-9-]{1,45})$/,async ctx=>{await ctx.answerCbQuery();return openCustomerCreditReview(ctx,'issue',ctx.match[1]);});
 bot.action(/^ccredit:confirm:([a-f0-9]{16})$/,async ctx=>{
  await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
  const key=String(ctx.from.id),q=creditAdminQuotes.get(key);if(!q||q.token!==ctx.match[1]||q.expires<Date.now())return ctx.reply('Confirmation expired. Reopen /customercredit.');
  creditAdminQuotes.delete(key);
- const o=(data.orders||[]).find(x=>x.id===q.oid);if(!o||o.price!==q.price||customerCredit.isPending(o))return ctx.reply('Order changed or saving. Review again.');
+ const o=(data.orders||[]).find(x=>x.id===q.oid);if(!o||o.price!==q.price||o.transactionId!==q.transactionId||o.customerId!==q.customerId||customerCredit.isPending(o))return ctx.reply('Order changed or saving. Review again.');
  try{
   if(q.action==='issue')customerCredit.issue(data,o,key);else customerCredit.release(data,o,key);
   customerCredit.markPending(o);
@@ -1870,6 +1871,7 @@ bot.action(/^pay(verify|reject):([A-Za-z0-9-]+)$/,(async ctx=>{await ctx.answerC
 const topupCompletionLocks=new Set();
 async function completeTopup(order){
  if(!order||order.orderType!=='Free Fire Top-up')throw Error('Free Fire order not found');
+ if(customerCredit.isPending(order)||!customerCredit.valid(data,order))throw Error('Credit allocation needs Admin review.');
  if(order.paymentStatus!=='Verified'&&!(order.resellerId&&order.paymentStatus==='Due'&&(data.ledger||[]).some(l=>l.orderId===order.id&&String(l.resellerId)===String(order.resellerId)&&l.type==='SALE_DUE')))throw Error('Verify payment or approved reseller credit first.');
  if(['Rejected','Cancelled','Canceled','Refunded'].includes(order.status))throw Error('Order is closed.');
  if(order.uidAfterPayment&&(!topup.validUid(order.uid)||order.items?.[0]?.uid!==order.uid))throw Error('Customer must submit Player UID after verified payment.');
