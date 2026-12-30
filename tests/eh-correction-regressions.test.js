@@ -168,7 +168,7 @@ test('Customer Mini App can view completed delivery details after the same five-
 
 test('Original delivery review preserves upright tagline and two-column fields; gallery uses regular tagline and compact footer',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf('// Review gallery only',start),original=index.slice(start,end);assert.ok(start>=0&&end>start);assert.ok(original.includes('<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(original.includes("esc(symbol+' '+label)"));assert.ok(original.includes('TAP TO VIEW'));const gallery=index.slice(end,index.indexOf('async function runDeliveryGallery(',end));assert.ok(gallery.includes('𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(gallery.includes('colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ'));assert.ok(!gallery.includes('<sup>'));assert.ok(!gallery.includes('<u>'));});
 
-test('Delivery gallery renders one aligned borderless card with the same branding, copy action and footer',()=>{
+test('Delivery gallery restores only the aligned account grid and retains the same branding, copy action and footer',()=>{
  const start=index.indexOf('function deliveryGalleryCard('),end=index.indexOf('async function runDeliveryGallery(',start);
  assert.ok(start>=0&&end>start);
  const source=index.slice(start,end);
@@ -176,16 +176,16 @@ test('Delivery gallery renders one aligned borderless card with the same brandin
  const html=render('prime');
  assert.match(source,/const copyText=\[title\+/);
  assert.doesNotMatch(source,/const copyText=\['EH Gameshop'/);
- assert.doesNotMatch(html,/<table[^>]*\bbordered\b/);
- const tables=[...html.matchAll(/<table compact>(.*?)<\/table>/gs)];
+ const tables=[...html.matchAll(/<table( bordered)? compact>(.*?)<\/table>/gs)];
  assert.equal(tables.length,5);
- assert.ok(tables.every(t=>!t[1].includes('<table')));
- assert.match(tables[2][1],/type="copy_text"/);
- assert.match(tables[2][1],/ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ/);
- const rows=[...tables[3][1].matchAll(/<tr>(.*?)<\/tr>/gs)];
+ assert.deepEqual(tables.map(t=>Boolean(t[1])),[false,false,false,true,false]);
+ assert.ok(tables.every(t=>!t[2].includes('<table')));
+ assert.match(tables[2][2],/type="copy_text"/);
+ assert.match(tables[2][2],/ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ/);
+ const rows=[...tables[3][2].matchAll(/<tr>(.*?)<\/tr>/gs)];
  assert.equal(rows.length,5);
  assert.ok(rows.every(r=>(r[1].match(/<td(?:\s|>)/g)||[]).length===3));
- assert.match(tables[3][1],/ᴇxᴘɪʀʏ ᴅᴀᴛᴇ/);
+ assert.match(tables[3][2],/ᴇxᴘɪʀʏ ᴅᴀᴛᴇ/);
  assert.match(html,/<td colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop<\/small>/);
 });
 
@@ -224,7 +224,7 @@ test('Spinner and Search Dots animate one loading message then send the same car
  assert.equal(failed.filter(c=>c.method==='sendRichMessage').length,2);
 });
 
-test('Delivery demo menu exposes exactly two admin-only preview buttons; old gallery menu is retired',async()=>{
+test('Delivery demo menu exposes exactly three admin-only preview buttons; old gallery menu is retired',async()=>{
  const start=index.indexOf("bot.command('deliverydemo',"),end=index.indexOf('bot.action(/^delivery_review:',start);
  assert.ok(start>=0&&end>start);
  let command;
@@ -234,16 +234,43 @@ test('Delivery demo menu exposes exactly two admin-only preview buttons; old gal
  let reply;
  const ctx={chat:{type:'private'},admin:true,from:{id:1},reply:async (text,opts)=>{reply=opts;},answerCbQuery:async()=>{}};
  await command(ctx);
- assert.deepEqual(reply.reply_markup.inline_keyboard.flat().map(b=>b.callback_data),['delivery_gallery:spinner','delivery_gallery:dots']);
+ assert.deepEqual(reply.reply_markup.inline_keyboard.flat().map(b=>b.callback_data),['delivery_gallery:spinner','delivery_gallery:dots','delivery_gallery:native']);
  await command({...ctx,admin:false,reply:()=>assert.fail('nonadmin reply')});
- for(const key of ['spinner','dots']){
+ for(const key of ['spinner','dots','native']){
   const data='delivery_gallery:'+key,action=actions.find(a=>a.pattern.test(data));
   await action.fn({...ctx,match:data.match(action.pattern)});
  }
- assert.deepEqual(calls,[['prime','spinner'],['prime','dots']]);
+ assert.deepEqual(calls,[['prime','spinner'],['prime','dots'],['prime','native']]);
  assert.equal(busy.size,0);
  const old='delivery_gallery:plain',stale=actions.find(a=>a.pattern.test(old));
  let alert;await stale.fn({...ctx,match:old.match(stale.pattern),answerCbQuery:async text=>{alert=text;}});
  assert.match(alert,/\/deliverydemo/);
- assert.equal(calls.length,2);
+ assert.equal(calls.length,3);
+});
+
+test('Native delivery loader uses the payment demo thinking-draft method and a shared draft ID, with the same final celebration',async()=>{
+ const start=index.indexOf('async function runDeliveryGallery('),end=index.indexOf("bot.command('deliverydemo',",start);
+ assert.ok(start>=0&&end>start);
+ const card='<p>Same card</p>',labels=['⌕ Searching available account…','≋ Matching account…','✓ Preparing account delivery…'];
+ const setup=()=>{const waits=[];const run=new Function('deliveryGalleryCard','setTimeout','esc','console','require',index.slice(start,end)+';return runDeliveryGallery;')(()=>card,(resolve,ms)=>{waits.push(ms);resolve();},String,{info(){},warn(){}},name=>{assert.equal(name,'node:crypto');return {randomInt(min,max){assert.equal(min,1);assert.equal(max,2147483647);return 456789;}};});return {run,waits};};
+ const invoke=async (run,api)=>{const calls=[];await run({chat:{id:1},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});return api(method,payload,calls);}}},'prime','native');return calls;};
+ let {run,waits}=setup();
+ const accepted=await invoke(run,(method,payload)=>method==='sendRichMessageDraft'?true:{message_id:10,effect_id:payload.message_effect_id});
+ assert.deepEqual(accepted.map(c=>c.method),['sendRichMessageDraft','sendRichMessageDraft','sendRichMessageDraft','sendRichMessage']);
+ assert.deepEqual(accepted.slice(0,3).map(c=>c.payload),labels.map(text=>({chat_id:1,draft_id:456789,rich_message:{blocks:[{type:'thinking',text}]}})));
+ assert.deepEqual(waits,[1000,1000,1000]);
+ assert.equal(accepted.at(-1).payload.rich_message.html,card);
+ assert.equal(accepted.at(-1).payload.message_effect_id,'5046509860389126442');
+ const fallback=await invoke(setup().run,(method,payload,calls)=>method==='sendRichMessageDraft'?calls.length===1:{message_id:payload.message_effect_id?11:10,effect_id:payload.message_effect_id});
+ assert.deepEqual(fallback.map(c=>c.method),['sendRichMessageDraft','sendRichMessageDraft','sendRichMessage','editMessageText','editMessageText','sendRichMessage','deleteMessage']);
+ assert.deepEqual(fallback.slice(2,5).map(c=>c.payload.rich_message.html),labels.map(text=>'<p>'+text+'</p>'));
+ assert.equal(fallback.at(-2).payload.message_effect_id,'5046509860389126442');
+ assert.equal(fallback.at(-1).payload.message_id,10);
+ const rejected=await invoke(setup().run,(method,payload)=>{if(method==='sendRichMessageDraft')return true;if(payload.message_effect_id)throw Object.assign(Error('Invalid effect'),{response:{error_code:400}});return {message_id:12};});
+ assert.deepEqual(rejected.map(c=>c.method),['sendRichMessageDraft','sendRichMessageDraft','sendRichMessageDraft','sendRichMessage','sendRichMessage']);
+ assert.equal(rejected.at(-1).payload.message_effect_id,undefined);
+ assert.equal(rejected.at(-1).payload.rich_message.html,card+'<p>🎉 <b>Account delivered</b></p>');
+ const calls=[];
+ await assert.rejects(setup().run({chat:{id:1},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});if(method==='sendRichMessageDraft')return true;throw Error('ambiguous send failure');}}},'prime','native'),/ambiguous send failure/);
+ assert.equal(calls.filter(c=>c.method==='sendRichMessage').length,1);
 });
