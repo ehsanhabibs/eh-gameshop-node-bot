@@ -963,17 +963,18 @@ function deliveryReviewCard(expanded=false,product='prime'){
 const deliveryGalleryBusy=new Set();
 function deliveryGalleryCard(product){
  const {SYMBOLS:icons}=require('./lib/telegram-text-symbols'),store=require('./lib/reseller-store-ui');
- const name=product==='crunchy'?'Crunchyroll':'Prime Video',title=store.serifStoreLabel(name,'title');
+ const name=product==='crunchy'?'Crunchyroll':'Prime Video',title=store.serifStoreLabel(name,'upper');
  const fields=[[icons.mail,'ᴇᴍᴀɪʟ','sample@example.com'],[icons.password,'ᴘᴀꜱꜱᴡᴏʀᴅ','SamplePass123'],[icons.profile,'ᴘʀᴏꜰɪʟᴇ','Profile 1'],[icons.pin,'ᴘɪɴ','1234'],[icons.hourglass,'ᴇxᴘɪʀʏ ᴅᴀᴛᴇ','29 Jan 2027']];
  const copyText=[title+' — 1 Month','',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\n');
- const order=product==='crunchy'?'CR-4826':'PR-4827',amount=product==='crunchy'?'৳250':'৳80';
- const brand='<table compact><tr><td align="center">𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td></tr><tr><td align="right"><small>Order ID: '+esc(order)+'</small></td></tr></table>';
+ const order=product==='crunchy'?'CR-4826':'PR-4827';
+ const brand='<table compact><tr><td align="center">𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td></tr></table>';
  const copyButton='<tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy</tg-button>';
  const header='<table compact><tr><td><b>'+esc(title)+'</b> · 1 Month</td><td align="right">'+copyButton+'</td></tr></table>';
  // Restore only the account information grid; standalone brand, header and footer stay borderless.
  const rows='<table bordered compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
  const body=header+rows;
- return brand+body+'<table compact><tr><td align="right"><b>'+esc(amount)+'</b></td></tr><tr><td align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop</small></td></tr></table>';
+ const orderLink='<tg-button type="copy_text" style="link" text="'+esc(order)+'">Order ID</tg-button>';
+ return brand+body+'<table compact><tr><td align="center">'+orderLink+' · ⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop</small></td></tr></table>';
 }
 async function runDeliveryGallery(ctx,product,variant){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
