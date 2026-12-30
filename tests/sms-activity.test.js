@@ -100,7 +100,7 @@ test('deferred customer matching requires one fresh explicitly unmatched receipt
  const event={id:'SMS-1',status:'Manual Review',waitingForSubmission:true,receivedAt:new Date(now-60000).toISOString(),from:'bKash',text:'You have received Tk 45.00. TrxID ABCD123456.',transactionId:'ABCD123456',amountMinor:4500};
  const data={orders:[order],dueClearanceRequests:[],ledger:[],smsActivityEvents:[event]};
  assert.equal(sms.findDeferredCustomerReceipt(data,order,{now}),event);
- for(const bad of [{waitingForSubmission:false},{receivedAt:new Date(now-86400001).toISOString()},{receivedAt:new Date(now+1).toISOString()},{from:'fake-bKash'},{amountMinor:4501},{text:'You have received Tk 45.00. Refunded. TrxID ABCD123456.'},{status:'Manually Verified'}]){
+ for(const bad of [{waitingForSubmission:false},{receivedAt:new Date(now-259200001).toISOString()},{receivedAt:new Date(now+1).toISOString()},{from:'fake-bKash'},{amountMinor:4501},{text:'You have received Tk 45.00. Refunded. TrxID ABCD123456.'},{status:'Manually Verified'}]){
    assert.equal(sms.findDeferredCustomerReceipt({...data,smsActivityEvents:[{...event,...bad}]},order,{now}),null);
  }
  assert.equal(sms.findDeferredCustomerReceipt({...data,smsActivityEvents:[event,{...event,id:'SMS-2'}]},order,{now}),null);
@@ -145,7 +145,7 @@ test('reseller submission reconciles fresh SMS received before TrxID, with the s
  const data={orders:[],dueClearanceRequests:[request],ledger:[],smsActivityEvents:[event]};
  assert.equal(sms.findDeferredResellerReceipt(data,request,{now}),event);
  assert.equal(sms.classifySms({...data,smsActivityEvents:[]},sample()).targetType,'reseller_due');
- for(const bad of [{waitingForSubmission:false},{receivedAt:new Date(now-86400001).toISOString()},{from:'fake-bKash'},{amountMinor:4501},{status:'Manually Verified'}]){
+ for(const bad of [{waitingForSubmission:false},{receivedAt:new Date(now-259200001).toISOString()},{from:'fake-bKash'},{amountMinor:4501},{status:'Manually Verified'}]){
   assert.equal(sms.findDeferredResellerReceipt({...data,smsActivityEvents:[{...event,...bad}]},request,{now}),null);
  }
  assert.equal(sms.findDeferredResellerReceipt({...data,ledger:[{transactionId:request.transactionId}]},request,{now}),null);
