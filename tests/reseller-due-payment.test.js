@@ -11,7 +11,7 @@ test('Telegram and Mini App due submission settle a prior matching receipt exact
  for(const source of ['telegram','miniapp']){const data=fixture();const r=await due.submit(data,{...input,source},opts);assert.equal(r.item.status,'Confirmed');assert.equal(r.item.confirmedBy,'SMS Activity');assert.equal(r.due,200);assert.equal(data.ledger.length,2);assert.equal(data.smsActivityEvents[0].linkedId,r.item.id);await assert.rejects(due.submit(data,input,opts),/already been submitted/);assert.equal(domain.dueForReseller(data,'12345'),200);}
 });
 test('unmatched, wrong amount, old receipt and non-bKash stay pending; no due decrease',async()=>{
- for(const [data,req] of [[fixture({method:false}),input],[fixture({amount:99}),input],[fixture({age:86400001}),input],[fixture(),{...input,paymentMethod:'Nagad'}]]){const r=await due.submit(data,req,opts);assert.equal(r.item.status,'Pending');assert.equal(r.due,300);assert.equal(data.ledger.length,1);}
+ for(const [data,req] of [[fixture({method:false}),input],[fixture({amount:99}),input],[fixture({age:259200001}),input],[fixture(),{...input,paymentMethod:'Nagad'}]]){const r=await due.submit(data,req,opts);assert.equal(r.item.status,'Pending');assert.equal(r.due,300);assert.equal(data.ledger.length,1);}
 });
 test('receipt arriving after Telegram submission still matches and settles',async()=>{
  const data=fixture({method:false});const {item}=await due.submit(data,input,opts);const event=fixture().smsActivityEvents[0];
