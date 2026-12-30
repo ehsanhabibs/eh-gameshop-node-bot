@@ -970,13 +970,13 @@ function deliveryGalleryCard(product,variant){
  const heading='<table compact><tr><td align="center"><b>'+esc(title)+'</b> · 1 Month</td></tr></table>';
  const copyButton='<tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy</tg-button>';
  const accountHeading='<b>ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ</b>';
- const header='<table bordered compact><tr><td>'+accountHeading+'</td><td align="right">'+copyButton+'</td></tr></table>';
+ const header='<table'+(variant==='border'?' bordered':'')+' compact><tr><td>'+accountHeading+'</td><td align="right">'+copyButton+'</td></tr></table>';
  const rows='<table bordered compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
  // One native bordered cell with inline content only: outer outline, no nested tables or inner grid.
- const outline='<table bordered compact><tr><td>'+accountHeading+'   '+copyButton+'<br/>'+fields.map(([symbol,label,value])=>esc(symbol)+'  <b>'+esc(label)+'</b>:  '+esc(value)).join('<br/>')+'</td></tr></table>';
- const body=variant==='border'?header+rows:outline;
+ const outline='<table bordered compact><tr><td>'+fields.map(([symbol,label,value])=>esc(symbol)+'  <b>'+esc(label)+'</b>:  '+esc(value)).join('<br/>')+'</td></tr></table>';
+ const body=header+(variant==='border'?rows:outline);
  const order=product==='crunchy'?'CR-4826':'PR-4827',amount=product==='crunchy'?'৳250':'৳80';
- return brand+heading+body+'<table compact><tr><td>📦 <b>'+order+'</b></td><td align="right"><b>'+amount+'</b></td></tr><tr><td colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <b>EH Gameshop</b></td></tr></table>';
+ return brand+heading+body+'<table compact><tr><td>📦 <b>'+order+'</b></td><td align="right"><b>'+amount+'</b></td></tr><tr><td colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop</small></td></tr></table>';
 }
 async function runDeliveryGallery(ctx,product,variant){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
