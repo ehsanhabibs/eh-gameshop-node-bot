@@ -1789,7 +1789,8 @@ const creditAdminQuotes=new Map();
 async function openCustomerCreditReview(ctx,action,oid){
  if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
  if(!oid)return ctx.reply('Usage: /customercredit ORDER_ID\nFor an expired unpaid credit reservation: /customercredit release ORDER_ID');
- const order=(data.orders||[]).find(o=>o.id===oid);if(!order)return ctx.reply('Order not found.');
+ let order;try{order=customerCredit.findOrder(data,oid);}catch(e){return ctx.reply(e.message);}if(!order)return ctx.reply('Order not found or ambiguous.');
+ oid=order.id;
  try{if(action==='issue'){const reason=customerCredit.sourceError(data,order);if(reason)throw Error(reason);}else if(!order.customerCredit||order.customerCreditReleasedAt||order.paymentStatus!=='Expired')throw Error('No expired credit reservation to release.');}catch(e){return ctx.reply(e.message);}
  const token=require('node:crypto').randomBytes(8).toString('hex');
  creditAdminQuotes.set(String(ctx.from.id),{token,action,oid,price:order.price,transactionId:order.transactionId,customerId:order.customerId,expires:Date.now()+300000});
