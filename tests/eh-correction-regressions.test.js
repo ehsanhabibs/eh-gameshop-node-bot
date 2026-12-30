@@ -168,8 +168,82 @@ test('Customer Mini App can view completed delivery details after the same five-
 
 test('Original delivery review preserves upright tagline and two-column fields; gallery uses regular tagline and compact footer',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf('// Review gallery only',start),original=index.slice(start,end);assert.ok(start>=0&&end>start);assert.ok(original.includes('<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(original.includes("esc(symbol+' '+label)"));assert.ok(original.includes('TAP TO VIEW'));const gallery=index.slice(end,index.indexOf('async function runDeliveryGallery(',end));assert.ok(gallery.includes('𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(gallery.includes('colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ'));assert.ok(!gallery.includes('<sup>'));assert.ok(!gallery.includes('<u>'));});
 
-test('Delivery gallery avoids nested tables and copies only styled account data',()=>{const start=index.indexOf('function deliveryGalleryCard('),end=index.indexOf("bot.command('deliverydemo',",start),demo=index.slice(start,end);assert.ok(start>=0&&end>start);assert.match(demo,/const copyText=\[title\+/);assert.doesNotMatch(demo,/const copyText=\['EH Gameshop'/);assert.ok(demo.includes("const body=header+(variant==='border'?rows:outline);"));assert.ok(demo.includes("const outline='<table bordered compact><tr><td>'"));assert.ok(demo.includes('ᴇxᴘɪʀʏ ᴅᴀᴛᴇ'));assert.match(demo,/message_effect_id:/);assert.doesNotMatch(demo,/repeat\(n\+1\)/);});
+test('Delivery gallery renders one aligned borderless card with the same branding, copy action and footer',()=>{
+ const start=index.indexOf('function deliveryGalleryCard('),end=index.indexOf('async function runDeliveryGallery(',start);
+ assert.ok(start>=0&&end>start);
+ const source=index.slice(start,end);
+ const render=new Function('require','esc',source+';return deliveryGalleryCard;')(name=>name.includes('symbols')?{SYMBOLS:{mail:'✉',password:'⌑',profile:'♙',pin:'⌗',hourglass:'⌛'}}:{serifStoreLabel:name=>name},String);
+ const html=render('prime');
+ assert.match(source,/const copyText=\[title\+/);
+ assert.doesNotMatch(source,/const copyText=\['EH Gameshop'/);
+ assert.doesNotMatch(html,/<table[^>]*\bbordered\b/);
+ const tables=[...html.matchAll(/<table compact>(.*?)<\/table>/gs)];
+ assert.equal(tables.length,5);
+ assert.ok(tables.every(t=>!t[1].includes('<table')));
+ assert.match(tables[2][1],/type="copy_text"/);
+ assert.match(tables[2][1],/ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ/);
+ const rows=[...tables[3][1].matchAll(/<tr>(.*?)<\/tr>/gs)];
+ assert.equal(rows.length,5);
+ assert.ok(rows.every(r=>(r[1].match(/<td(?:\s|>)/g)||[]).length===3));
+ assert.match(tables[3][1],/ᴇxᴘɪʀʏ ᴅᴀᴛᴇ/);
+ assert.match(html,/<td colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop<\/small>/);
+});
 
-test('Delivery preview modes use distinct search sequences and native effects attached to the final card',async()=>{const start=index.indexOf('async function runDeliveryGallery('),end=index.indexOf("bot.command('deliverydemo',",start);assert.ok(start>=0&&end>start);const run=new Function('deliveryReviewCard','deliveryGalleryCard','setTimeout','esc','console',index.slice(start,end)+';return runDeliveryGallery;')(()=>'<p>Original card</p>',()=>'<p>New card</p>',resolve=>resolve(),String,{info(){},warn(){}});const effects={original:'5046509860389126442',plain:'5107584321108051014',border:'5159385139981059251',scan:'5046509860389126442',match:'5107584321108051014',pulse:'5104841245755180586'};const sequences=new Set();for(const [variant,effect] of Object.entries(effects)){const calls=[];const ctx={chat:{id:1},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});return {message_id:method==='sendRichMessage'&&calls.length>1?2:1,effect_id:payload.message_effect_id};}}};await run(ctx,'prime',variant);assert.equal(calls[0].method,'sendRichMessage');assert.match(calls[0].payload.rich_message.html,/⌕/);assert.ok(calls.slice(1,3).every(c=>c.method==='editMessageText'&&c.payload.message_id===1));assert.equal(calls.filter(c=>c.method==='sendRichMessage').length,2);assert.equal(calls[3].payload.message_effect_id,effect);assert.match(calls[3].payload.rich_message.html,/card/);assert.equal(calls[4].method,'deleteMessage');assert.equal(calls[4].payload.message_id,1);assert.equal(calls.length,5);sequences.add(calls.slice(0,3).map(c=>c.payload.rich_message.html).join('|'));}assert.equal(sequences.size,6);const calls=[];await run({chat:{id:1},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});if(payload.message_effect_id)throw Object.assign(Error('Invalid effect'),{response:{error_code:400}});return {message_id:1};}}},'prime','border');assert.equal(calls.at(-1).method,'editMessageText');assert.match(calls.at(-1).payload.rich_message.html,/card/);});
+test('Spinner and Search Dots animate one loading message then send the same card with native celebration',async()=>{
+ const start=index.indexOf('async function runDeliveryGallery('),end=index.indexOf("bot.command('deliverydemo',",start);
+ assert.ok(start>=0&&end>start);
+ const card='<p>Same card</p>',rendered=[];
+ const run=new Function('deliveryGalleryCard','setTimeout','esc','console',index.slice(start,end)+';return runDeliveryGallery;')(product=>{rendered.push(product);return card;},resolve=>resolve(),String,{info(){},warn(){}});
+ const frames={
+  spinner:['◜ ⌕ Checking account availability…','◝ ⌕ Checking account availability…','◞ ⌕ Checking account availability…','◟ ⌕ Account found'],
+  dots:['⌕ ● ○ ○  Finding free slot…','⌕ ○ ● ○  Finding free slot…','⌕ ○ ○ ●  Free slot found']
+ };
+ for(const [variant,sequence] of Object.entries(frames)){
+  const calls=[];
+  const ctx={chat:{id:1},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});return {message_id:method==='sendRichMessage'&&calls.length>1?2:1,effect_id:payload.message_effect_id};}}};
+  await run(ctx,'prime',variant);
+  const loading=calls.slice(0,sequence.length);
+  assert.equal(loading[0].method,'sendRichMessage');
+  assert.deepEqual(loading.map(c=>c.payload.rich_message.html),sequence.map(f=>'<p>'+f+'</p>'));
+  assert.ok(loading.slice(1).every(c=>c.method==='editMessageText'&&c.payload.message_id===1));
+  assert.deepEqual(calls.slice(sequence.length).map(c=>c.method),['sendRichMessage','deleteMessage']);
+  assert.equal(calls.at(-2).payload.rich_message.html,card);
+  assert.equal(calls.at(-2).payload.message_effect_id,'5046509860389126442');
+  assert.equal(calls.at(-1).payload.message_id,1);
+ }
+ assert.deepEqual(rendered,['prime','prime']);
+ const calls=[];
+ await run({chat:{id:1},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});if(payload.message_effect_id)throw Object.assign(Error('Invalid effect'),{response:{error_code:400}});return {message_id:1};}}},'prime','dots');
+ assert.equal(calls.at(-1).method,'editMessageText');
+ assert.equal(calls.at(-1).payload.message_id,1);
+ assert.match(calls.at(-1).payload.rich_message.html,/🎉/);
+ assert.ok(calls.at(-1).payload.rich_message.html.startsWith(card));
+ const failed=[];
+ await assert.rejects(run({chat:{id:1},telegram:{callApi:async(method,payload)=>{failed.push({method,payload});if(payload.message_effect_id)throw Error('ambiguous network failure');return {message_id:1};}}},'prime','spinner'),/ambiguous network failure/);
+ assert.equal(failed.at(-1).payload.message_effect_id,'5046509860389126442');
+ assert.equal(failed.filter(c=>c.method==='sendRichMessage').length,2);
+});
 
-test('Outline delivery card uses one bordered cell with inline account fields and a compact two-row footer',()=>{const start=index.indexOf('function deliveryGalleryCard('),end=index.indexOf('async function runDeliveryGallery(',start);assert.ok(start>=0&&end>start);const render=new Function('require','esc',index.slice(start,end)+';return deliveryGalleryCard;')(name=>name.includes('symbols')?{SYMBOLS:{mail:'✉',password:'⌑',profile:'♙',pin:'⌗',hourglass:'⌛'}}:{serifStoreLabel:name=>name},String);const html=render('prime','plain');const tables=[...html.matchAll(/<table bordered compact>(.*?)<\/table>/gs)];assert.equal(tables.length,1);assert.equal((tables[0][1].match(/<td>/g)||[]).length,1);assert.equal((tables[0][1].match(/<tr>/g)||[]).length,1);assert.doesNotMatch(tables[0][1],/type="copy_text"|ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ/);assert.match(html.slice(0,tables[0].index),/type="copy_text"/);assert.match(html.slice(0,tables[0].index),/ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ/);assert.match(html,/<small>EH Gameshop<\/small>/);assert.match(tables[0][1],/ᴇxᴘɪʀʏ ᴅᴀᴛᴇ/);assert.ok(!tables[0][1].includes('<table'));assert.match(html,/<td colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ/);});
+test('Delivery demo menu exposes exactly two admin-only preview buttons; old gallery menu is retired',async()=>{
+ const start=index.indexOf("bot.command('deliverydemo',"),end=index.indexOf('bot.action(/^delivery_review:',start);
+ assert.ok(start>=0&&end>start);
+ let command;
+ const actions=[],calls=[],busy=new Set();
+ const bot={command:(name,fn)=>{assert.equal(name,'deliverydemo');command=fn;},action:(pattern,fn)=>actions.push({pattern,fn})};
+ new Function('bot','requireAdmin','deliveryGalleryBusy','runDeliveryGallery',index.slice(start,end))(bot,async ctx=>ctx.admin,busy,async(...args)=>calls.push(args.slice(1)));
+ let reply;
+ const ctx={chat:{type:'private'},admin:true,from:{id:1},reply:async (text,opts)=>{reply=opts;},answerCbQuery:async()=>{}};
+ await command(ctx);
+ assert.deepEqual(reply.reply_markup.inline_keyboard.flat().map(b=>b.callback_data),['delivery_gallery:spinner','delivery_gallery:dots']);
+ await command({...ctx,admin:false,reply:()=>assert.fail('nonadmin reply')});
+ for(const key of ['spinner','dots']){
+  const data='delivery_gallery:'+key,action=actions.find(a=>a.pattern.test(data));
+  await action.fn({...ctx,match:data.match(action.pattern)});
+ }
+ assert.deepEqual(calls,[['prime','spinner'],['prime','dots']]);
+ assert.equal(busy.size,0);
+ const old='delivery_gallery:plain',stale=actions.find(a=>a.pattern.test(old));
+ let alert;await stale.fn({...ctx,match:old.match(stale.pattern),answerCbQuery:async text=>{alert=text;}});
+ assert.match(alert,/\/deliverydemo/);
+ assert.equal(calls.length,2);
+});
