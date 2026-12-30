@@ -164,11 +164,11 @@ test('Customer Mini App can view completed delivery details after the same five-
  assert.match(portal,/Tap to view more details/);
 });
 
- test('Delivery review is isolated, native copy retains text symbols, and details toggle only the sample',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf("bot.command('stockdeliverydemo',",start);assert.ok(start>=0&&end>start);const demo=index.slice(start,end);for(const token of ['icons.mail','icons.password','icons.profile','icons.pin','icons.hourglass','type="copy_text"','ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ','align="center"','delivery_review:','requireAdmin(ctx)','editMessageText'])assert.ok(demo.includes(token),token);assert.doesNotMatch(demo,/saveData|data\.orders|deliverFulfillment|mainDeliveryTemplate/);});
+ test('Delivery review is isolated, native copy retains text symbols, and details toggle only the sample',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf("bot.command('stockdeliverydemo',",start);assert.ok(start>=0&&end>start);const demo=index.slice(start,end);for(const token of ['icons.mail','icons.password','icons.profile','icons.pin','icons.hourglass','type="copy_text"','ACCOUNT INFORMATION','align="center"','delivery_review:','requireAdmin(ctx)','editMessageText'])assert.ok(demo.includes(token),token);assert.doesNotMatch(demo,/saveData|data\.orders|deliverFulfillment|mainDeliveryTemplate/);});
 
-test('Original delivery review preserves upright tagline and two-column fields; gallery uses regular tagline and compact footer',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf('// Review gallery only',start),original=index.slice(start,end);assert.ok(start>=0&&end>start);assert.ok(original.includes('<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(original.includes("esc(symbol+' '+label)"));assert.ok(original.includes('TAP TO VIEW'));const gallery=index.slice(end,index.indexOf('async function runDeliveryGallery(',end));assert.ok(gallery.includes('𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(gallery.includes('colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ'));assert.ok(!gallery.includes('<sup>'));assert.ok(!gallery.includes('<u>'));});
+test('Original delivery review preserves upright tagline and two-column fields; gallery uses regular tagline and compact footer',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf('// Review gallery only',start),original=index.slice(start,end);assert.ok(start>=0&&end>start);assert.ok(original.includes('<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(original.includes("esc(symbol+' '+label)"));assert.ok(original.includes('TAP TO VIEW'));const gallery=index.slice(end,index.indexOf('async function runDeliveryGallery(',end));assert.ok(gallery.includes('𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(gallery.includes('align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ'));assert.ok(!gallery.includes('<sup>'));assert.ok(!gallery.includes('<u>'));});
 
-test('Delivery gallery restores only the aligned account grid and retains the same branding, copy action and footer',()=>{
+test('Delivery gallery uses product and duration beside Copy, small order ID above the grid, and no outer border',()=>{
  const start=index.indexOf('function deliveryGalleryCard('),end=index.indexOf('async function runDeliveryGallery(',start);
  assert.ok(start>=0&&end>start);
  const source=index.slice(start,end);
@@ -177,16 +177,20 @@ test('Delivery gallery restores only the aligned account grid and retains the sa
  assert.match(source,/const copyText=\[title\+/);
  assert.doesNotMatch(source,/const copyText=\['EH Gameshop'/);
  const tables=[...html.matchAll(/<table( bordered)? compact>(.*?)<\/table>/gs)];
- assert.equal(tables.length,5);
- assert.deepEqual(tables.map(t=>Boolean(t[1])),[false,false,false,true,false]);
+ assert.equal(tables.length,4);
+ assert.deepEqual(tables.map(t=>Boolean(t[1])),[false,false,true,false]);
  assert.ok(tables.every(t=>!t[2].includes('<table')));
- assert.match(tables[2][2],/type="copy_text"/);
- assert.match(tables[2][2],/ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ/);
- const rows=[...tables[3][2].matchAll(/<tr>(.*?)<\/tr>/gs)];
+ assert.match(tables[0][2],/<td align="right"><small>Order ID: PR-4827<\/small>/);
+ assert.equal((html.match(/PR-4827/g)||[]).length,1);
+ assert.match(tables[1][2],/<td><b>Prime Video<\/b> · 1 Month<\/td><td align="right"><tg-button type="copy_text"/);
+ assert.doesNotMatch(html,/ACCOUNT INFORMATION|ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ/);
+ assert.doesNotMatch(tables[0][2],/Prime Video/);
+ const rows=[...tables[2][2].matchAll(/<tr>(.*?)<\/tr>/gs)];
  assert.equal(rows.length,5);
  assert.ok(rows.every(r=>(r[1].match(/<td(?:\s|>)/g)||[]).length===3));
- assert.match(tables[3][2],/ᴇxᴘɪʀʏ ᴅᴀᴛᴇ/);
- assert.match(html,/<td colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop<\/small>/);
+ assert.match(tables[2][2],/ᴇxᴘɪʀʏ ᴅᴀᴛᴇ/);
+ assert.match(tables[3][2],/<td align="right"><b>৳80<\/b><\/td>/);
+ assert.match(html,/<td align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop<\/small>/);
 });
 
 test('Spinner and Search Dots animate one loading message then send the same card with native celebration',async()=>{
@@ -224,28 +228,34 @@ test('Spinner and Search Dots animate one loading message then send the same car
  assert.equal(failed.filter(c=>c.method==='sendRichMessage').length,2);
 });
 
-test('Delivery demo menu exposes exactly three admin-only preview buttons; old gallery menu is retired',async()=>{
+test('Delivery demo randomly selects one of three loaders per private admin invocation without a manual menu',async()=>{
  const start=index.indexOf("bot.command('deliverydemo',"),end=index.indexOf('bot.action(/^delivery_review:',start);
  assert.ok(start>=0&&end>start);
  let command;
- const actions=[],calls=[],busy=new Set();
+ const actions=[],calls=[],busy=new Set(),random=[0,2,1,0,0,2];
  const bot={command:(name,fn)=>{assert.equal(name,'deliverydemo');command=fn;},action:(pattern,fn)=>actions.push({pattern,fn})};
- new Function('bot','requireAdmin','deliveryGalleryBusy','runDeliveryGallery',index.slice(start,end))(bot,async ctx=>ctx.admin,busy,async(...args)=>calls.push(args.slice(1)));
- let reply;
- const ctx={chat:{type:'private'},admin:true,from:{id:1},reply:async (text,opts)=>{reply=opts;},answerCbQuery:async()=>{}};
- await command(ctx);
- assert.deepEqual(reply.reply_markup.inline_keyboard.flat().map(b=>b.callback_data),['delivery_gallery:spinner','delivery_gallery:dots','delivery_gallery:native']);
- await command({...ctx,admin:false,reply:()=>assert.fail('nonadmin reply')});
- for(const key of ['spinner','dots','native']){
-  const data='delivery_gallery:'+key,action=actions.find(a=>a.pattern.test(data));
-  await action.fn({...ctx,match:data.match(action.pattern)});
- }
- assert.deepEqual(calls,[['prime','spinner'],['prime','dots'],['prime','native']]);
+ let fail=false;
+ const fakeRequire=name=>{assert.equal(name,'node:crypto');return {randomInt(max){assert.equal(max,3);assert.ok(random.length);return random.shift();}};};
+ new Function('bot','requireAdmin','deliveryGalleryBusy','runDeliveryGallery','require',index.slice(start,end))(bot,async ctx=>ctx.admin,busy,async(...args)=>{calls.push(args.slice(1));if(fail)throw Error('preview failed');},fakeRequire);
+ const ctx={chat:{type:'private'},admin:true,from:{id:1},reply:async()=>assert.fail('Unexpected manual selection menu'),answerCbQuery:async()=>{}};
+ await command({...ctx,admin:false});
+ await command({...ctx,chat:{type:'group'}});
+ busy.add('1');await command(ctx);busy.delete('1');
+ assert.equal(calls.length,0);
+ for(let i=0;i<5;i++)await command(ctx);
+ assert.deepEqual(calls,[['prime','spinner'],['prime','native'],['prime','dots'],['prime','spinner'],['prime','spinner']]);
  assert.equal(busy.size,0);
- const old='delivery_gallery:plain',stale=actions.find(a=>a.pattern.test(old));
- let alert;await stale.fn({...ctx,match:old.match(stale.pattern),answerCbQuery:async text=>{alert=text;}});
- assert.match(alert,/\/deliverydemo/);
- assert.equal(calls.length,3);
+ fail=true;
+ await assert.rejects(command(ctx),/preview failed/);
+ assert.equal(busy.size,0);
+ assert.equal(random.length,0);
+ for(const key of ['plain','spinner','dots','native']){
+  const data='delivery_gallery:'+key,stale=actions.find(a=>a.pattern.test(data));
+  let alert;await stale.fn({...ctx,match:data.match(stale.pattern),answerCbQuery:async text=>{alert=text;}});
+  assert.match(alert,/\/deliverydemo/);
+  assert.match(alert,/random loading animation/);
+ }
+ assert.equal(calls.length,6);
 });
 
 test('Native delivery loader uses the payment demo thinking-draft method and a shared draft ID, with the same final celebration',async()=>{
