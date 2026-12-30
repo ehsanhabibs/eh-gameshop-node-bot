@@ -966,16 +966,14 @@ function deliveryGalleryCard(product){
  const name=product==='crunchy'?'Crunchyroll':'Prime Video',title=store.serifStoreLabel(name,'title');
  const fields=[[icons.mail,'ᴇᴍᴀɪʟ','sample@example.com'],[icons.password,'ᴘᴀꜱꜱᴡᴏʀᴅ','SamplePass123'],[icons.profile,'ᴘʀᴏꜰɪʟᴇ','Profile 1'],[icons.pin,'ᴘɪɴ','1234'],[icons.hourglass,'ᴇxᴘɪʀʏ ᴅᴀᴛᴇ','29 Jan 2027']];
  const copyText=[title+' — 1 Month','',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\n');
- const brand='<table compact><tr><td align="center">𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td></tr></table>';
- const heading='<table compact><tr><td align="center"><b>'+esc(title)+'</b> · 1 Month</td></tr></table>';
+ const order=product==='crunchy'?'CR-4826':'PR-4827',amount=product==='crunchy'?'৳250':'৳80';
+ const brand='<table compact><tr><td align="center">𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td></tr><tr><td align="right"><small>Order ID: '+esc(order)+'</small></td></tr></table>';
  const copyButton='<tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy</tg-button>';
- const accountHeading='<b>ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ</b>';
- const header='<table compact><tr><td>'+accountHeading+'</td><td align="right">'+copyButton+'</td></tr></table>';
+ const header='<table compact><tr><td><b>'+esc(title)+'</b> · 1 Month</td><td align="right">'+copyButton+'</td></tr></table>';
  // Restore only the account information grid; standalone brand, header and footer stay borderless.
  const rows='<table bordered compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
  const body=header+rows;
- const order=product==='crunchy'?'CR-4826':'PR-4827',amount=product==='crunchy'?'৳250':'৳80';
- return brand+heading+body+'<table compact><tr><td>📦 <b>'+order+'</b></td><td align="right"><b>'+amount+'</b></td></tr><tr><td colspan="2" align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop</small></td></tr></table>';
+ return brand+body+'<table compact><tr><td align="right"><b>'+esc(amount)+'</b></td></tr><tr><td align="center">⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop</small></td></tr></table>';
 }
 async function runDeliveryGallery(ctx,product,variant){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
@@ -1029,9 +1027,17 @@ async function runDeliveryGallery(ctx,product,variant){
  console.info('DELIVERY_DEMO_TIMING',JSON.stringify({variant,loadingMs:Date.now()-started,effectAccepted:String(sent.effect_id||'')===effect}));
  if(first){try{await api('deleteMessage',{message_id:first.message_id});}catch{}}
 }
-bot.command('deliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return ctx.reply('DELIVERY PREVIEW · Choose a loading animation\nAll previews are simulated.',{reply_markup:{inline_keyboard:[[{text:'Spinner',callback_data:'delivery_gallery:spinner'},{text:'Search Dots',callback_data:'delivery_gallery:dots'}],[{text:'Telegram Native Loading',callback_data:'delivery_gallery:native'}]]}});});
-bot.action(/^delivery_gallery:(spinner|dots|native)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;await ctx.answerCbQuery();const id=String(ctx.from.id);if(deliveryGalleryBusy.has(id))return;deliveryGalleryBusy.add(id);try{await runDeliveryGallery(ctx,'prime',ctx.match[1]);}finally{deliveryGalleryBusy.delete(id);}});
-bot.action(/^delivery_gallery:(original|plain|border|scan|match|pulse)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return ctx.answerCbQuery('Preview updated. Send /deliverydemo again.',{show_alert:true});});
+bot.command('deliverydemo',async ctx=>{
+ if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
+ const id=String(ctx.from.id);if(deliveryGalleryBusy.has(id))return;
+ deliveryGalleryBusy.add(id);
+ try{
+  const variants=['spinner','dots','native'];
+  const variant=variants[require('node:crypto').randomInt(variants.length)];
+  await runDeliveryGallery(ctx,'prime',variant);
+ }finally{deliveryGalleryBusy.delete(id);}
+});
+bot.action(/^delivery_gallery:(original|plain|border|scan|match|pulse|spinner|dots|native)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return ctx.answerCbQuery('Preview updated. Send /deliverydemo to run a random loading animation.',{show_alert:true});});
 bot.action(/^delivery_review:(?:(prime|crunchy):)?(view|hide)$/,async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;await ctx.answerCbQuery();return ctx.telegram.callApi('editMessageText',{chat_id:ctx.chat.id,message_id:ctx.callbackQuery.message.message_id,rich_message:{html:deliveryReviewCard(ctx.match[2]==='view',ctx.match[1]||'prime')}});});
 bot.command('stockdeliverydemo',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;const at=new Date().toISOString(),expiry=isoPlusDays(dhakaToday(),30);for(const product of ['Crunchyroll','Prime'])for(const role of ['reseller','customer']){const template=selectedDeliveryTemplate(role),order={id:'DEMO-STOCK',product,price:250,status:'Completed',paymentStatus:role==='reseller'?'Due':'Verified',createdAt:at,acceptedAt:at,processingAt:at,completedAt:at},item={id:'DEMO-STOCK-01',product,packageName:'1 Month',price:250,status:'Completed',customerExpiry:expiry,deliveredAt:at},stock={product,email:'demo@example.com',password:'DemoPass123'},profile={profile:'Sample Profile',pin:'1234',customerExpiry:expiry};const rendered=renderPreview(template,deliveryTemplateValues(order,item,stock,profile));await ctx.reply('SAMPLE ONLY · '+role.toUpperCase()+' · '+product+' · '+template+' · no order created');await sendPreviewMessage(ctx.chat.id,rendered);}});
 bot.action(/^preview_due_action:(confirm|reject)$/,async ctx=>ctx.answerCbQuery('Admin preview only · no due or payment record was changed.',{show_alert:true}));
