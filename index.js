@@ -2271,12 +2271,13 @@ const resellerCancelRestock=require('./lib/reseller-cancel-restock');
 const adminOrderControls=require('./lib/admin-order-controls');
 const orderControlQuotes=new Map(),orderControlBusy=new Set();
 function orderControlCheck(o){if(serviceLocks.has(o.id)||topupCompletionLocks.has(o.id)||cancelRestockBusy.has(o.id)||(o.items||[]).some(i=>customerFulfillmentLocks.has(i.id)||directLocks.has(i.id)||i.deliveryAttempt))throw Error('Delivery in progress or uncertain. Review before changing this order.');}
-async function prepareOrderControl(o,actor){
+async function prepareOrderControl(o,actor,manual=false){
  orderControlCheck(o);const plan=adminOrderControls.plan(data,o,dhakaToday());
- if(plan.kind==='family'){const q=await youtubeFamilyInvites.prepareAdminCancellation(o.id);if(q.needsReview)return {needsReview:true,message:q.message||'Google invitation verification requested. Retry after the check completes.'};plan.signature=q.signature;plan.refundPending=q.refundPending;plan.amount=q.amount;if(q.resolution){plan.kind='family_resolution';plan.message=q.message;}}
+ if(manual){if(plan.kind!=='family')throw Error('Manual Google cancellation is only for open Family orders.');const q=await youtubeFamilyInvites.prepareManualCancellation(o.id);Object.assign(plan,{kind:'family_manual',signature:q.signature,message:q.message});}
+ else if(plan.kind==='family'){const q=await youtubeFamilyInvites.prepareAdminCancellation(o.id);if(q.needsReview)return {needsReview:true,message:q.message||'Google invitation verification requested. Retry after the check completes.'};plan.signature=q.signature;plan.refundPending=q.refundPending;plan.amount=q.amount;if(q.resolution){plan.kind='family_resolution';plan.message=q.message;}}
  const now=Date.now();for(const [k,v] of orderControlQuotes)if(v.until<=now)orderControlQuotes.delete(k);while(orderControlQuotes.size>=100)orderControlQuotes.delete(orderControlQuotes.keys().next().value);
  const token=crypto.randomBytes(12).toString('hex');orderControlQuotes.set(token,{actor:String(actor),id:o.id,plan,until:now+120000});
- const message=plan.kind==='family_resolution'?plan.message:plan.kind==='credit'?'Cancel the undelivered order and credit ৳'+Number(o.price).toFixed(2)+'. Confirm NO delivery and NO refund was made.':plan.kind==='family'?'Cancel only the verified unsent Family order. '+(plan.refundPending?'Verified payment will need Credit settlement afterward.':'Due reversal: ৳'+Number(plan.amount).toFixed(2)):plan.kind==='reseller'?'Cancel and reverse ৳'+Number(plan.q.amount).toFixed(2)+' of the reseller charge. No delivered access.':'Cancel this unpaid order. Confirm no payment was received.';
+ const message=['family_resolution','family_manual'].includes(plan.kind)?plan.message:plan.kind==='credit'?'Cancel the undelivered order and credit ৳'+Number(o.price).toFixed(2)+'. Confirm NO delivery and NO refund was made.':plan.kind==='family'?'Cancel only the verified unsent Family order. '+(plan.refundPending?'Verified payment will need Credit settlement afterward.':'Due reversal: ৳'+Number(plan.amount).toFixed(2)):plan.kind==='reseller'?'Cancel and reverse ৳'+Number(plan.q.amount).toFixed(2)+' of the reseller charge. No delivered access.':'Cancel this unpaid order. Confirm no payment was received.';
  return {token,message};
 }
 async function applyOrderControl(o,action,actor,token){
@@ -2288,7 +2289,7 @@ async function applyOrderControl(o,action,actor,token){
    const q=orderControlQuotes.get(token);if(!q||q.actor!==String(actor)||q.id!==o.id||q.until<Date.now())throw Error('Confirmation expired. Reopen cancellation.');
    orderControlQuotes.delete(token);
    if(q.plan.kind==='family_resolution')return await youtubeFamilyInvites.resolveAdminCancellation(o.id,actor,q.plan.signature);
-   if(q.plan.kind==='family'){await youtubeFamilyInvites.executeOrderCancellation(o.id,actor,q.plan.signature);}
+   if(['family','family_manual'].includes(q.plan.kind)){await youtubeFamilyInvites.executeOrderCancellation(o.id,actor,q.plan.signature,{manual:q.plan.kind==='family_manual'});}
    else{const result=adminOrderControls.apply(data,o,q.plan,actor,dhakaToday());if(result.credit)customerCredit.markPending(o);await saveData({strict:true});if(result.credit)customerCredit.finish(o);}
   }else throw Error('Invalid order action.');
   try{if((data.orders||[]).includes(o))await syncOrderTelegramMessages(o);else await youtubeFamilyInvites.refreshNotice(o);}catch{}
@@ -2299,21 +2300,22 @@ async function applyOrderControl(o,action,actor,token){
 app.post('/api/admin/orders/:id/control',async(req,res)=>{
  if(!adminAuth(req,res))return;
  try{const o=adminOrderControls.lookup(data,req.params.id),actor=String(webUser(req).id),action=String(req.body?.action||'');
-  if(action==='prepare')return res.json({ok:true,...await prepareOrderControl(o,actor)});
+  if(['prepare','manual'].includes(action))return res.json({ok:true,...await prepareOrderControl(o,actor,action==='manual')});
   return res.json({ok:true,...await applyOrderControl(o,action,actor,req.body?.token)});
  }catch(e){return res.status(409).json({ok:false,error:e.message});}
 });
 async function orderControlMenu(ctx,o){
  const rows=[];
  if(!['Completed','Cancelled','Canceled','Refunded','Rejected','Expired','Replaced','Partially Completed'].includes(o.status))rows.push([{text:o.adminHold?'RESUME ORDER':'HOLD ORDER',callback_data:'oc:'+(o.adminHold?'resume':'hold')+':'+o.id,style:o.adminHold?'success':'primary'}],[{text:'CANCEL ORDER',callback_data:'oc:prepare:'+o.id,style:'danger'}]);
+ if(rows.length&&adminOrderControls.isFamily(o)&&!['Completed','Cancelled','Canceled','Refunded','Rejected','Expired','Replaced','Partially Completed'].includes(o.status))rows.push([{text:'MANUAL CANCEL · GOOGLE CHECKED',callback_data:'oc:manual:'+o.id,style:'danger'}]);
  else if(canIssueCustomerCredit(o))rows.push([{text:'CREDIT VERIFIED PAYMENT',callback_data:'oc:prepare:'+o.id,style:'success'}]);
  return ctx.reply('ORDER MANAGEMENT · '+o.id+'\n'+String(o.product||'Order')+'\nStatus: '+(o.adminHold?'ON HOLD · ':'')+o.status+'\nPayment: '+String(o.paymentStatus||'—'),{reply_markup:{inline_keyboard:rows}});
 }
 bot.command('ordercontrol',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;try{return orderControlMenu(ctx,adminOrderControls.lookup(data,commandArgs(ctx).trim()));}catch(e){return ctx.reply('Open Admin Order Management or use /ordercontrol ORDER_ID. '+e.message);}});
-bot.action(/^oc:(hold|resume|prepare|open):([A-Za-z0-9-]{1,45})$/,async ctx=>{
+bot.action(/^oc:(hold|resume|prepare|manual|open):([A-Za-z0-9-]{1,45})$/,async ctx=>{
  await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
  try{const o=adminOrderControls.lookup(data,ctx.match[2]),action=ctx.match[1];if(action==='open')return orderControlMenu(ctx,o);
- if(action==='prepare'){const q=await prepareOrderControl(o,ctx.from.id);if(q.needsReview)return ctx.reply(q.message);return ctx.reply(q.message,{reply_markup:{inline_keyboard:[[{text:'CONFIRM',callback_data:'oc:confirm:'+q.token,style:'danger'}],[{text:'BACK',callback_data:'oc:open:'+o.id}]]}});}
+ if(['prepare','manual'].includes(action)){const q=await prepareOrderControl(o,ctx.from.id,action==='manual');if(q.needsReview)return ctx.reply(q.message);return ctx.reply(q.message,{reply_markup:{inline_keyboard:[[{text:'CONFIRM',callback_data:'oc:confirm:'+q.token,style:'danger'}],[{text:'BACK',callback_data:'oc:open:'+o.id}]]}});}
  await applyOrderControl(o,action,ctx.from.id);return orderControlMenu(ctx,o);
  }catch(e){return ctx.reply(e.message);}
 });
