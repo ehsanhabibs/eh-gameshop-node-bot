@@ -166,9 +166,9 @@ test('Customer Mini App can view completed delivery details after the same five-
 
  test('Delivery review is isolated, native copy retains text symbols, and details toggle only the sample',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf("bot.command('stockdeliverydemo',",start);assert.ok(start>=0&&end>start);const demo=index.slice(start,end);for(const token of ['icons.mail','icons.password','icons.profile','icons.pin','icons.hourglass','type="copy_text"','ACCOUNT INFORMATION','align="center"','delivery_review:','requireAdmin(ctx)','editMessageText'])assert.ok(demo.includes(token),token);assert.doesNotMatch(demo,/saveData|data\.orders|deliverFulfillment|mainDeliveryTemplate/);});
 
-test('Original delivery review preserves upright tagline and two-column fields; gallery uses regular tagline and compact footer',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf('// Review gallery only',start),original=index.slice(start,end);assert.ok(start>=0&&end>start);assert.ok(original.includes('<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(original.includes("esc(symbol+' '+label)"));assert.ok(original.includes('TAP TO VIEW'));const gallery=index.slice(end,index.indexOf('async function runDeliveryGallery(',end));assert.ok(gallery.includes('𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(gallery.includes(' · ⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ'));assert.ok(!gallery.includes('<sup>'));assert.ok(!gallery.includes('<u>'));});
+test('Original delivery review preserves upright tagline and two-column fields; gallery uses regular tagline and compact footer',()=>{const start=index.indexOf('function deliveryReviewCard('),end=index.indexOf('// Review gallery only',start),original=index.slice(start,end);assert.ok(start>=0&&end>start);assert.ok(original.includes('<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(original.includes("esc(symbol+' '+label)"));assert.ok(original.includes('TAP TO VIEW'));const gallery=index.slice(end,index.indexOf('async function runDeliveryGallery(',end));assert.ok(gallery.includes('𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td>'));assert.ok(gallery.includes('<small>⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH Gameshop</small>'));assert.ok(!gallery.includes('<sup>'));assert.ok(!gallery.includes('<u>'));});
 
-test('Delivery gallery uses product and duration beside Copy, copy-only order ID in compact footer, no amount, and no outer border',()=>{
+test('Delivery gallery uses copyable order ID beside product and centered Copy Info and branding',()=>{
  const start=index.indexOf('function deliveryGalleryCard('),end=index.indexOf('async function runDeliveryGallery(',start);
  assert.ok(start>=0&&end>start);
  const source=index.slice(start,end);
@@ -181,16 +181,16 @@ test('Delivery gallery uses product and duration beside Copy, copy-only order ID
  assert.deepEqual(tables.map(t=>Boolean(t[1])),[false,false,true,false]);
  assert.ok(tables.every(t=>!t[2].includes('<table')));
  assert.doesNotMatch(tables[0][2],/Order ID|PR-4827/);assert.equal((tables[0][2].match(/<tr>/g)||[]).length,1);
- assert.equal((html.match(/PR-4827/g)||[]).length,1);
- assert.match(tables[1][2],/<td><b>Prime Video<\/b> · 1 Month<\/td><td align="right"><tg-button type="copy_text"/);
+ assert.equal((html.match(/PR-4827/g)||[]).length,2);
+ assert.match(tables[1][2],/<td><b>Prime Video<\/b> · 1 Month<\/td><td align="right"><tg-button type="copy_text" style="link" text="PR-4827">PR-4827<\/tg-button>/);
  assert.doesNotMatch(html,/ACCOUNT INFORMATION|ᴀᴄᴄᴏᴜɴᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ/);
  assert.doesNotMatch(tables[0][2],/Prime Video/);
  const rows=[...tables[2][2].matchAll(/<tr>(.*?)<\/tr>/gs)];
  assert.equal(rows.length,5);
  assert.ok(rows.every(r=>(r[1].match(/<td(?:\s|>)/g)||[]).length===3));
  assert.match(tables[2][2],/ᴇxᴘɪʀʏ ᴅᴀᴛᴇ/);
- assert.doesNotMatch(html,/৳80|৳250/);assert.equal((tables[3][2].match(/<tr>/g)||[]).length,1);assert.match(tables[3][2],/type="copy_text" style="link" text="PR-4827">Order ID<\/tg-button>/);
- assert.match(html,/ · ⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop<\/small>/);
+ assert.doesNotMatch(html,/৳80|৳250/);assert.equal((tables[3][2].match(/<tr>/g)||[]).length,2);assert.match(tables[3][2],/<td align="center"><tg-button type="copy_text" style="primary"[^>]*>Copy Info<\/tg-button>/);
+ assert.match(html,/<td align="center"><small>⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH Gameshop<\/small><\/td>/);
 });
 
 test('Spinner and Search Dots animate one loading message then send the same card with native celebration',async()=>{
