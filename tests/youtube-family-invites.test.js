@@ -687,3 +687,16 @@ test('short invite refreshes saved full capacity on demand after manual cancella
  await post('result',{...cancellation,outcome:'cancelled'});
  assert.deepEqual(data.ledger,[]);assert.equal(data.youtubeFamilyInvites.at(-1).state,'cancelled');
 });
+
+// A busy invitation must not cause an order or financial cancellation.
+test('admin cancellation reports active invitation and preserves order and ledger', async()=>{
+ const order={id:'YT6866',type:'family',status:'In Progress',items:[{id:'i1',email:'a@example.test',status:'Pending Review'}]};
+ const job={id:'j1',orderId:order.id,itemId:'i1',email:'a@example.test',manager:'m@example.test',state:'sending'};
+ const data={youtubeRequests:[order],youtubeFamilyInvites:[job],ledger:[]};
+ const before=structuredClone({order,job,ledger:data.ledger});
+ const service=mount({data,requireAdmin:async()=>true,save:async()=>{throw Error('must not save');},updateParent:()=>{},notifyOwner:async()=>{},app:{post:()=>{}},bot:{command:()=>{},telegram:{sendMessage:async()=>{}}}});
+ const q=await service.prepareAdminCancellation(order.id);
+ assert.equal(q.needsReview,true);assert.match(q.message,/being sent/);
+ assert.deepEqual({order,job,ledger:data.ledger},before);
+ await assert.rejects(service.executeOrderCancellation(order.id,'1'),/Active send/);
+});
