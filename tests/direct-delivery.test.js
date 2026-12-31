@@ -23,3 +23,5 @@ test('long Netflix link gets an exact link-only copy code block and day-first da
  assert.equal(body,link.replace('&','&amp;'));
  assert.doesNotMatch(view.text,/Long-press|2027-01-03/);
 });
+
+test('Manual delivery queue excludes closed, delivered, sandbox, held and uncertain orders',()=>{const order={id:'O1',resellerId:'123',status:'Awaiting Stock',paymentStatus:'Due'},item={product:'Surfshark VPN',status:'Manual Delivery',paymentStatus:'Due'};assert.equal(d.manualEligible({},order,item),true);for(const patch of [{status:'Cancelled'},{status:'Completed'},{adminHold:{}},{isTest:true},{sandbox:true}])assert.equal(d.manualEligible({},{...order,...patch},item),false);for(const patch of [{status:'Completed'},{status:'Refunded'},{deliveryAttempt:{}},{stockId:'STK-1'},{deliveredAt:'2026-12-31'}])assert.equal(d.manualEligible({},order,{...item,...patch}),false);const delivered={product:'Netflix',status:'Completed',directDelivery:{type:'link'}};assert.equal(d.manualEligible({},order,delivered),false);assert.equal(d.manualEligible({},{...order,status:'Completed'},delivered,{replacement:true}),true);});
