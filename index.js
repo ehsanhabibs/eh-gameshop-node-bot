@@ -746,7 +746,7 @@ function catalogStockPageHtml(number){
 bot.action(/^stockcatalog:(\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;return showStockRichScreen(ctx,catalogStockPageHtml(Number(ctx.match[1])));});
 bot.action(/^stockcatalogpick:([a-f0-9]{24})$/,async ctx=>{await ctx.answerCbQuery();if(!await requireAdmin(ctx))return;const p=catalogStock.resolve(catalogStock.stockProducts(data.products),ctx.match[1]);if(!p)return ctx.reply('Product unavailable. Reopen /addstock.');return startStockAddFlow(ctx,p.name,ctx.match[1]);});
 // Button-driven catalogue editor. Drafts live only in the admin's private session.
-const productEditorRows=()=> (data.products||[]).filter(p=>catalogStock.shopKey(p)<0&&!topup.isTopup(p.name));
+const productEditorRows=()=> (data.products||[]).filter(p=>!p.deletedAt&&catalogStock.shopKey(p)<0&&!topup.isTopup(p.name));
 function productEditorButton(label,action,style='primary'){return {text:label,callback_data:action,style};}
 function productEditorMenu(ctx,page=0){
  const pg=catalogStock.page(productEditorRows(),page,7);
@@ -760,7 +760,10 @@ function productEditorDetail(ctx,p){
  return ctx.reply(p.name+' · '+serviceDelivery.display(p)+'\nPrice: ৳'+p.price+'\nDelivery: '+serviceDelivery.TYPES[mode]+(p.manualOnly?' · Manual account delivery':'')+'\nStore: '+(p.storePlacement==='featured'?'FEATURED':'OTHER PRODUCTS')+'\nAvailability: '+(p.active===false?'OFF':'ON'),{reply_markup:{inline_keyboard:[
  [productEditorButton(p.active===false?'○ OFF · ENABLE':'● ON · DISABLE','pm:active:'+(p.active===false?'on':'off')+':'+ref,p.active===false?'danger':'success')],
  [productEditorButton(p.storePlacement==='featured'?'★ FEATURED · MOVE TO OTHER':'OTHER PRODUCTS · FEATURE','pm:placement:'+(p.storePlacement==='featured'?'other':'featured')+':'+ref)],
- [productEditorButton('EDIT PACKAGE & DELIVERY','pm:edit:'+ref),productEditorButton('＋ ADD PACKAGE','pm:package:'+ref,'success')],
+ [productEditorButton('EDIT PACKAGE & DELIVERY','pm:edit:'+ref)],
+ [productEditorButton('＋ ADD PACKAGE','pm:package:'+ref,'success')],
+ [productEditorButton('EDIT PRODUCT NAME','pm:rename:'+ref)],
+ [productEditorButton('DELETE PRODUCT / PACKAGE','pm:delete:'+ref,'danger')],
  [productEditorButton('BACK TO PRODUCTS','pm:list:0')]
  ]}});
 }
@@ -772,11 +775,27 @@ function productEditorDraft(ctx,f){
  f.step='confirm';return ctx.reply('REVIEW PRODUCT\n'+f.name+' · '+serviceDelivery.label(f.days)+'\nPrice: ৳'+f.price+'\nDelivery: '+(f.manualOnly?'Manual account delivery':serviceDelivery.TYPES[f.type])+'\nStore: '+(f.placement==='featured'?'FEATURED':'OTHER PRODUCTS')+'\nAvailability: '+(f.active?'ON':'OFF'),{reply_markup:{inline_keyboard:[[productEditorButton('CONFIRM & SAVE','pm:save:'+f.token,'success')],[productEditorButton('CANCEL','pm:abort','danger')]]}});
 }
 const productEditorBusy=new Set();
+function productRenameBlocked(p){const name=domain.normalizeProductKey(p.name);const refs=x=>String(x.productId||'')===String(p.id||'__missing')||domain.normalizeProductKey(x.product||'')===name;return (data.stocks||[]).some(refs)||[...(data.orders||[]),...(data.youtubeRequests||[])].some(o=>refs(o)||(o.items||[]).some(refs))||Object.values(data.resellers||{}).some(r=>Object.keys(r.specialPrices||{}).some(k=>String(k).includes(String(p.id||'__missing'))||domain.normalizeProductKey(k).includes(name)));}
+
 function productEditorAllowed(ctx){return ctx.chat?.type==='private'&&isAdmin(ctx);}
 bot.command('products',async ctx=>{if(productEditorAllowed(ctx))return productEditorMenu(ctx);});
 bot.action('stockcatalognew',async ctx=>{await ctx.answerCbQuery();if(productEditorAllowed(ctx))return productEditorStart(ctx);});
 bot.action(/^pm:(new|abort|list:\d+)$/,async ctx=>{await ctx.answerCbQuery();if(!productEditorAllowed(ctx))return;const action=ctx.match[1];if(productEditorBusy.has(String(ctx.from.id)))return ctx.reply('Saving product.');if(action==='new')return productEditorStart(ctx);if(stockFlows.get(ctx.from.id)?.mode==='productEditor')stockFlows.delete(ctx.from.id);return productEditorMenu(ctx,action.startsWith('list:')?Number(action.slice(5)):0);});
 bot.action(/^pm:(open|edit|package):([a-f0-9]{24})$/,async ctx=>{await ctx.answerCbQuery();if(!productEditorAllowed(ctx))return;const p=catalogStock.resolve(productEditorRows(),ctx.match[2]);if(!p)return ctx.reply('Package not found. Reopen /products.');return ctx.match[1]==='open'?productEditorDetail(ctx,p):productEditorStart(ctx,p,ctx.match[1]==='package');});
+bot.action(/^pm:(rename|delete):([a-f0-9]{24})$/,async ctx=>{
+ await ctx.answerCbQuery();if(!productEditorAllowed(ctx))return;const p=catalogStock.resolve(productEditorRows(),ctx.match[2]);if(!p)return ctx.reply('Package not found. Reopen /products.');if(productEditorBusy.has(String(ctx.from.id)))return ctx.reply('Saving product.');
+ const action=ctx.match[1];if(action==='rename'&&productRenameBlocked(p))return ctx.reply('This product has linked stock, orders or pricing. Rename requires a linked-record migration. You may disable it instead.');
+ const f={mode:'productEditor',step:action==='rename'?'renameName':'deleteConfirm',chatId:ctx.chat.id,token:crypto.randomBytes(6).toString('hex'),oldRef:catalogStock.token(p),oldStamp:JSON.stringify(p),expires:Date.now()+900000};stockFlows.set(ctx.from.id,f);
+ return ctx.reply(action==='rename'?'Current name: '+p.name+'\nEnter the corrected product name:':'DELETE PRODUCT / PACKAGE\n'+p.name+' · '+serviceDelivery.display(p)+'\nThis removes the selected package from the store and Product Management. Previous orders, stock and financial history are retained.',{reply_markup:{inline_keyboard:[...(action==='delete'?[[productEditorButton('CONFIRM DELETE','pm:remove:'+f.token,'danger')]]:[]),[productEditorButton('CANCEL','pm:abort','danger')]]}});
+});
+bot.action(/^pm:(renameSave|remove):([a-f0-9]{12})$/,async ctx=>{
+ await ctx.answerCbQuery();if(!productEditorAllowed(ctx))return;const key=String(ctx.from.id),f=stockFlows.get(ctx.from.id),rename=ctx.match[1]==='renameSave';if(f?.mode!=='productEditor'||String(f.chatId)!==String(ctx.chat.id)||f.token!==ctx.match[2]||f.expires<Date.now()||f.step!==(rename?'renameConfirm':'deleteConfirm')||productEditorBusy.has(key))return ctx.reply('Confirmation expired. Reopen /products.');
+ const previous=data.products,p=catalogStock.resolve(productEditorRows(),f.oldRef);if(!p||JSON.stringify(p)!==f.oldStamp)return ctx.reply('Product changed. Reopen /products.');if(rename&&productRenameBlocked(p))return ctx.reply('Linked records found. Rename needs manual migration.');
+ if(rename&&previous.some(x=>x!==p&&!x.deletedAt&&domain.normalizeProductKey(x.name)===domain.normalizeProductKey(f.name)&&Number(x.durationDays)===Number(p.durationDays)&&(x.fulfillmentType||'account')===(p.fulfillmentType||'account')))return ctx.reply('This package already exists.');
+ const now=new Date().toISOString(),item=rename?{...p,name:f.name,updatedAt:now}:{...p,active:false,deletedAt:now,deletedBy:key,updatedAt:now};productEditorBusy.add(key);stockFlows.delete(ctx.from.id);data.products=previous.map(x=>x===p?item:x);
+ try{await saveData({strict:true});}catch(e){return ctx.reply('Save not confirmed. Reopen /products before retrying.');}finally{productEditorBusy.delete(key);}
+ return rename?productEditorDetail(ctx,item):productEditorMenu(ctx);
+});
 bot.action(/^pm:(active:(?:on|off)|placement:(?:featured|other)):([a-f0-9]{24})$/,async ctx=>{
  await ctx.answerCbQuery();if(!productEditorAllowed(ctx))return;const p=catalogStock.resolve(productEditorRows(),ctx.match[2]);if(!p)return ctx.reply('Package not found.');
  const key=String(ctx.from.id);if(productEditorBusy.has(key))return ctx.reply('Saving product.');productEditorBusy.add(key);
@@ -797,7 +816,7 @@ bot.action(/^pm:save:([a-f0-9]{12})$/,async ctx=>{
  try{
   if(f.oldRef&&(!old||JSON.stringify(old)!==f.oldStamp))throw Error('Package changed. Reopen it.');
   const parsed=catalogStock.parseNewProduct([f.name,f.price,f.days,f.type].join(' | '),old),existing=Array.isArray(previous)&&previous.length?previous:[...resellerProductCatalog(),...portalCatalog().filter(p=>!resellerProductCatalog().some(x=>domain.normalizeProductKey(x.name)===domain.normalizeProductKey(p.name)))];
-  if(existing.some(x=>x!==old&&domain.normalizeProductKey(x.name)===domain.normalizeProductKey(parsed.name)&&Number(x.durationDays)===Number(parsed.durationDays)&&(x.fulfillmentType||'account')===parsed.fulfillmentType))throw Error('This package already exists. Edit it instead.');
+  if(existing.some(x=>x!==old&&!x.deletedAt&&domain.normalizeProductKey(x.name)===domain.normalizeProductKey(parsed.name)&&Number(x.durationDays)===Number(parsed.durationDays)&&(x.fulfillmentType||'account')===parsed.fulfillmentType))throw Error('This package already exists. Edit it instead.');
   const now=new Date().toISOString(),item={...(old||{id:crypto.randomUUID(),createdAt:now}),...parsed,manualOnly:f.manualOnly,storePlacement:f.placement,active:f.active,updatedAt:now};
   productEditorBusy.add(key);stockFlows.delete(ctx.from.id);data.products=old?existing.map(p=>p===old?item:p):[...existing,item];
   await saveData({strict:true});return await productEditorDetail(ctx,item);
@@ -1299,6 +1318,7 @@ bot.on("text", async (ctx, next) => {
   if(flow.mode==='productEditor'){
     if(!productEditorAllowed(ctx)||String(flow.chatId)!==String(ctx.chat.id))return next();
     if(flow.expires<Date.now()){stockFlows.delete(ctx.from.id);return ctx.reply('Product session expired. Reopen /products.');}
+    if(flow.step==='renameName'){if(input.length<2||input.length>80||/[|\x00-\x1f\x7f]/.test(input)||catalogStock.shopKey({name:input})>=0||topup.isTopup(input))return ctx.reply('Enter a valid non-specialized product name.');flow.name=input.replace(/\s+/g,' ');flow.step='renameConfirm';return ctx.reply('CONFIRM PRODUCT NAME\n'+flow.name,{reply_markup:{inline_keyboard:[[productEditorButton('CONFIRM & SAVE','pm:renameSave:'+flow.token,'success')],[productEditorButton('CANCEL','pm:abort','danger')]]}});}
     if(flow.step==='name'){if(input.length<2||input.length>80||/[|\x00-\x1f\x7f]/.test(input))return ctx.reply('Enter a valid product name.');flow.name=input;flow.step='days';return ctx.reply('Enter package duration (e.g. 30 or 3 Months).');}
     if(flow.step==='days'){try{flow.days=serviceDelivery.days(input);}catch(e){return ctx.reply(e.message);}flow.step='price';return ctx.reply('Enter price in BDT.');}
     if(flow.step==='price'){const price=Number(input);if(!Number.isFinite(price)||price<=0||price>1000000||Math.abs(price*100-Math.round(price*100))>1e-6)return ctx.reply('Enter a valid price (maximum 2 decimals).');flow.price=price;flow.step='type';const choice=(label,v)=>productEditorButton(label,'pm:choose:'+flow.token+':'+v);return ctx.reply('DELIVERY SETTINGS',{reply_markup:{inline_keyboard:[[choice('ACCOUNT · STOCK DELIVERY','account')],[choice('MANUAL ACCOUNT DELIVERY','manual')],[choice('INVITATION · EMAIL','invite')],[choice('ACTIVATION · ACCOUNT','activation')],[choice('TOP-UP · UID (CUSTOMER)','uid')]]}});}
@@ -2271,12 +2291,13 @@ const resellerCancelRestock=require('./lib/reseller-cancel-restock');
 const adminOrderControls=require('./lib/admin-order-controls');
 const orderControlQuotes=new Map(),orderControlBusy=new Set();
 function orderControlCheck(o){if(serviceLocks.has(o.id)||topupCompletionLocks.has(o.id)||cancelRestockBusy.has(o.id)||(o.items||[]).some(i=>customerFulfillmentLocks.has(i.id)||directLocks.has(i.id)||i.deliveryAttempt))throw Error('Delivery in progress or uncertain. Review before changing this order.');}
-async function prepareOrderControl(o,actor){
+async function prepareOrderControl(o,actor,manual=false){
  orderControlCheck(o);const plan=adminOrderControls.plan(data,o,dhakaToday());
- if(plan.kind==='family'){const q=await youtubeFamilyInvites.prepareAdminCancellation(o.id);if(q.needsReview)return {needsReview:true,message:'Google invitation verification requested. Refresh and retry after the check completes.'};plan.signature=q.signature;plan.refundPending=q.refundPending;plan.amount=q.amount;}
+ if(manual){if(plan.kind!=='family')throw Error('Manual Google cancellation is only for open Family orders.');const q=await youtubeFamilyInvites.prepareManualCancellation(o.id);Object.assign(plan,{kind:'family_manual',signature:q.signature,message:q.message});}
+ else if(plan.kind==='family'){const q=await youtubeFamilyInvites.prepareAdminCancellation(o.id);if(q.needsReview)return {needsReview:true,message:q.message||'Google invitation verification requested. Retry after the check completes.'};plan.signature=q.signature;plan.refundPending=q.refundPending;plan.amount=q.amount;if(q.resolution){plan.kind='family_resolution';plan.message=q.message;}}
  const now=Date.now();for(const [k,v] of orderControlQuotes)if(v.until<=now)orderControlQuotes.delete(k);while(orderControlQuotes.size>=100)orderControlQuotes.delete(orderControlQuotes.keys().next().value);
  const token=crypto.randomBytes(12).toString('hex');orderControlQuotes.set(token,{actor:String(actor),id:o.id,plan,until:now+120000});
- const message=plan.kind==='credit'?'Cancel the undelivered order and credit ৳'+Number(o.price).toFixed(2)+'. Confirm NO delivery and NO refund was made.':plan.kind==='family'?'Cancel only the verified unsent Family order. '+(plan.refundPending?'Verified payment will need Credit settlement afterward.':'Due reversal: ৳'+Number(plan.amount).toFixed(2)):plan.kind==='reseller'?'Cancel and reverse ৳'+Number(plan.q.amount).toFixed(2)+' of the reseller charge. No delivered access.':'Cancel this unpaid order. Confirm no payment was received.';
+ const message=['family_resolution','family_manual'].includes(plan.kind)?plan.message:plan.kind==='credit'?'Cancel the undelivered order and credit ৳'+Number(o.price).toFixed(2)+'. Confirm NO delivery and NO refund was made.':plan.kind==='family'?'Cancel only the verified unsent Family order. '+(plan.refundPending?'Verified payment will need Credit settlement afterward.':'Due reversal: ৳'+Number(plan.amount).toFixed(2)):plan.kind==='reseller'?'Cancel and reverse ৳'+Number(plan.q.amount).toFixed(2)+' of the reseller charge. No delivered access.':'Cancel this unpaid order. Confirm no payment was received.';
  return {token,message};
 }
 async function applyOrderControl(o,action,actor,token){
@@ -2287,7 +2308,8 @@ async function applyOrderControl(o,action,actor,token){
   else if(action==='confirm'){
    const q=orderControlQuotes.get(token);if(!q||q.actor!==String(actor)||q.id!==o.id||q.until<Date.now())throw Error('Confirmation expired. Reopen cancellation.');
    orderControlQuotes.delete(token);
-   if(q.plan.kind==='family'){await youtubeFamilyInvites.executeOrderCancellation(o.id,actor,q.plan.signature);}
+   if(q.plan.kind==='family_resolution')return await youtubeFamilyInvites.resolveAdminCancellation(o.id,actor,q.plan.signature);
+   if(['family','family_manual'].includes(q.plan.kind)){await youtubeFamilyInvites.executeOrderCancellation(o.id,actor,q.plan.signature,{manual:q.plan.kind==='family_manual'});}
    else{const result=adminOrderControls.apply(data,o,q.plan,actor,dhakaToday());if(result.credit)customerCredit.markPending(o);await saveData({strict:true});if(result.credit)customerCredit.finish(o);}
   }else throw Error('Invalid order action.');
   try{if((data.orders||[]).includes(o))await syncOrderTelegramMessages(o);else await youtubeFamilyInvites.refreshNotice(o);}catch{}
@@ -2298,27 +2320,28 @@ async function applyOrderControl(o,action,actor,token){
 app.post('/api/admin/orders/:id/control',async(req,res)=>{
  if(!adminAuth(req,res))return;
  try{const o=adminOrderControls.lookup(data,req.params.id),actor=String(webUser(req).id),action=String(req.body?.action||'');
-  if(action==='prepare')return res.json({ok:true,...await prepareOrderControl(o,actor)});
+  if(['prepare','manual'].includes(action))return res.json({ok:true,...await prepareOrderControl(o,actor,action==='manual')});
   return res.json({ok:true,...await applyOrderControl(o,action,actor,req.body?.token)});
  }catch(e){return res.status(409).json({ok:false,error:e.message});}
 });
 async function orderControlMenu(ctx,o){
  const rows=[];
  if(!['Completed','Cancelled','Canceled','Refunded','Rejected','Expired','Replaced','Partially Completed'].includes(o.status))rows.push([{text:o.adminHold?'RESUME ORDER':'HOLD ORDER',callback_data:'oc:'+(o.adminHold?'resume':'hold')+':'+o.id,style:o.adminHold?'success':'primary'}],[{text:'CANCEL ORDER',callback_data:'oc:prepare:'+o.id,style:'danger'}]);
+ if(rows.length&&adminOrderControls.isFamily(o)&&!['Completed','Cancelled','Canceled','Refunded','Rejected','Expired','Replaced','Partially Completed'].includes(o.status))rows.push([{text:'MANUAL CANCEL · GOOGLE CHECKED',callback_data:'oc:manual:'+o.id,style:'danger'}]);
  else if(canIssueCustomerCredit(o))rows.push([{text:'CREDIT VERIFIED PAYMENT',callback_data:'oc:prepare:'+o.id,style:'success'}]);
  return ctx.reply('ORDER MANAGEMENT · '+o.id+'\n'+String(o.product||'Order')+'\nStatus: '+(o.adminHold?'ON HOLD · ':'')+o.status+'\nPayment: '+String(o.paymentStatus||'—'),{reply_markup:{inline_keyboard:rows}});
 }
 bot.command('ordercontrol',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;try{return orderControlMenu(ctx,adminOrderControls.lookup(data,commandArgs(ctx).trim()));}catch(e){return ctx.reply('Open Admin Order Management or use /ordercontrol ORDER_ID. '+e.message);}});
-bot.action(/^oc:(hold|resume|prepare|open):([A-Za-z0-9-]{1,45})$/,async ctx=>{
+bot.action(/^oc:(hold|resume|prepare|manual|open):([A-Za-z0-9-]{1,45})$/,async ctx=>{
  await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
  try{const o=adminOrderControls.lookup(data,ctx.match[2]),action=ctx.match[1];if(action==='open')return orderControlMenu(ctx,o);
- if(action==='prepare'){const q=await prepareOrderControl(o,ctx.from.id);if(q.needsReview)return ctx.reply(q.message);return ctx.reply(q.message,{reply_markup:{inline_keyboard:[[{text:'CONFIRM',callback_data:'oc:confirm:'+q.token,style:'danger'}],[{text:'BACK',callback_data:'oc:open:'+o.id}]]}});}
+ if(['prepare','manual'].includes(action)){const q=await prepareOrderControl(o,ctx.from.id,action==='manual');if(q.needsReview)return ctx.reply(q.message);return ctx.reply(q.message,{reply_markup:{inline_keyboard:[[{text:'CONFIRM',callback_data:'oc:confirm:'+q.token,style:'danger'}],[{text:'BACK',callback_data:'oc:open:'+o.id}]]}});}
  await applyOrderControl(o,action,ctx.from.id);return orderControlMenu(ctx,o);
  }catch(e){return ctx.reply(e.message);}
 });
 bot.action(/^oc:confirm:([a-f0-9]{24})$/,async ctx=>{
  await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
- try{const q=orderControlQuotes.get(ctx.match[1]);if(!q)throw Error('Confirmation expired.');const o=adminOrderControls.lookup(data,q.id);await applyOrderControl(o,'confirm',ctx.from.id,ctx.match[1]);return orderControlMenu(ctx,o);}catch(e){return ctx.reply(e.message);}
+ try{const q=orderControlQuotes.get(ctx.match[1]);if(!q)throw Error('Confirmation expired.');const o=adminOrderControls.lookup(data,q.id);const result=await applyOrderControl(o,'confirm',ctx.from.id,ctx.match[1]);if(result.resolutionPending)await ctx.reply(result.message);return orderControlMenu(ctx,o);}catch(e){return ctx.reply(e.message);}
 });
 
 const cancelRestockSessions=new Map(),cancelRestockBusy=new Set();
