@@ -726,3 +726,17 @@ test('admin can verify and queue cancellation of a pending Google invitation wit
  assert.equal((await service.prepareAdminCancellation(order.id)).needsReview,true);
  await assert.rejects(service.executeOrderCancellation(order.id,'1'),/Active send/);
 });
+
+test('manual cancellation requires confirmation and preserves recognized advance on an undelivered Family order',async()=>{
+ const order={id:'YT6868',type:'family',status:'In Progress',resellerId:'123',price:100,items:[{id:'i1',email:'a@example.test',status:'Pending Review'}]};
+ const job={id:'j1',orderId:order.id,itemId:'i1',email:'a@example.test',manager:'m@example.test',state:'review',resultAt:Date.now()-600000};
+ const data={youtubeRequests:[order],youtubeFamilyInvites:[job],ledger:[{type:'SALE_DUE',resellerId:'123',orderId:order.id,debit:100,credit:0},{type:'DUE_PAYMENT',resellerId:'123',debit:0,credit:150}]};
+ const service=mount({data,requireAdmin:async()=>true,save:async()=>{},updateParent:()=>{},notifyOwner:async()=>{},app:{post:()=>{}},bot:{command:()=>{},telegram:{sendMessage:async()=>{}}}});
+ const balance=require('../lib/delivery-due').balance;
+ const before=balance(data,'123');assert.equal(before,-150);
+ await assert.rejects(service.executeOrderCancellation(order.id,'1',undefined,{manual:true}),/changed/);
+ const q=await service.prepareManualCancellation(order.id);assert.equal(q.amount,100);assert.equal(order.status,'In Progress');
+ await service.executeOrderCancellation(order.id,'1',q.signature,{manual:true});
+ assert.equal(order.status,'Cancelled');assert.equal(job.state,'cancelled');assert.equal(order.familyCancellation.manualGoogleVerified,true);assert.equal(balance(data,'123'),before);
+ await assert.rejects(service.executeOrderCancellation(order.id,'1',q.signature,{manual:true}),/undelivered/);
+});
