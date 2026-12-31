@@ -700,3 +700,29 @@ test('admin cancellation reports active invitation and preserves order and ledge
  assert.deepEqual({order,job,ledger:data.ledger},before);
  await assert.rejects(service.executeOrderCancellation(order.id,'1'),/Active send/);
 });
+
+test('admin can verify and queue cancellation of a pending Google invitation without changing due',async()=>{
+ const token='test-family-worker-token-for-regression',old=process.env.YOUTUBE_FAMILY_WORKER_TOKEN;
+ process.env.YOUTUBE_FAMILY_WORKER_TOKEN=token;
+ const commands=new Map(),routes=new Map();
+ const order={id:'YT6867',type:'family',status:'In Progress',items:[{id:'i1',email:'pending@example.test',status:'Pending Review'}]};
+ const invite={id:'j1',orderId:order.id,itemId:'i1',email:order.items[0].email,manager:'primary@example.test',state:'sent',resultAt:Date.now()-5000,source:'manual'};
+ const data={youtubeRequests:[order],youtubeFamilyInvites:[invite],ledger:[]};
+ let service;
+ try{service=mount({data,requireAdmin:async()=>true,save:async()=>{},updateParent:()=>{},notifyOwner:async()=>{},app:{post:(r,h)=>routes.set(r,h)},bot:{command:(n,h)=>commands.set(n,h),telegram:{sendMessage:async()=>{}}}});}
+ finally{if(old===undefined)delete process.env.YOUTUBE_FAMILY_WORKER_TOKEN;else process.env.YOUTUBE_FAMILY_WORKER_TOKEN=old;}
+ await commands.get('invitemanager')({from:{id:1},chat:{id:1,type:'private'},message:{text:'/invitemanager primary@example.test 0'},reply:async()=>{}});
+ const post=async(route,body)=>{let result;await routes.get('/api/youtube-family/'+route)({body:{manager:invite.manager,...body},get:()=> 'Bearer '+token},{set(){},json(v){result=v},sendStatus(v){result=v}});return result;};
+ const first=await service.prepareAdminCancellation(order.id);
+ assert.equal(first.needsReview,true);assert.equal(invite.state,'sent');assert.equal(order.adminHold,undefined);
+ const scan=(await post('claim',{supportsInspect:true})).job;assert.equal(scan.action,'inspect');
+ await post('result',{...scan,outcome:'inspected',snapshot:{free:4,members:[{email:invite.email,state:'invited'}]}});
+ const preview=await service.prepareAdminCancellation(order.id);
+ assert.equal(preview.resolution,true);assert.equal(invite.state,'sent');
+ await assert.rejects(service.resolveAdminCancellation(order.id,'1','invalid'),/state changed/);
+ const result=await service.resolveAdminCancellation(order.id,'1',preview.signature);
+ assert.equal(result.resolutionPending,true);assert.equal(invite.state,'cancel_queued');assert.equal(order.adminHold.by,'1');
+ assert.equal(order.status,'In Progress');assert.deepEqual(data.ledger,[]);
+ assert.equal((await service.prepareAdminCancellation(order.id)).needsReview,true);
+ await assert.rejects(service.executeOrderCancellation(order.id,'1'),/Active send/);
+});
