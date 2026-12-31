@@ -349,7 +349,7 @@ async function sendPreviewMessage(chatId,rendered){
 }
 function orderStatusHtml(order){
  const items=(order.items||[]).map(i=>`<tr><td>${esc(i.product||order.product||'Item')}</td><td>${esc(i.packageName||'—')}</td><td><b>${esc(i.status||order.status||'Pending')}</b></td></tr>`).join('');
- return `<h2>🧾 EH GAMESHOP · ORDER UPDATE</h2><table bordered compact><tr><th>ORDER ID</th><td><code>${esc(order.id)}</code></td></tr><tr><th>PRODUCT</th><td>${esc(order.product||order.packageName||'Order')}</td></tr><tr><th>ORDER STATUS</th><td><b>${esc(order.status||'Pending')}</b></td></tr><tr><th>PAYMENT STATUS</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr></table>${order.customerCredit?'<p>Previous credit: ৳'+(order.customerCredit.appliedMinor/100).toFixed(2)+' · New payment: ৳'+customerCredit.payable(order).toFixed(2)+'</p>':''}${order.customerCreditIssued?'<p>Verified payment credited: ৳'+(order.customerCreditIssued.minor/100).toFixed(2)+'</p>':''}${items?`<h3>ORDER ITEMS</h3><table bordered compact><tr><th>PRODUCT</th><th>PACKAGE</th><th>STATUS</th></tr>${items}</table>`:''}<p>EH Gameshop · Your order status is kept up to date in this message.</p>${unpaidCheckout.lateClaimable(order)?'<p>Payment time expired. Do not pay again. If you already paid, submit your original Transaction ID for verification.</p><tg-button-row><tg-button type="callback_data" data="cc:late:'+esc(order.id)+'">ALREADY PAID?</tg-button></tg-button-row>':''}${topup.awaitingUid(order)?'<p>Payment verified. Submit your Player UID.</p><tg-button-row><tg-button type="callback_data" style="primary" data="cc:ffuid:'+esc(order.id)+'">SUBMIT PLAYER UID</tg-button></tg-button-row>':''}`;
+ return `<h2>🧾 EH GAMESHOP · ORDER UPDATE</h2><table bordered compact><tr><th>ORDER ID</th><td><code>${esc(order.id)}</code></td></tr><tr><th>PRODUCT</th><td>${esc(order.product||order.packageName||'Order')}</td></tr><tr><th>ORDER STATUS</th><td><b>${esc(order.adminHold?'ON HOLD':order.status||'Pending')}</b></td></tr><tr><th>PAYMENT STATUS</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr></table>${order.customerCredit?'<p>Previous credit: ৳'+(order.customerCredit.appliedMinor/100).toFixed(2)+' · New payment: ৳'+customerCredit.payable(order).toFixed(2)+'</p>':''}${order.customerCreditIssued?'<p>Verified payment credited: ৳'+(order.customerCreditIssued.minor/100).toFixed(2)+'</p>':''}${items?`<h3>ORDER ITEMS</h3><table bordered compact><tr><th>PRODUCT</th><th>PACKAGE</th><th>STATUS</th></tr>${items}</table>`:''}<p>EH Gameshop · Your order status is kept up to date in this message.</p>${unpaidCheckout.lateClaimable(order)?'<p>Payment time expired. Do not pay again. If you already paid, submit your original Transaction ID for verification.</p><tg-button-row><tg-button type="callback_data" data="cc:late:'+esc(order.id)+'">ALREADY PAID?</tg-button></tg-button-row>':''}${topup.awaitingUid(order)?'<p>Payment verified. Submit your Player UID.</p><tg-button-row><tg-button type="callback_data" style="primary" data="cc:ffuid:'+esc(order.id)+'">SUBMIT PLAYER UID</tg-button></tg-button-row>':''}`;
 }
 function dueReviewHtml(request){
  const actions=duePayment.awaitingAuto(request)?'':request.status==='Pending'?`<tg-button-row>${request.transactionOnly?'':'<tg-button type="callback_data" style="success" data="duepay:confirm:'+esc(request.id)+'">CONFIRM PAYMENT</tg-button>'}<tg-button type="callback_data" style="danger" data="duepay:reject:${esc(request.id)}">REJECT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${request.status==='Confirmed'?'success':'danger'}">${esc(request.status)}</tg-button></tg-button-row>`;
@@ -391,7 +391,7 @@ function adminPaymentReviewHtml(order){
  if(order.orderType==='Free Fire Top-up'&&order.paymentStatus==='Verified')return topupDeliveryHtml(order);
  if(serviceDelivery.manual(order)&&order.paymentStatus==='Verified')return serviceOrderHtml(order);
  const actions=order.paymentStatus==='Pending Verification'?`<tg-button-row><tg-button type="callback_data" style="success" data="payverify:${esc(order.id)}">VERIFY PAYMENT</tg-button><tg-button type="callback_data" style="danger" data="payreject:${esc(order.id)}">REJECT PAYMENT</tg-button></tg-button-row>`:`<tg-button-row><tg-button type="disabled" style="${order.paymentStatus==='Verified'?'success':'danger'}">${esc(order.paymentStatus||'UPDATED')}</tg-button></tg-button-row>`;
- return `<h2>💳 ADMIN · PAYMENT REVIEW</h2><table bordered compact><tr><th>ORDER</th><td><code>${esc(order.id)}</code></td></tr><tr><th>CUSTOMER</th><td>${esc(order.customerName||'Customer')}</td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr>${order.customerCredit?'<tr><th>PREVIOUS CREDIT</th><td>৳'+(order.customerCredit.appliedMinor/100).toFixed(2)+'</td></tr><tr><th>NEW PAYMENT</th><td>৳'+customerCredit.payable(order).toFixed(2)+'</td></tr>':''}<tr><th>METHOD</th><td>${esc(order.paymentMethod||'—')}</td></tr><tr><th>TRANSACTION ID</th><td><code>${esc(order.transactionId||'—')}</code></td></tr><tr><th>PAYMENT</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>ORDER STATUS</th><td>${esc(order.status||'Pending')}</td></tr></table>${actions}${!order.resellerId&&order.paymentStatus==='Verified'&&(order.items||[]).some(i=>!customerDelivery.error(order,i))?'<tg-button-row><tg-button type="callback_data" style="primary" data="custdel:open:'+esc(order.id)+'">DELIVERY MANAGEMENT</tg-button></tg-button-row>':''}${canIssueCustomerCredit(order)?'<tg-button-row><tg-button type="callback_data" data="ccredit:open:'+esc(order.id)+'">CANCEL &amp; CREDIT PAYMENT</tg-button></tg-button-row>':''}`;
+ return `<h2>💳 ADMIN · PAYMENT REVIEW</h2><table bordered compact><tr><th>ORDER</th><td><code>${esc(order.id)}</code></td></tr><tr><th>CUSTOMER</th><td>${esc(order.customerName||'Customer')}</td></tr><tr><th>AMOUNT</th><td>৳${Number(order.price||0).toLocaleString('en-BD')}</td></tr>${order.customerCredit?'<tr><th>PREVIOUS CREDIT</th><td>৳'+(order.customerCredit.appliedMinor/100).toFixed(2)+'</td></tr><tr><th>NEW PAYMENT</th><td>৳'+customerCredit.payable(order).toFixed(2)+'</td></tr>':''}<tr><th>METHOD</th><td>${esc(order.paymentMethod||'—')}</td></tr><tr><th>TRANSACTION ID</th><td><code>${esc(order.transactionId||'—')}</code></td></tr><tr><th>PAYMENT</th><td><b>${esc(order.paymentStatus||'Pending')}</b></td></tr><tr><th>ORDER STATUS</th><td>${esc(order.status||'Pending')}</td></tr></table>${actions}${!order.resellerId&&order.paymentStatus==='Verified'&&(order.items||[]).some(i=>!customerDelivery.error(order,i))?'<tg-button-row><tg-button type="callback_data" style="primary" data="custdel:open:'+esc(order.id)+'">DELIVERY MANAGEMENT</tg-button></tg-button-row>':''}${canIssueCustomerCredit(order)?'<tg-button-row><tg-button type="callback_data" data="ccredit:open:'+esc(order.id)+'">CANCEL &amp; CREDIT PAYMENT</tg-button></tg-button-row>':''}<tg-button-row><tg-button type="callback_data" style="primary" data="oc:open:'+esc(order.id)+'">ORDER MANAGEMENT</tg-button></tg-button-row>`;
 }
 function timelineTime(value){return formatDhakaDateTime(value,{year:false,missing:'Time not recorded'});}
 function orderTimelineHtml(order,item,deliveryAt=null){const created=timelineTime(order.createdAt);const payment=order.resellerId?`● RESELLER CREDIT ORDER · ◷ ${created}`:order.paymentStatus==='Verified'?`● PAYMENT VERIFIED · ◷ ${timelineTime(order.paymentVerifiedAt)}`:`○ PAYMENT ${String(order.paymentStatus||'PENDING').toUpperCase()} · ◷ ${created}`;const deliveredAt=deliveryAt||item?.deliveredAt;const delivery=(item?.status==='Completed'||deliveryAt)?`● DELIVERY COMPLETED · ◷ ${timelineTime(deliveredAt)}`:`○ DELIVERY PENDING · ◷ ${timelineTime(order.updatedAt||order.createdAt)}`;return `<pre>● ORDER PLACED · ${created}\n│\n${payment}\n│\n${delivery}</pre>`;}
@@ -1952,6 +1952,7 @@ bot.action(/^pay(verify|reject):([A-Za-z0-9-]+)$/,(async ctx=>{await ctx.answerC
 const topupCompletionLocks=new Set();
 async function completeTopup(order){
  if(!order||order.orderType!=='Free Fire Top-up')throw Error('Free Fire order not found');
+ if(order.adminHold)throw Error('Order is on hold. Resume before delivery.');
  if(customerCredit.isPending(order)||!customerCredit.valid(data,order))throw Error('Credit allocation needs Admin review.');
  if(order.paymentStatus!=='Verified'&&!(order.resellerId&&order.paymentStatus==='Due'&&(data.ledger||[]).some(l=>l.orderId===order.id&&String(l.resellerId)===String(order.resellerId)&&l.type==='SALE_DUE')))throw Error('Verify payment or approved reseller credit first.');
  if(['Rejected','Cancelled','Canceled','Refunded'].includes(order.status))throw Error('Order is closed.');
@@ -2216,17 +2217,18 @@ async function stockBecameAvailable(){
  try{await notifyProductRequests();}catch(e){console.error('Product request availability check:',e.message);}
 }
 function deliverResellerAutoOrder(order){
- if(order.isTest===true||order.sandbox===true)return Promise.resolve([]);
+ if(order.adminHold||order.isTest===true||order.sandbox===true)return Promise.resolve([]);
  return serializeResellerDelivery(async()=>{
-  if(serviceDelivery.manual(order)||order.deliveryMode!=='Auto'||['Completed','Rejected','Cancelled','Canceled','Refunded'].includes(order.status))return [];
+  if(order.adminHold||serviceDelivery.manual(order)||order.deliveryMode!=='Auto'||['Completed','Rejected','Cancelled','Canceled','Refunded'].includes(order.status))return [];
   await drainWaitingResellerOrders(order.id);
   return deliverResellerAutoOrderOnce(order);
  });
 }
 async function deliverResellerAutoOrderOnce(order){
+ if(order.adminHold)return [];
  order.deliveryTemplateKey=order.deliveryTemplateKey||selectedDeliveryTemplate('reseller');
  const results=[];
- for(const item of order.items||[]){if(!direct.kind(item.product,data)||['Completed','Rejected','Processing','Cancelled','Canceled','Refunded'].includes(item.status)||item.deliveryAttempt)continue;if(direct.netflix(item.product)){item.status='Manual Delivery';continue;}let picked;try{picked=direct.prepare(data,order,item,dhakaToday());if(!picked){item.status='Manual Delivery';continue;}item.status='Processing';const deliveredToday=dhakaToday(),expiry=direct.datePlus(deliveredToday,Math.max(1,Number(item.durationDays)||30));await saveData({strict:true});const sent=await sendPreviewMessage(String(order.resellerId),direct.render(order,item,picked.payload,expiry));direct.complete(order,item,picked.payload,deliveredToday,picked.st);domain.trackTelegramMessage(item,{chatId:sent.chat.id,messageId:sent.message_id,kind:'delivery'});results.push({itemId:item.id,delivered:true});await saveData();}catch(e){if(item.status!=='Completed'){if(picked){picked.st.status='Available';picked.st.reservedForItemId=null;picked.st.testOrderId=null;}item.status='Manual Delivery';}results.push({itemId:item.id,delivered:item.status==='Completed'});}}
+ for(const item of order.items||[]){if(order.adminHold||!direct.kind(item.product,data)||['Completed','Rejected','Processing','Cancelled','Canceled','Refunded'].includes(item.status)||item.deliveryAttempt)continue;if(direct.netflix(item.product)){item.status='Manual Delivery';continue;}let picked;try{picked=direct.prepare(data,order,item,dhakaToday());if(!picked){item.status='Manual Delivery';continue;}item.status='Processing';const deliveredToday=dhakaToday(),expiry=direct.datePlus(deliveredToday,Math.max(1,Number(item.durationDays)||30));await saveData({strict:true});const sent=await sendPreviewMessage(String(order.resellerId),direct.render(order,item,picked.payload,expiry));direct.complete(order,item,picked.payload,deliveredToday,picked.st);domain.trackTelegramMessage(item,{chatId:sent.chat.id,messageId:sent.message_id,kind:'delivery'});results.push({itemId:item.id,delivered:true});await saveData();}catch(e){if(item.status!=='Completed'){if(picked){picked.st.status='Available';picked.st.reservedForItemId=null;picked.st.testOrderId=null;}item.status='Manual Delivery';}results.push({itemId:item.id,delivered:item.status==='Completed'});}}
  results.push(...await fulfillWaitingProfiles(order));
  order.status=domain.aggregateOrderStatus(order);order.updatedAt=new Date().toISOString();await saveData();await refreshResellerAdminNotice(order);return results;
 }
@@ -2256,6 +2258,59 @@ app.post("/api/admin/orders/:id/payment-transfer",async(req,res)=>{
 });
 const customerFulfillmentLocks=new Set();
 const resellerCancelRestock=require('./lib/reseller-cancel-restock');
+const adminOrderControls=require('./lib/admin-order-controls');
+const orderControlQuotes=new Map(),orderControlBusy=new Set();
+function orderControlCheck(o){if(serviceLocks.has(o.id)||topupCompletionLocks.has(o.id)||cancelRestockBusy.has(o.id)||(o.items||[]).some(i=>customerFulfillmentLocks.has(i.id)||directLocks.has(i.id)||i.deliveryAttempt))throw Error('Delivery in progress or uncertain. Review before changing this order.');}
+async function prepareOrderControl(o,actor){
+ orderControlCheck(o);const plan=adminOrderControls.plan(data,o,dhakaToday());
+ if(plan.kind==='family'){const q=await youtubeFamilyInvites.prepareAdminCancellation(o.id);if(q.needsReview)return {needsReview:true,message:'Google invitation verification requested. Refresh and retry after the check completes.'};plan.signature=q.signature;plan.refundPending=q.refundPending;plan.amount=q.amount;}
+ const now=Date.now();for(const [k,v] of orderControlQuotes)if(v.until<=now)orderControlQuotes.delete(k);while(orderControlQuotes.size>=100)orderControlQuotes.delete(orderControlQuotes.keys().next().value);
+ const token=crypto.randomBytes(12).toString('hex');orderControlQuotes.set(token,{actor:String(actor),id:o.id,plan,until:now+120000});
+ const message=plan.kind==='credit'?'Cancel the undelivered order and credit ৳'+Number(o.price).toFixed(2)+'. Confirm NO delivery and NO refund was made.':plan.kind==='family'?'Cancel only the verified unsent Family order. '+(plan.refundPending?'Verified payment will need Credit settlement afterward.':'Due reversal: ৳'+Number(plan.amount).toFixed(2)):plan.kind==='reseller'?'Cancel and reverse ৳'+Number(plan.q.amount).toFixed(2)+' of the reseller charge. No delivered access.':'Cancel this unpaid order. Confirm no payment was received.';
+ return {token,message};
+}
+async function applyOrderControl(o,action,actor,token){
+ if(orderControlBusy.has(o.id))throw Error('Order update in progress.');
+ orderControlCheck(o);orderControlBusy.add(o.id);
+ try{
+  if(action==='hold'||action==='resume'){adminOrderControls.hold(data,o,actor,action==='hold');await saveData({strict:true});}
+  else if(action==='confirm'){
+   const q=orderControlQuotes.get(token);if(!q||q.actor!==String(actor)||q.id!==o.id||q.until<Date.now())throw Error('Confirmation expired. Reopen cancellation.');
+   orderControlQuotes.delete(token);
+   if(q.plan.kind==='family'){await youtubeFamilyInvites.executeOrderCancellation(o.id,actor,q.plan.signature);}
+   else{const result=adminOrderControls.apply(data,o,q.plan,actor,dhakaToday());if(result.credit)customerCredit.markPending(o);await saveData({strict:true});if(result.credit)customerCredit.finish(o);}
+  }else throw Error('Invalid order action.');
+  try{if((data.orders||[]).includes(o))await syncOrderTelegramMessages(o);else await youtubeFamilyInvites.refreshNotice(o);}catch{}
+  if(action==='resume'){if(o.resellerId&&(data.orders||[]).includes(o)&&o.deliveryMode==='Auto')await deliverResellerAutoOrder(o);else await runCustomerAutoDelivery();}
+  return {status:o.status,held:Boolean(o.adminHold),credited:Boolean(o.customerCreditIssued),refundPending:Boolean(o.familyCancellation?.refundPending)};
+ }finally{orderControlBusy.delete(o.id);}
+}
+app.post('/api/admin/orders/:id/control',async(req,res)=>{
+ if(!adminAuth(req,res))return;
+ try{const o=adminOrderControls.lookup(data,req.params.id),actor=String(webUser(req).id),action=String(req.body?.action||'');
+  if(action==='prepare')return res.json({ok:true,...await prepareOrderControl(o,actor)});
+  return res.json({ok:true,...await applyOrderControl(o,action,actor,req.body?.token)});
+ }catch(e){return res.status(409).json({ok:false,error:e.message});}
+});
+async function orderControlMenu(ctx,o){
+ const rows=[];
+ if(!['Completed','Cancelled','Canceled','Refunded','Rejected','Expired','Replaced','Partially Completed'].includes(o.status))rows.push([{text:o.adminHold?'RESUME ORDER':'HOLD ORDER',callback_data:'oc:'+(o.adminHold?'resume':'hold')+':'+o.id,style:o.adminHold?'success':'primary'}],[{text:'CANCEL ORDER',callback_data:'oc:prepare:'+o.id,style:'danger'}]);
+ else if(canIssueCustomerCredit(o))rows.push([{text:'CREDIT VERIFIED PAYMENT',callback_data:'oc:prepare:'+o.id,style:'success'}]);
+ return ctx.reply('ORDER MANAGEMENT · '+o.id+'\n'+String(o.product||'Order')+'\nStatus: '+(o.adminHold?'ON HOLD · ':'')+o.status+'\nPayment: '+String(o.paymentStatus||'—'),{reply_markup:{inline_keyboard:rows}});
+}
+bot.command('ordercontrol',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;try{return orderControlMenu(ctx,adminOrderControls.lookup(data,commandArgs(ctx).trim()));}catch(e){return ctx.reply('Open Admin Order Management or use /ordercontrol ORDER_ID. '+e.message);}});
+bot.action(/^oc:(hold|resume|prepare|open):([A-Za-z0-9-]{1,45})$/,async ctx=>{
+ await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
+ try{const o=adminOrderControls.lookup(data,ctx.match[2]),action=ctx.match[1];if(action==='open')return orderControlMenu(ctx,o);
+ if(action==='prepare'){const q=await prepareOrderControl(o,ctx.from.id);if(q.needsReview)return ctx.reply(q.message);return ctx.reply(q.message,{reply_markup:{inline_keyboard:[[{text:'CONFIRM',callback_data:'oc:confirm:'+q.token,style:'danger'}],[{text:'BACK',callback_data:'oc:open:'+o.id}]]}});}
+ await applyOrderControl(o,action,ctx.from.id);return orderControlMenu(ctx,o);
+ }catch(e){return ctx.reply(e.message);}
+});
+bot.action(/^oc:confirm:([a-f0-9]{24})$/,async ctx=>{
+ await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
+ try{const q=orderControlQuotes.get(ctx.match[1]);if(!q)throw Error('Confirmation expired.');const o=adminOrderControls.lookup(data,q.id);await applyOrderControl(o,'confirm',ctx.from.id,ctx.match[1]);return orderControlMenu(ctx,o);}catch(e){return ctx.reply(e.message);}
+});
+
 const cancelRestockSessions=new Map(),cancelRestockBusy=new Set();
 function cancelRestockAccess(ctx){return ctx.chat?.type==='private'&&isAdmin(ctx);}
 function cancelRestockBusyCheck(o){if(serviceLocks.has(o.id)||o.items?.some(i=>customerFulfillmentLocks.has(i.id)))throw Error('Delivery in progress. Retry after it finishes.');}
@@ -2455,7 +2510,7 @@ bot.on('text',async(ctx,next)=>{
  const key=String(ctx.from.id),f=directFlows.get(key);if(!f||!directAdmin(ctx)||String(ctx.message.text||'').startsWith('/'))return next();
  if(f.expires<Date.now()){directFlows.delete(key);return ctx.reply('Delivery session expired.');}
  const o=(data.orders||[]).find(o=>o.id===f.order),i=o?.items?.find(i=>i.id===f.item);
- if(!i||!o.resellerId||['Rejected','Cancelled','Processing'].includes(i.status)||directLocks.has(i.id)||(i.stockId&&i.status==='Completed'&&!direct.netflix(i.product))){directFlows.delete(key);return ctx.reply('Item is no longer available.');}
+ if(!i||!o.resellerId||o.adminHold||['Rejected','Cancelled','Processing'].includes(i.status)||directLocks.has(i.id)||(i.stockId&&i.status==='Completed'&&!direct.netflix(i.product))){directFlows.delete(key);return ctx.reply('Item is no longer available.');}
  const raw=String(ctx.message.text||'').trim();let payload;
  try{if(f.step==='login'){const parts=raw.split(/\r?\n/);if(parts.length!==2)throw Error('Send exactly two lines.');payload=direct.credentials('login',{email:parts[0],password:parts[1]});}else if(f.step==='link')payload=direct.credentials('link',{link:raw});else if(f.step==='code')payload=direct.credentials('code',{code:raw});else return ctx.reply('Choose credential type first.');}catch(e){return ctx.reply(e.message);}
  directFlows.delete(key);directLocks.add(i.id);
