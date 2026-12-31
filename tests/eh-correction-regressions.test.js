@@ -284,3 +284,10 @@ test('Native delivery loader uses the payment demo thinking-draft method and a s
  await assert.rejects(setup().run({chat:{id:1},telegram:{callApi:async(method,payload)=>{calls.push({method,payload});if(method==='sendRichMessageDraft')return true;throw Error('ambiguous send failure');}}},'prime','native'),/ambiguous send failure/);
  assert.equal(calls.filter(c=>c.method==='sendRichMessage').length,1);
 });
+
+// Syntax checks alone cannot catch a top-level temporal dead zone at boot.
+test('Express initializes and parses JSON before registering stock availability endpoint',()=>{
+ const init=index.indexOf('const app=express();'),json=index.indexOf('app.use(express.json'),route=index.indexOf("app.post('/api/admin/stocks/:id/delivery-availability'");
+ assert.ok(init>=0&&json>init&&route>json);
+ assert.equal(index.slice(0,init).split('\n').filter(l=>/^app\.(?:use|get|post|put|patch|delete|listen)\(/.test(l)).length,0);
+});
