@@ -810,12 +810,26 @@ function spotifyAccountHtml(st){
  const release=p&&!domain.profileReleaseError(st,p)?'<tg-button-row><tg-button type="callback_data" style="success" data="stock_profile_reactivate:'+esc(st.id)+':'+esc(p.id)+'">REACTIVATE ACCOUNT</tg-button></tg-button-row>':'';
  return '<h2>🎵 SPOTIFY · ACCOUNT STOCK</h2><table bordered compact><tr><th>STOCK ID</th><td><code>'+esc(st.id)+'</code></td></tr><tr><th>EMAIL / ID</th><td><code>'+esc(st.email)+'</code></td></tr><tr><th>PASSWORD</th><td><code>'+esc(st.password)+'</code></td></tr><tr><th>EXPIRY DATE</th><td>'+esc(fmtDate(st.originalExpiry))+'</td></tr><tr><th>PRICE</th><td>৳'+esc(st.price)+'</td></tr><tr><th>STATUS</th><td><b>'+esc(status)+'</b></td></tr>'+(p?.customerName?'<tr><th>CUSTOMER</th><td>'+esc(p.customerName)+'</td></tr>':'')+(p?.customerExpiry?'<tr><th>CUSTOMER EXPIRY</th><td>'+esc(fmtDate(p.customerExpiry))+'</td></tr>':'')+'</table>'+release+'<tg-button-row><tg-button type="callback_data" style="primary" data="stock_cat:'+esc(stockCategoryRef(st.product))+'">← ACCOUNTS</tg-button><tg-button type="callback_data" style="primary" data="account_update_for:'+esc(st.id)+'">ACCOUNT UPDATE</tg-button></tg-button-row>';
 }
+const stockDeliverySaving=new Set();
+function stockDeliveryToggleHtml(st){const paused=st.deliveryPaused===true;return '<tg-button-row><tg-button type="callback_data" style="'+(paused?'danger':'success')+'" data="stock_delivery_toggle:'+(paused?'on':'off')+':'+esc(st.id)+'">'+(paused?'○ DELIVERY OFF · TAP TO ENABLE':'● DELIVERY ON · TAP TO PAUSE')+'</tg-button></tg-button-row>';}
+bot.action(/^stock_delivery_toggle:(on|off):(STK-[A-Za-z0-9-]+)$/,async ctx=>{
+ await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
+ const st=stocks.find(x=>x.id===ctx.match[2]);if(!st)return ctx.reply('Stock not found.');
+ const paused=ctx.match[1]==='off';if((st.deliveryPaused===true)===paused)return ctx.reply('Already '+(paused?'paused':'enabled')+'. Reopen account.');
+ if(!paused&&(['Archived','Expired'].includes(st.status)||['Archived','Expired'].includes(st.lifecycleStatus)||String(st.originalExpiry||'')<dhakaToday()))return ctx.reply('Renew or restore this stock before enabling delivery.');
+ if(stockDeliverySaving.has(st.id))return ctx.reply('Stock update in progress.');
+ stockDeliverySaving.add(st.id);st.deliveryPaused=paused;st.deliveryPausedAt=new Date().toISOString();st.deliveryPausedBy=String(ctx.from.id);
+ // On ambiguous storage failure keep the stock blocked, rather than allocate it.
+ try{await saveData({strict:true});}catch(e){st.deliveryPaused=true;return ctx.reply('Stock update not confirmed. Delivery remains paused in this process; review before retrying.');}finally{stockDeliverySaving.delete(st.id);}
+ try{await sendStockAccountRich(ctx,st,true,ctx.callbackQuery?.message?.message_id);}catch{await sendStockAccountRich(ctx,st);}
+ if(!paused)await stockBecameAvailable();
+});
 function stockAccountRichHtml(st) {
-  if(direct.vpn(st.product,data))return vpnUnitHtml(st);
-  if(spotifyStock.isSpotify(st.product))return spotifyAccountHtml(st);
+  if(direct.vpn(st.product,data))return vpnUnitHtml(st)+stockDeliveryToggleHtml(st);
+  if(spotifyStock.isSpotify(st.product))return spotifyAccountHtml(st)+stockDeliveryToggleHtml(st);
   const profiles=(st.profiles||[]).filter(p=>p.active!==false&&p.status!=="Deleted");
   const limit=domain.slotLimit(st.product);
-  const available=(st.lifecycleStatus==='Archived'||st.lifecycleStatus==='Expired'||st.status==='Archived'||st.status==='Expired'||String(st.originalExpiry||'')<dhakaToday())?0:profiles.filter(domain.isAvailableProfile).length;
+  const available=(st.deliveryPaused===true||st.lifecycleStatus==='Archived'||st.lifecycleStatus==='Expired'||st.status==='Archived'||st.status==='Expired'||String(st.originalExpiry||'')<dhakaToday())?0:profiles.filter(domain.isAvailableProfile).length;
   const accountExpired=Boolean(st.originalExpiry&&String(st.originalExpiry).slice(0,10)<dhakaToday());
   const rendered=renderPreview("stock",{
     product:st.product, stockId:st.id, originalExpiry:fmtDate(st.originalExpiry),
@@ -862,7 +876,7 @@ function stockAccountRichHtml(st) {
   }
   const canAddProfile=!accountExpired&&st.lifecycleStatus!=="Archived"&&st.status!=="Archived";
   html+=`<hr/><h3>PROFILE MANAGEMENT · ${profiles.length}/${limit}</h3><table bordered compact><tr><th>SL / PROFILE</th><th>EXPIRY</th><th>ACTIONS</th></tr>${profileRows}</table>${expiredActions?'<hr/><h3>EXPIRED PROFILE ACTIONS</h3>'+expiredActions:''}<tg-button-row align="left">${canAddProfile?`<tg-button type="callback_data" style="success" data="stock_profile_add:${esc(st.id)}">＋ ADD PROFILE</tg-button>`:'<tg-button type="disabled" style="danger">PROFILE ADD DISABLED · EXPIRED / ARCHIVED</tg-button>'}</tg-button-row>${navigation}<tg-button-row><tg-button type="callback_data" style="primary" data="account_update_for:${esc(st.id)}">ACCOUNT UPDATE</tg-button><tg-button type="callback_data" style="link" data="account_notice_stock:${esc(st.id)}">SEND NOTICE</tg-button></tg-button-row>`;
-  return html;
+  return html+stockDeliveryToggleHtml(st);
 }
 async function sendStockAccountRich(ctx,st,edit=false,messageId=null){
   const rich_message={html:stockAccountRichHtml(st)};
@@ -969,13 +983,13 @@ function deliveryGalleryCard(product){
  const copyText=[title+' — 1 Month','',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\n');
  const order=product==='crunchy'?'CR-4826':'PR-4827';
  const brand='<table compact><tr><td align="center">𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td></tr></table>';
- const copyButton='<tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy</tg-button>';
- const header='<table compact><tr><td><b>'+esc(title)+'</b> · 1 Month</td><td align="right">'+copyButton+'</td></tr></table>';
+ const copyButton='<tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy Info</tg-button>';
+ const orderLink='<tg-button type="copy_text" style="link" text="'+esc(order)+'">'+esc(order)+'</tg-button>';
+ const header='<table compact><tr><td><b>'+esc(title)+'</b> · 1 Month</td><td align="right">'+orderLink+'</td></tr></table>';
  // Restore only the account information grid; standalone brand, header and footer stay borderless.
  const rows='<table bordered compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
  const body=header+rows;
- const orderLink='<tg-button type="copy_text" style="link" text="'+esc(order)+'">Order ID</tg-button>';
- return brand+body+'<table compact><tr><td align="center">'+orderLink+' · ⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ <small>EH Gameshop</small></td></tr></table>';
+ return brand+body+'<table compact><tr><td align="center">'+copyButton+'</td></tr><tr><td align="center"><small>⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH Gameshop</small></td></tr></table>';
 }
 async function runDeliveryGallery(ctx,product,variant){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
