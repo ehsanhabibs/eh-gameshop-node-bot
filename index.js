@@ -2281,7 +2281,7 @@ async function applyOrderControl(o,action,actor,token){
  if(orderControlBusy.has(o.id))throw Error('Order update in progress.');
  orderControlCheck(o);orderControlBusy.add(o.id);
  try{
-  if(action==='hold'||action==='resume'){adminOrderControls.hold(data,o,actor,action==='hold');await saveData({strict:true});}
+  if(action==='hold'||action==='resume'){const previous=o.adminHold;adminOrderControls.hold(data,o,actor,action==='hold');if(action==='resume'&&previous)Object.defineProperty(o,'adminHold',{value:previous,configurable:true,enumerable:false});try{await saveData({strict:true});}catch(e){if(previous){delete o.adminHold;o.adminHold=previous;}throw Error('Order update not confirmed. Review before retrying.');}if(action==='resume')delete o.adminHold;}
   else if(action==='confirm'){
    const q=orderControlQuotes.get(token);if(!q||q.actor!==String(actor)||q.id!==o.id||q.until<Date.now())throw Error('Confirmation expired. Reopen cancellation.');
    orderControlQuotes.delete(token);
