@@ -107,12 +107,15 @@ test('new native notification sends typed blocks and records rich response witho
 test('both stock callback cleanup guards preserve VPN credential choice without preserving unrelated actions',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const source=fs.readFileSync(path.join(__dirname,'../index.js'),'utf8');
- const guards=[...source.matchAll(/!\/(\^\(\?:stockprice:[^/]+)\/\.test\(/g)];
- assert.equal(guards.length,2);
- for(const g of guards){
-  const re=new RegExp(g[1]);for(const action of ['vs:type:login','vs:type:code','stockprice:default','stockprice:custom'])assert.ok(re.test(action));
-  for(const action of ['stock_menu','stockprod:VPN','vs:type:bad','stock_cancel_flow'])assert.ok(!re.test(action));
- }
+ const start=source.indexOf('function preserveStockFlow('),end=source.indexOf('\n',start);
+ assert.ok(start>=0&&end>start);
+ const preserve=new Function(source.slice(start,end)+';return preserveStockFlow;')();
+ assert.equal([...source.matchAll(/!preserveStockFlow\(stockFlows\.get\(id\),\s*(?:ctx\.callbackQuery\.data|action)\)/g)].length,2);
+ for(const action of ['vs:type:login','vs:type:code','stockprice:default','stockprice:custom'])assert.equal(preserve({mode:'add'},action),true);
+ for(const action of ['stock_menu','stockprod:VPN','vs:type:bad','stock_cancel_flow','pm:save:012345abcdef'])assert.equal(preserve({mode:'add'},action),false);
+ assert.equal(preserve({mode:'productEditor'},'pm:choose:012345abcdef:manual'),true);
+ assert.equal(preserve({mode:'productEditor'},'pm:save:012345abcdef'),true);
+ assert.equal(preserve({mode:'productEditor'},'stock_menu'),false);
  assert.ok(source.includes('f.mode!=="add"||f.step!=="vpnType"||String(f.chatId)!==String(ctx.chat.id)'));
 });
 

@@ -207,7 +207,7 @@ function answerOnceMiddleware(ctx, next) {
 }
 bot.use(answerOnceMiddleware);
 // Cancel stock input even when an earlier registered reseller handler consumes the tap.
-bot.use((ctx,next)=>{const id=ctx.from?.id;if(id&&ctx.message?.text&&isMenuInput(ctx.message.text,screenMenuLabels,new Set(["Back","⬅️ Back","Cancel","❌ Cancel","Main Menu"])))stockFlows.delete(id);if(id&&ctx.callbackQuery?.data&&!/^(?:stockprice:(?:default|custom)|vs:type:(?:login|code))$/.test(ctx.callbackQuery.data)&&!/^link_customer_/.test(ctx.callbackQuery.data))stockFlows.delete(id);return next();});
+bot.use((ctx,next)=>{const id=ctx.from?.id;if(id&&ctx.message?.text&&isMenuInput(ctx.message.text,screenMenuLabels,new Set(["Back","⬅️ Back","Cancel","❌ Cancel","Main Menu"])))stockFlows.delete(id);if(id&&ctx.callbackQuery?.data&&!preserveStockFlow(stockFlows.get(id),ctx.callbackQuery.data))stockFlows.delete(id);if(id&&((ctx.callbackQuery?.data&&!/^dd:type:(?:login|code)$/.test(ctx.callbackQuery.data))||(ctx.message?.text&&isMenuInput(ctx.message.text,screenMenuLabels,directMenuLabels))))directFlows.delete(String(id));return next();});
 require("./lib/widget-demo").registerWidgetDemo(bot,{isAdmin});
 const adminTopics=require("./lib/production-navigation").registerProductionNavigation(bot,{isAdmin,data,saveData,adminIds:ADMIN_IDS,getCatalog:()=>((data.products||[]).length?portalCatalog().filter(p=>(data.products||[]).some(x=>x.active!==false&&String(x.id||x.name)===p.id)):portalCatalog()),baseUrl:()=>process.env.WEB_APP_URL});
 const whatsappLinkPilot=require("./lib/whatsapp-reseller-link").createLinkPilot({data,saveData});
@@ -556,12 +556,13 @@ function seedStockCatalog(){return (data.products||[]).length?data.products:port
 const stockPrices = { ...DEFAULT_PRICES, ...(data.settings?.prices || {}) };
 const stocks = data.stocks;
 const stockFlows = new Map();
+function preserveStockFlow(flow,action){return /^(?:stockprice:(?:default|custom)|vs:type:(?:login|code))$/.test(action)||/^link_customer_/.test(action)||Boolean(flow?.mode==='productEditor'&&/^pm:(?:choose:[a-f0-9]{12}:(?:account|manual|invite|activation|uid|featured|other|on|off)|save:[a-f0-9]{12})$/.test(action));}
 // Cancel an old stock text prompt when a user chooses another action or menu.
 bot.use(async (ctx, next) => {
   const id = ctx.from?.id;
   if (id && ctx.callbackQuery?.data) {
     const action = String(ctx.callbackQuery.data);
-    if (!/^(?:stockprice:(?:default|custom)|vs:type:(?:login|code))$/.test(action) && !/^link_customer_/.test(action)) stockFlows.delete(id);
+    if (!preserveStockFlow(stockFlows.get(id),action)) stockFlows.delete(id);
   }
   if (id && ctx.message?.text) {
     const input = String(ctx.message.text).trim();
@@ -783,7 +784,7 @@ bot.action(/^pm:(active:(?:on|off)|placement:(?:featured|other)):([a-f0-9]{24})$
  try{data.products=previous.map(x=>x===p?item:x);await saveData({strict:true});return await productEditorDetail(ctx,item);}catch(e){return ctx.reply('Save not confirmed. Reopen /products before retrying.');}finally{productEditorBusy.delete(key);}
 });
 bot.action(/^pm:choose:([a-f0-9]{12}):(account|manual|invite|activation|uid|featured|other|on|off)$/,async ctx=>{
- await ctx.answerCbQuery();if(!productEditorAllowed(ctx))return;const f=stockFlows.get(ctx.from.id),v=ctx.match[2];if(f?.mode!=='productEditor'||f.token!==ctx.match[1]||f.expires<Date.now())return ctx.reply('Product session expired. Reopen /products.');
+ await ctx.answerCbQuery();if(!productEditorAllowed(ctx))return;const f=stockFlows.get(ctx.from.id),v=ctx.match[2];if(f?.mode!=='productEditor'||String(f.chatId)!==String(ctx.chat.id)||f.token!==ctx.match[1]||f.expires<Date.now())return ctx.reply('Product session expired. Reopen /products.');
  const choice=(label,value,style)=>productEditorButton(label,'pm:choose:'+f.token+':'+value,style);
  if(f.step==='type'&&['account','manual','invite','activation','uid'].includes(v)){f.type=v==='manual'?'account':v;f.manualOnly=v==='manual';f.step='placement';return ctx.reply('STORE PLACEMENT',{reply_markup:{inline_keyboard:[[choice('★ FEATURED · MAIN STORE','featured','success')],[choice('OTHER PRODUCTS','other')]]}});}
  if(f.step==='placement'&&['featured','other'].includes(v)){f.placement=v;f.step='active';return ctx.reply('PRODUCT AVAILABILITY',{reply_markup:{inline_keyboard:[[choice('● ON · ACCEPT ORDERS','on','success')],[choice('○ OFF · KEEP DRAFT','off','danger')]]}});}
@@ -791,7 +792,7 @@ bot.action(/^pm:choose:([a-f0-9]{12}):(account|manual|invite|activation|uid|feat
  return ctx.reply('This step has changed. Reopen /products.');
 });
 bot.action(/^pm:save:([a-f0-9]{12})$/,async ctx=>{
- await ctx.answerCbQuery();if(!productEditorAllowed(ctx))return;const key=String(ctx.from.id),f=stockFlows.get(ctx.from.id);if(f?.mode!=='productEditor'||f.step!=='confirm'||f.token!==ctx.match[1]||f.expires<Date.now()||productEditorBusy.has(key))return ctx.reply('Confirmation expired or saving. Reopen /products.');
+ await ctx.answerCbQuery();if(!productEditorAllowed(ctx))return;const key=String(ctx.from.id),f=stockFlows.get(ctx.from.id);if(f?.mode!=='productEditor'||String(f.chatId)!==String(ctx.chat.id)||f.step!=='confirm'||f.token!==ctx.match[1]||f.expires<Date.now()||productEditorBusy.has(key))return ctx.reply('Confirmation expired or saving. Reopen /products.');
  const previous=data.products,old=f.oldRef?catalogStock.resolve(productEditorRows(),f.oldRef):null;
  try{
   if(f.oldRef&&(!old||JSON.stringify(old)!==f.oldStamp))throw Error('Package changed. Reopen it.');
@@ -2463,15 +2464,17 @@ bot.action('rq:admin',async ctx=>{await ctx.answerCbQuery();return adminProductR
 bot.action('rq:check',async ctx=>{await ctx.answerCbQuery();if(ctx.chat?.type!=='private'||!isAdmin(ctx))return;await notifyProductRequests();return adminProductRequests(ctx);});
 
 const directFlows=new Map(),directLocks=new Set();
+const directMenuLabels=new Set(['📦 MANUAL DELIVERY','▶️ YOUTUBE REQUESTS','▶ YOUTUBE REQUESTS','⎚ YOUTUBE REQUESTS','💳 DUE REQUESTS','📋 PRODUCT REQUESTS','🧪 SANDBOX ORDERS','📦 STOCK CENTER','🤝 RESELLER MANAGEMENT','📊 PURCHASE & DUE','🔎 ORDER SEARCH','⌕ ORDER SEARCH','Back','Cancel','Main Menu']);
 const directAdmin=ctx=>ctx.chat?.type==='private'&&isAdmin(ctx);
 async function directOrderMenu(ctx,id){
  if(!directAdmin(ctx))return;
  const order=(data.orders||[]).find(o=>o.id===id&&o.resellerId);
  if(!order)return ctx.reply('Order not found.');
- const items=(order.items||[]).filter(i=>direct.kind(i.product,data)&&!['Rejected','Cancelled','Processing'].includes(i.status)&&(!i.stockId||i.status!=='Completed'||direct.netflix(i.product)));
+ const items=(order.items||[]).filter(i=>direct.manualEligible(data,order,i,{replacement:true}));
+ if(!items.length)return ctx.reply('No eligible undelivered item. For closed orders use Order Search.');
  return ctx.reply('DIRECT DELIVERY · '+order.id,{reply_markup:{inline_keyboard:items.map(i=>[{text:(i.status==='Completed'?'Replace ':'Deliver ')+i.id+' · '+String(i.product).slice(0,30),callback_data:'dd:item:'+i.id}])}});
 }
-async function openDirectDelivery(ctx){if(!directAdmin(ctx))return;const id=String(ctx.message?.text||'').startsWith('/')?String(ctx.message.text).trim().split(/\s+/)[1]:null;if(id)return directOrderMenu(ctx,id);const rows=(data.orders||[]).filter(o=>o.resellerId&&(o.items||[]).some(i=>direct.kind(i.product,data)&&!['Rejected','Cancelled','Processing'].includes(i.status)&&(!i.stockId||i.status!=='Completed'||direct.netflix(i.product)))).slice().reverse().slice(0,15);return ctx.reply('DIRECT DELIVERY · Select an order',{reply_markup:{inline_keyboard:rows.map(o=>[{text:o.id+' · '+String(o.product).slice(0,35),callback_data:'dd:open:'+o.id}])}});}
+async function openDirectDelivery(ctx){if(!directAdmin(ctx))return;const id=String(ctx.message?.text||'').startsWith('/')?String(ctx.message.text).trim().split(/\s+/)[1]:null;if(id)return directOrderMenu(ctx,id);const rows=(data.orders||[]).filter(o=>o.resellerId&&(o.items||[]).some(i=>direct.manualEligible(data,o,i))).slice().reverse().slice(0,15);if(!rows.length)return ctx.reply('DIRECT DELIVERY · No pending orders.');return ctx.reply('DIRECT DELIVERY · Select an order',{reply_markup:{inline_keyboard:rows.map(o=>[{text:o.id+' · '+String(o.product).slice(0,35),callback_data:'dd:open:'+o.id}])}});}
 bot.command('directdelivery',openDirectDelivery);
 function customerDeliveryUrl(order){const base=process.env.WEB_APP_URL;if(!base)return '';return new URL('/order-search.html?order='+encodeURIComponent(order.id),base).href;}
 const nativeDeliverySelections=new Map();
@@ -2510,16 +2513,16 @@ bot.hears('⎚ YOUTUBE REQUESTS',async ctx=>{if(ctx.chat?.type!=='private'||!awa
 bot.hears('📋 PRODUCT REQUESTS',adminProductRequests);
 bot.hears('🧪 SANDBOX ORDERS',async ctx=>{if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;return sandboxOrderList(ctx);});
 bot.action(/^dd:open:([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();return directOrderMenu(ctx,ctx.match[1]);});
-bot.action(/^dd:item:([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!directAdmin(ctx))return;const o=(data.orders||[]).find(o=>o.resellerId&&(o.items||[]).some(i=>i.id===ctx.match[1]));const i=o?.items?.find(i=>i.id===ctx.match[1]);if(!i||!direct.kind(i.product,data)||['Rejected','Cancelled','Processing'].includes(i.status)||(i.stockId&&i.status==='Completed'&&!direct.netflix(i.product)))return ctx.reply('Item is unavailable for manual delivery.');
+bot.action(/^dd:item:([A-Za-z0-9-]+)$/,async ctx=>{await ctx.answerCbQuery();if(!directAdmin(ctx))return;const o=(data.orders||[]).find(o=>o.resellerId&&(o.items||[]).some(i=>i.id===ctx.match[1]));const i=o?.items?.find(i=>i.id===ctx.match[1]);if(!direct.manualEligible(data,o,i,{replacement:true}))return ctx.reply('Item is unavailable for manual delivery.');
  stockFlows.delete(ctx.from.id);directFlows.set(String(ctx.from.id),{order:o.id,item:i.id,expires:Date.now()+300000,step:direct.netflix(i.product)?'link':'type'});
  return ctx.reply(direct.netflix(i.product)?'Send the HTTPS Netflix delivery link. Replacement preserves existing expiry and price.':'Choose VPN credential type.',direct.netflix(i.product)?{}:{reply_markup:{inline_keyboard:[[{text:'LOGIN / PASSWORD',callback_data:'dd:type:login'},{text:'ACTIVATION CODE',callback_data:'dd:type:code'}]]}});
 });
 bot.action(/^dd:type:(login|code)$/,async ctx=>{await ctx.answerCbQuery();if(!directAdmin(ctx))return;const f=directFlows.get(String(ctx.from.id));if(!f||f.step!=='type'||f.expires<Date.now())return ctx.reply('Delivery session expired.');f.step=ctx.match[1];return ctx.reply(f.step==='login'?'Send account ID and password on two separate lines.':'Send activation code.');});
 bot.on('text',async(ctx,next)=>{
- const key=String(ctx.from.id),f=directFlows.get(key);if(!f||!directAdmin(ctx)||String(ctx.message.text||'').startsWith('/'))return next();
+ const key=String(ctx.from.id),f=directFlows.get(key);if(!f||!directAdmin(ctx))return next();if(isMenuInput(ctx.message.text,screenMenuLabels,directMenuLabels)){directFlows.delete(key);return next();}
  if(f.expires<Date.now()){directFlows.delete(key);return ctx.reply('Delivery session expired.');}
  const o=(data.orders||[]).find(o=>o.id===f.order),i=o?.items?.find(i=>i.id===f.item);
- if(!i||!o.resellerId||o.adminHold||['Rejected','Cancelled','Processing'].includes(i.status)||directLocks.has(i.id)||(i.stockId&&i.status==='Completed'&&!direct.netflix(i.product))){directFlows.delete(key);return ctx.reply('Item is no longer available.');}
+ if(!direct.manualEligible(data,o,i,{replacement:true})||directLocks.has(i.id)){directFlows.delete(key);return ctx.reply('Item is no longer available.');}
  const raw=String(ctx.message.text||'').trim();let payload;
  try{if(f.step==='login'){const parts=raw.split(/\r?\n/);if(parts.length!==2)throw Error('Send exactly two lines.');payload=direct.credentials('login',{email:parts[0],password:parts[1]});}else if(f.step==='link')payload=direct.credentials('link',{link:raw});else if(f.step==='code')payload=direct.credentials('code',{code:raw});else return ctx.reply('Choose credential type first.');}catch(e){return ctx.reply(e.message);}
  directFlows.delete(key);directLocks.add(i.id);
