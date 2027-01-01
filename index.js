@@ -445,12 +445,11 @@ async function syncOrderTelegramMessages(order,{renameDeliveryRefs=new Set()}={}
    if(item?.manualDelivery&&ref.kind==='delivery'&&String(ref.chatId)===customerDelivery.recipient(order,item)){
     if(item.directDelivery)return direct.render(order,item);
     const snap=item.deliverySnapshot||item;
-    return renderPreview(order.deliveryTemplateKey||selectedDeliveryTemplate('customer'),deliveryTemplateValues(order,item,{product:item.product||order.product,email:snap.accountEmail,password:snap.accountPassword},{profile:snap.profileName,pin:snap.pin,customerExpiry:item.customerExpiry}));
+    return deliveryCardMessage(order,item,{product:item.product||order.product,email:snap.accountEmail,password:snap.accountPassword},{profile:snap.profileName,pin:snap.pin},item.customerExpiry);
    }
    if(item?.directDelivery&&ref.kind==='delivery'&&String(ref.chatId)===customerDelivery.recipient(order,item))return direct.render(order,item);
    if(item){const stock=stocks.find(s=>String(s.id)===String(item.stockId)),profile=stock?.profiles?.find(p=>String(p.id)===String(item.stockProfileId));
-    if(stock){const type=order.deliveryTemplateKey||(order.resellerId?'reseller_delivery':'customer_delivery');
-     const rendered=renderPreview(type,deliveryTemplateValues(order,item,stock,profile));return type.endsWith('_reference')?rendered:appendOrderState(rendered,order,item);
+    if(stock){const rendered=deliveryCardMessage(order,item,stock,profile,item.customerExpiry);return rendered;
     }
    }
    return {rich:true,rich_message:{html:orderStatusHtml(order)}};
