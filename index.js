@@ -1122,13 +1122,14 @@ async function runDeliveryGallery(ctx,product,variant,values={}){
   // failures must not produce duplicate final cards.
   if(!Number.isInteger(e?.response?.error_code)||e.response.error_code!==400)throw e;
   const fallback=final+'<p>🎉 <b>Account delivered</b></p>';
-  if(first){await edit(fallback);return;}
+  if(first){await edit(fallback);return first;}
   // Native drafts have no persistent message to edit. The 400 response confirms the effect send failed.
   sent=await api('sendRichMessage',{rich_message:{html:fallback}});
  }
  if(!Number.isInteger(sent?.message_id)||sent.message_id===first?.message_id)throw Error('Final delivery preview was not confirmed');
  console.info('DELIVERY_DEMO_TIMING',JSON.stringify({variant,loadingMs:Date.now()-started,effectAccepted:String(sent.effect_id||'')===effect}));
  if(first){try{await api('deleteMessage',{message_id:first.message_id});}catch{}}
+ return sent;
 }
 bot.command('deliverydemo',async ctx=>{
  if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
