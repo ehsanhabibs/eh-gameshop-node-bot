@@ -1069,7 +1069,7 @@ function deliveryGalleryCard(product,values={}){
  const name=product==='crunchy'?'Crunchyroll':String(product||'Prime Video'),title=store.serifStoreLabel(name,'upper');
  const packageName=String(values.packageName||'1 Month');
  const fields=[[icons.mail,'ᴇᴍᴀɪʟ',values.email||'sample@example.com'],[icons.password,'ᴘᴀꜱꜱᴡᴏʀᴅ',values.password||'SamplePass123'],[icons.profile,'ᴘʀᴏꜰɪʟᴇ',values.profile||'Profile 1'],[icons.pin,'ᴘɪɴ',values.pin||'1234'],[icons.hourglass,'ᴇxᴘɪʀʏ ᴅᴀᴛᴇ',values.expiry||'29 Jan 2027']];
- const copyText=[title+' — '+packageName,'',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\\n');
+ const copyText=[title+' — '+packageName,'',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\n');
  const order=String(values.orderId||(product==='crunchy'?'CR-4826':'PR-4827'));
  const brand='<table compact><tr><td align="center">𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td></tr></table>';
  const copyButton='<tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy Info</tg-button>';
@@ -1078,7 +1078,7 @@ function deliveryGalleryCard(product,values={}){
  const rows='<table bordered compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
  return brand+header+rows+'<table compact><tr><td align="center">'+copyButton+'</td></tr><tr><td align="center"><small>⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH Gameshop</small></td></tr></table>';
 }
-async function runDeliveryGallery(ctx,product,variant){
+async function runDeliveryGallery(ctx,product,variant,values={}){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  // Sample-only: send the same native celebration effect on the final card.
@@ -1088,7 +1088,7 @@ async function runDeliveryGallery(ctx,product,variant){
   native:['⌕ Searching available account…','≋ Matching account…','✓ Preparing account delivery…']
  };
  const frames=modes[variant];if(!Array.isArray(frames))throw Error('Unknown delivery preview');
- const final=deliveryGalleryCard(product);
+ const final=deliveryGalleryCard(product,values);
  const effect='5046509860389126442'; // Telegram native celebration 🎉
  const frame=line=>'<p>'+esc(line)+'</p>';
  const started=Date.now();
@@ -2417,7 +2417,7 @@ async function deliverFulfillment(o,item,actor,manual=null){
   else{const source=manualPlan?{product:item.product||o.product,email:manualPlan.payload.email,password:manualPlan.payload.password}:st,slot=manualPlan?{profile:manualPlan.payload.profile,pin:manualPlan.payload.pin,customerExpiry:expiry}:profile;rendered=spotifyStock.isSpotify(item.product||o.product)?spotifyStock.render(o,shownItem,source,fmtDate(expiry)):deliveryCardMessage(o,shownItem,source,slot,expiry);}
   item.deliveryAttempt={at:deliveredAt,by:String(actor),mode:manual?'manual':'stock'};item.status='Processing';
   try{await saveData({strict:true});}catch(e){if(priorAttempt===undefined)delete item.deliveryAttempt;else item.deliveryAttempt=priorAttempt;item.status=priorStatus;throw Error('Could not save delivery attempt. No message was sent.');}
-  let sent;try{sent=await sendPreviewMessage(recipient,rendered);}catch(e){
+  let sent;try{sent=manual?await sendPreviewMessage(recipient,rendered):await runDeliveryGallery({chat:{id:Number(recipient)},telegram:bot.telegram},item.product||o.product, ['spinner','dots','native'][require('node:crypto').randomInt(3)],{orderId:o.id,packageName:item.packageName||'Standard',email:manualPlan?.payload?.email||st.email,password:manualPlan?.payload?.password||st.password,profile:manualPlan?.payload?.profile||profile?.profile||item.profileName||'N/A',pin:manualPlan?.payload?.pin||profile?.pin||item.pin||'N/A',expiry:fmtDate(expiry)});}catch(e){
     const code=Number(e?.response?.error_code||e?.response?.status||e?.statusCode||0);
     if(code>=400&&code<500){delete item.deliveryAttempt;item.status=priorStatus;await saveData({strict:true});throw Error('Telegram refused the message. Check the customer bot access and retry.');}
     throw Error('Telegram delivery result is uncertain. Review the customer chat before another delivery.');
