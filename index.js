@@ -1967,7 +1967,7 @@ async function createCustomerCheckout(u,body,{native=false}={}){const reply=(sta
   if(!Number.isFinite(Number(product.price))||Number(product.price)<=0)throw Error("This product is not available for direct purchase yet. Please contact support.");
   const quantity=Number(body?.quantity||1),target=serviceDelivery.target(product,body?.serviceTarget,quantity);
   const order=domain.createCustomerSubscriptionOrder(data,{customerId:id,customerName:[u.first_name,u.last_name].filter(Boolean).join(" "),product:(String(product.category||"").toLowerCase().includes("vpn")?"VPN":product.name),productId:product.id,packageName:(String(product.category||"").toLowerCase().includes("vpn")?`${product.name} · ${product.package||product.duration||"Standard"}`:(product.package||product.duration||"Standard")),durationDays:product.durationDays,quantity,priceEach:Number(product.price)});
-  serviceDelivery.attach(order,product,target);if(product.manualOnly===true)order.deliveryMode='Manual';order.paymentMethodAuto=true;
+  serviceDelivery.attach(order,product,target);order.deliveryMode=(product.manualOnly===true||serviceDelivery.manual(order))?'Manual':'Auto';order.paymentMethodAuto=true;
   if(native){order.source="customer_telegram";order.deliveryMode=(product.manualOnly===true||serviceDelivery.manual(order))?"Manual":"Auto";order.paymentExpiresAt=new Date(unpaidCheckout.deadline(order)).toISOString();}
   const creditQuote=native?await persistCustomerCreditCheckout(order,body.expectedCredit):null;
   if(!native){try{await saveData({strict:true});}catch(e){data.orders=data.orders.filter(x=>x!==order);throw e;}}await ensureOrderStatusMessage(order,id);
