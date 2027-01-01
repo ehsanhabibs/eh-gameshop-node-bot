@@ -263,3 +263,24 @@ test('customer live presets preserve all ten real product callbacks, resume and 
   if(preset==='neutral')assert.equal(html,ui.STORE_HEADER+intro+ui.STORE_PROMPT+ui.productGrid(customerEntries)+resume+ui.STORE_FOOTER);
  }
 });
+
+test('featured compact products extend the approved table with title-case padded buttons and unchanged callbacks',()=>{
+ const ui=require('../lib/reseller-store-ui');
+ const entries=[['APPLE TV','rs:featured:a:0'],['DEZEER','rs:featured:b:0'],['HBO MAX','rs:featured:c:0']];
+ const html=ui.liveStoreHtml('compact',{featuredEntries:entries});
+ const first=html.slice(0,html.indexOf('</table>'));
+ assert.equal((first.match(/<tr>/g)||[]).length,8);
+ assert.equal((first.match(/<td align="center" valign="middle">/g)||[]).length,13);
+ assert.match(first,/<td><\/td><\/tr>$/);
+ const buttons=[...first.matchAll(/data="(rs:featured:[^"]+)">([^<]+)<\/tg-button>/g)];
+ assert.deepEqual(buttons.map(x=>x[1]),entries.map(x=>x[1]));
+ assert.deepEqual(buttons.map(x=>x[2].replace(/[\u2060\u2009\u200a]/g,'')),['𝐀𝐩𝐩𝐥𝐞 𝐓𝐕','𝐃𝐞𝐳𝐞𝐞𝐫','𝐇𝐁𝐎 𝐌𝐚𝐱']);
+ assert.ok(buttons.every(x=>/[\u2009\u200a]/.test(x[2])));
+ const last=first.lastIndexOf('</tr>',first.indexOf('data="rs:featured:'));
+ const base=ui.liveStoreHtml('compact');
+ assert.equal(html,base.replace('</table>',first.slice(last+5)+'</table>'));
+});
+test('featured large store uses existing title-case labels and same paired rows',()=>{
+ const ui=require('../lib/reseller-store-ui'),html=ui.liveStoreHtml('large',{featuredEntries:[['APPLE TV','rs:featured:a:0'],['HBO MAX','rs:featured:b:0']]});
+ assert.match(html,/<tg-button-row><tg-button type="callback_data" style="primary" data="rs:featured:a:0">𝐀𝐩𝐩𝐥𝐞 𝐓𝐕<\/tg-button><tg-button type="callback_data" style="primary" data="rs:featured:b:0">𝐇𝐁𝐎 𝐌𝐚𝐱<\/tg-button><\/tg-button-row>/);
+});
