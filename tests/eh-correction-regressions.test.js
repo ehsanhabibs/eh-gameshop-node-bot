@@ -23,13 +23,12 @@ test('Due Clearance Payment Method callbacks are preserved by the reseller flow 
  assert.match(reseller,/bot\.action\(\/\^rs:paymethod:/);
 });
 
-test('Main Delivery Template selector supports original, existing new, and reference-based layouts',()=>{
- for(const key of ['customer_delivery_reference','reseller_delivery_reference'])assert.ok(index.includes(key));
- assert.match(index,/main-delivery-template/);
- assert.match(index,/selectedDeliveryTemplate/);
- assert.match(index,/order\.deliveryTemplateKey=order\.deliveryTemplateKey\|\|selectedDeliveryTemplate\('reseller'\)/);
- assert.match(index,/order\.deliveryTemplateKey\|\|\(order\.resellerId\?'reseller_delivery':'customer_delivery'\)/);
- assert.match(portal,/Set as Main Delivery Preview/);
+test('Automatic account delivery uses only the compact canonical preview and ignores legacy template selection',()=>{
+ assert.match(index,/function selectedDeliveryTemplate\(role='customer'\)\{return role==='reseller'\?'reseller_delivery_new':'customer_delivery_new';\}/);
+ assert.match(index,/function deliveryCardMessage\(/);
+ assert.match(index,/rendered=spotifyStock\.isSpotify\(item\.product\|\|o\.product\)\?spotifyStock\.render\(o,shownItem,source,fmtDate\(expiry\)\):deliveryCardMessage\(/);
+ assert.match(index,/order\.deliveryTemplateKey=selectedDeliveryTemplate\('reseller'\)/);
+ assert.doesNotMatch(index,/order\.deliveryTemplateKey\|\|\(order\.resellerId\?'reseller_delivery':'customer_delivery'\)/);
  assert.match(index,/deliveryTemplateValues/);
 });
 
