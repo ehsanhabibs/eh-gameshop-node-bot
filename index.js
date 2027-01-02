@@ -304,8 +304,13 @@ function deliveryCopyText(product,packageName,email,password,profile,pin,expiry)
  return `${heading}\n\nACCOUNT DETAILS\n📧 Email: ${email||'N/A'}\n🔑 Password: ${password||'N/A'}\n👤 Profile: ${profile||'N/A'}\n🔐 PIN: ${pin||'N/A'}\n📅 Expiry: ${expiry||'N/A'}`;
 }
 function activePreviewTemplates(){ const saved=data.settings?.previewTemplates||{}; return { ...DEFAULT_PREVIEW_TEMPLATES, ...saved, customer_delivery_new:DEFAULT_PREVIEW_TEMPLATES.customer_delivery_new, reseller_delivery_new:DEFAULT_PREVIEW_TEMPLATES.reseller_delivery_new }; }
-function selectedDeliveryTemplate(role='customer'){const selected=data.settings?.mainDeliveryTemplate||'customer_delivery';const suffix=role==='reseller'?'reseller':'customer';if(selected==='customer_delivery_new')return `${suffix}_delivery_new`;if(selected==='customer_delivery_reference')return `${suffix}_delivery_reference`;return `${suffix}_delivery`;}
+// Auto account delivery uses one canonical compact card, matching /deliverydemo.
+function selectedDeliveryTemplate(role='customer'){return role==='reseller'?'reseller_delivery_new':'customer_delivery_new';}
 function orderHistoryTableHtml(order,item){const events=[['🛒','Order Created',order.createdAt],['⏳','Pending',order.createdAt],['🔵','Order Accepted',item?.acceptedAt||order.acceptedAt],['🔄','Processing',item?.processingAt||order.processingAt],['🎉','Order Completed',item?.deliveredAt||order.completedAt]];const lastIndex=item?.status==='Completed'?4:item?.status==='Processing'?3:item?.status==='Accepted'?2:1;return `<table compact>${events.map(([icon,label,at],i)=>`<tr><td align="center"><b>${i===0?'🛒':i<=lastIndex?'●':'○'}</b>${i<events.length-1?'<br/>│':''}</td><td><b>${label}</b><br/>${at?`${fmtDate(at)} · ${formatDhakaTime(at)}`:'Pending'}</td></tr>`).join('')}</table>`;}
+function deliveryCardMessage(order,item,stock,profile,expiry){
+ const html=deliveryGalleryCard(item.product||order.product,{orderId:order.id,packageName:item.packageName||'Standard',email:stock.email,password:stock.password,profile:profile?.profile||item.profileName||'N/A',pin:profile?.pin||item.pin||'N/A',expiry:fmtDate(expiry||item.customerExpiry||profile?.customerExpiry)});
+ return {rich:true,rich_message:{html}};
+}
 function deliveryTemplateValues(order,item,stock,profile){const expiry=item.customerExpiry||profile?.customerExpiry||'N/A';const copyText=`${stock.product} — ${item.packageName||'Standard'}\n\nEmail: ${stock.email}\nPassword: ${stock.password}\nProfile: ${profile?.profile||item.profileName||'N/A'}\nPIN: ${profile?.pin||item.pin||'N/A'}\nExpiry: ${fmtDate(expiry)}`;return {orderId:order.id,itemId:item.id,orderNumber:order.id,amount:`৳${Number(item.price||order.price||0)}`,product:stock.product,package:item.packageName||'Standard',profile:profile?.profile||item.profileName||'N/A',email:stock.email,password:stock.password,pin:profile?.pin||item.pin||'N/A',customerExpiry:fmtDate(expiry),callbackPrefix:'delivery',copyText,orderStatus:item.status||order.status,paymentStatus:order.paymentStatus||'Pending',timelineHtml:orderHistoryTableHtml(order,item),detailsHtml:'',previewFooter:'',toggleAction:'delivery_more',toggleLabel:'TAP TO VIEW'};}
 const PREVIEW_TEMPLATE_KEYS=Object.keys(DEFAULT_PREVIEW_TEMPLATES);
 function previewSampleData(name){
@@ -407,6 +412,7 @@ async function sendOrderStatusMessage(chatId,order){
  domain.trackTelegramMessage(order,{chatId:sent.chat.id,messageId:sent.message_id,kind:'order_status'});await saveData();return sent;
 }
 async function ensureOrderStatusMessage(order,chatId){
+ if(order?.deliveryMode==='Auto'&&order.orderType!=='Free Fire Top-up'&&!serviceDelivery.manual(order))return null;
  const exists=(order.telegramMessages||[]).some(r=>String(r.chatId)===String(chatId)&&r.kind==='order_status');
  if(exists)return null;
  try{return await sendOrderStatusMessage(chatId,order);}catch(e){console.error('Order status message could not be sent:',order.id,e.message);return null;}
@@ -423,7 +429,7 @@ async function syncOrderTelegramMessages(order,{renameDeliveryRefs=new Set()}={}
  const relatedProfiles=(order.items||[]).filter(item=>!item.profileReleasedAt).map(item=>{const st=stocks.find(x=>String(x.id)===String(item.stockId));return st?.profiles?.find(p=>String(p.id)===String(item.stockProfileId));}).filter(Boolean);
  const targets=[order,...(order.items||[]),...relatedProfiles];
  await refreshResellerAdminNotice(order);
- return syncTrackedMessages({targets,filterRef:ref=>!renameDeliveryRefs.has(String(ref.chatId)+':'+String(ref.messageId))&&!['reseller_admin_order','youtube_invite_progress','youtube_test_progress'].includes(ref.kind),telegram:bot.telegram,save:saveData,
+ return syncTrackedMessages({targets,filterRef:ref=>!renameDeliveryRefs.has(String(ref.chatId)+':'+String(ref.messageId))&&!(order.deliveryMode==='Auto'&&order.orderType!=='Free Fire Top-up'&&ref.kind==='order_status')&&!['reseller_admin_order','youtube_invite_progress','youtube_test_progress'].includes(ref.kind),telegram:bot.telegram,save:saveData,
   render:async(owner,ref)=>{
    if(owner===order&&ref.kind==='admin_payment_review')return {rich:true,rich_message:{html:adminPaymentReviewHtml(order)}};
    if(owner===order&&ref.kind==='admin_service_delivery')return {rich:true,rich_message:{html:serviceOrderHtml(order)}};
@@ -439,12 +445,11 @@ async function syncOrderTelegramMessages(order,{renameDeliveryRefs=new Set()}={}
    if(item?.manualDelivery&&ref.kind==='delivery'&&String(ref.chatId)===customerDelivery.recipient(order,item)){
     if(item.directDelivery)return direct.render(order,item);
     const snap=item.deliverySnapshot||item;
-    return renderPreview(order.deliveryTemplateKey||selectedDeliveryTemplate('customer'),deliveryTemplateValues(order,item,{product:item.product||order.product,email:snap.accountEmail,password:snap.accountPassword},{profile:snap.profileName,pin:snap.pin,customerExpiry:item.customerExpiry}));
+    return deliveryCardMessage(order,item,{product:item.product||order.product,email:snap.accountEmail,password:snap.accountPassword},{profile:snap.profileName,pin:snap.pin},item.customerExpiry);
    }
    if(item?.directDelivery&&ref.kind==='delivery'&&String(ref.chatId)===customerDelivery.recipient(order,item))return direct.render(order,item);
    if(item){const stock=stocks.find(s=>String(s.id)===String(item.stockId)),profile=stock?.profiles?.find(p=>String(p.id)===String(item.stockProfileId));
-    if(stock){const type=order.deliveryTemplateKey||(order.resellerId?'reseller_delivery':'customer_delivery');
-     const rendered=renderPreview(type,deliveryTemplateValues(order,item,stock,profile));return type.endsWith('_reference')?rendered:appendOrderState(rendered,order,item);
+    if(stock){const rendered=deliveryCardMessage(order,item,stock,profile,item.customerExpiry);return rendered;
     }
    }
    return {rich:true,rich_message:{html:orderStatusHtml(order)}};
@@ -1058,22 +1063,21 @@ function deliveryReviewCard(expanded=false,product='prime'){
 }
 // Review gallery only: no business data is written and no credentials are read.
 const deliveryGalleryBusy=new Set();
-function deliveryGalleryCard(product){
+function deliveryGalleryCard(product,values={}){
  const {SYMBOLS:icons}=require('./lib/telegram-text-symbols'),store=require('./lib/reseller-store-ui');
- const name=product==='crunchy'?'Crunchyroll':'Prime Video',title=store.serifStoreLabel(name,'upper');
- const fields=[[icons.mail,'ᴇᴍᴀɪʟ','sample@example.com'],[icons.password,'ᴘᴀꜱꜱᴡᴏʀᴅ','SamplePass123'],[icons.profile,'ᴘʀᴏꜰɪʟᴇ','Profile 1'],[icons.pin,'ᴘɪɴ','1234'],[icons.hourglass,'ᴇxᴘɪʀʏ ᴅᴀᴛᴇ','29 Jan 2027']];
- const copyText=[title+' — 1 Month','',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\n');
- const order=product==='crunchy'?'CR-4826':'PR-4827';
+ const rawName=String(product||'Prime Video'),name=rawName==='crunchy'?'Crunchyroll':rawName.toLowerCase()==='prime'?'Prime Video':rawName,title=store.serifStoreLabel(name,'upper');
+ const packageName=String(values.packageName||'1 Month');
+ const fields=[[icons.mail,'ᴇᴍᴀɪʟ',values.email||'sample@example.com'],[icons.password,'ᴘᴀꜱꜱᴡᴏʀᴅ',values.password||'SamplePass123'],[icons.profile,'ᴘʀᴏꜰɪʟᴇ',values.profile||'Profile 1'],[icons.pin,'ᴘɪɴ',values.pin||'1234'],[icons.hourglass,'ᴇxᴘɪʀʏ ᴅᴀᴛᴇ',values.expiry||'29 Jan 2027']];
+ const copyText=[title+' — '+packageName,'',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\n');
+ const order=String(values.orderId||(product==='crunchy'?'CR-4826':'PR-4827'));
  const brand='<table compact><tr><td align="center">𝐄𝐇 𝐆𝐚𝐦𝐞𝐬𝐡𝐨𝐩<br/>“শতভাগ বিশ্বস্ততার প্রতিশ্রুতি!”</td></tr></table>';
  const copyButton='<tg-button type="copy_text" style="primary" text="'+esc(copyText)+'">Copy Info</tg-button>';
  const orderLink='<tg-button type="copy_text" style="link" text="'+esc(order)+'">'+esc(order)+'</tg-button>';
- const header='<table compact><tr><td><b>'+esc(title)+'</b> · 1 Month</td><td align="right">'+orderLink+'</td></tr></table>';
- // Restore only the account information grid; standalone brand, header and footer stay borderless.
+ const header='<table compact><tr><td><b>'+esc(title)+'</b> · '+esc(packageName)+'</td><td align="right">'+orderLink+'</td></tr></table>';
  const rows='<table bordered compact>'+fields.map(([symbol,label,value])=>'<tr><td align="center" valign="middle">'+esc(symbol)+'</td><td align="left"><b>'+esc(label)+'</b></td><td>'+esc(value)+'</td></tr>').join('')+'</table>';
- const body=header+rows;
- return brand+body+'<table compact><tr><td align="center">'+copyButton+'</td></tr><tr><td align="center"><small>⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH Gameshop</small></td></tr></table>';
+ return brand+header+rows+'<table compact><tr><td align="center">'+copyButton+'</td></tr><tr><td align="center"><small>⌕ ᴘᴏᴡᴇʀᴇᴅ ʙʏ EH Gameshop</small></td></tr></table>';
 }
-async function runDeliveryGallery(ctx,product,variant){
+async function runDeliveryGallery(ctx,product,variant,values={}){
  const api=(method,payload)=>ctx.telegram.callApi(method,{chat_id:ctx.chat.id,...payload});
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  // Sample-only: send the same native celebration effect on the final card.
@@ -1083,7 +1087,7 @@ async function runDeliveryGallery(ctx,product,variant){
   native:['⌕ Searching available account…','≋ Matching account…','✓ Preparing account delivery…']
  };
  const frames=modes[variant];if(!Array.isArray(frames))throw Error('Unknown delivery preview');
- const final=deliveryGalleryCard(product);
+ const final=deliveryGalleryCard(product,values);
  const effect='5046509860389126442'; // Telegram native celebration 🎉
  const frame=line=>'<p>'+esc(line)+'</p>';
  const started=Date.now();
@@ -1117,13 +1121,14 @@ async function runDeliveryGallery(ctx,product,variant){
   // failures must not produce duplicate final cards.
   if(!Number.isInteger(e?.response?.error_code)||e.response.error_code!==400)throw e;
   const fallback=final+'<p>🎉 <b>Account delivered</b></p>';
-  if(first){await edit(fallback);return;}
+  if(first){await edit(fallback);return first;}
   // Native drafts have no persistent message to edit. The 400 response confirms the effect send failed.
   sent=await api('sendRichMessage',{rich_message:{html:fallback}});
  }
  if(!Number.isInteger(sent?.message_id)||sent.message_id===first?.message_id)throw Error('Final delivery preview was not confirmed');
  console.info('DELIVERY_DEMO_TIMING',JSON.stringify({variant,loadingMs:Date.now()-started,effectAccepted:String(sent.effect_id||'')===effect}));
  if(first){try{await api('deleteMessage',{message_id:first.message_id});}catch{}}
+ return sent;
 }
 bot.command('deliverydemo',async ctx=>{
  if(ctx.chat?.type!=='private'||!await requireAdmin(ctx))return;
@@ -1859,7 +1864,7 @@ async function syncStockTelegramMessages(stock,{profileRenames=[]}={}){
   for(const owner of [item,profile])for(const ref of owner.telegramMessages||[])if(ref.kind==='delivery')renameDeliveryRefs.add(String(ref.chatId)+':'+String(ref.messageId));
   try{
    const result=await require('./lib/profile-rename-delivery').refreshRenamedDelivery({order,item,stock,profile,oldName,recipient:customerDelivery.recipient(order,item),today:dhakaToday(),telegram:bot.telegram,save:saveData,
-    render:()=>{const type=order.deliveryTemplateKey||(order.resellerId?'reseller_delivery':'customer_delivery');const rendered=renderPreview(type,deliveryTemplateValues(order,item,stock,profile));return type.endsWith('_reference')?rendered:appendOrderState(rendered,order,item);}
+    render:()=>{return deliveryCardMessage(order,item,stock,profile,item.customerExpiry);}
    });
    console.info('PROFILE_RENAME_DELIVERY',order.id,item.id,result);
   }catch(e){console.warn('PROFILE_RENAME_DELIVERY_FAILED',order.id,item.id,e.message);}
@@ -1962,7 +1967,7 @@ async function createCustomerCheckout(u,body,{native=false}={}){const reply=(sta
   if(!Number.isFinite(Number(product.price))||Number(product.price)<=0)throw Error("This product is not available for direct purchase yet. Please contact support.");
   const quantity=Number(body?.quantity||1),target=serviceDelivery.target(product,body?.serviceTarget,quantity);
   const order=domain.createCustomerSubscriptionOrder(data,{customerId:id,customerName:[u.first_name,u.last_name].filter(Boolean).join(" "),product:(String(product.category||"").toLowerCase().includes("vpn")?"VPN":product.name),productId:product.id,packageName:(String(product.category||"").toLowerCase().includes("vpn")?`${product.name} · ${product.package||product.duration||"Standard"}`:(product.package||product.duration||"Standard")),durationDays:product.durationDays,quantity,priceEach:Number(product.price)});
-  serviceDelivery.attach(order,product,target);if(product.manualOnly===true)order.deliveryMode='Manual';order.paymentMethodAuto=true;
+  serviceDelivery.attach(order,product,target);order.deliveryMode=(product.manualOnly===true||serviceDelivery.manual(order))?'Manual':'Auto';order.paymentMethodAuto=true;
   if(native){order.source="customer_telegram";order.deliveryMode=(product.manualOnly===true||serviceDelivery.manual(order))?"Manual":"Auto";order.paymentExpiresAt=new Date(unpaidCheckout.deadline(order)).toISOString();}
   const creditQuote=native?await persistCustomerCreditCheckout(order,body.expectedCredit):null;
   if(!native){try{await saveData({strict:true});}catch(e){data.orders=data.orders.filter(x=>x!==order);throw e;}}await ensureOrderStatusMessage(order,id);
@@ -2256,7 +2261,7 @@ function deliverResellerAutoOrder(order){
 }
 async function deliverResellerAutoOrderOnce(order){
  if(order.adminHold)return [];
- order.deliveryTemplateKey=order.deliveryTemplateKey||selectedDeliveryTemplate('reseller');
+ order.deliveryTemplateKey=selectedDeliveryTemplate('reseller');
  const results=[];
  for(const item of order.items||[]){if(order.adminHold||!direct.kind(item.product,data)||['Completed','Rejected','Processing','Cancelled','Canceled','Refunded'].includes(item.status)||item.deliveryAttempt)continue;if(direct.netflix(item.product)){item.status='Manual Delivery';continue;}let picked;try{picked=direct.prepare(data,order,item,dhakaToday());if(!picked){item.status='Manual Delivery';continue;}item.status='Processing';const deliveredToday=dhakaToday(),expiry=direct.datePlus(deliveredToday,Math.max(1,Number(item.durationDays)||30));await saveData({strict:true});const sent=await sendPreviewMessage(String(order.resellerId),direct.render(order,item,picked.payload,expiry));direct.complete(order,item,picked.payload,deliveredToday,picked.st);domain.trackTelegramMessage(item,{chatId:sent.chat.id,messageId:sent.message_id,kind:'delivery'});results.push({itemId:item.id,delivered:true});await saveData();}catch(e){if(item.status!=='Completed'){if(picked){picked.st.status='Available';picked.st.reservedForItemId=null;picked.st.testOrderId=null;}item.status='Manual Delivery';}results.push({itemId:item.id,delivered:item.status==='Completed'});}}
  results.push(...await fulfillWaitingProfiles(order));
@@ -2405,14 +2410,14 @@ async function deliverFulfillment(o,item,actor,manual=null){
  else{st=stocks.find(x=>x.id===item.stockId);profile=st?.profiles?.find(x=>x.id===item.stockProfileId);if(!st||!profile)throw Error('Active stock profile must be assigned before delivery');const problem=customerDelivery.stockError(o,item,st,profile,today);if(problem)throw Error(problem);if(direct.kind(item.product||o.product,data))throw Error('Use manual delivery for VPN or Netflix.');expiry=profile.customerExpiry||isoPlusDays(today,Math.max(1,Number(item.durationDays)||30));}
  customerFulfillmentLocks.add(item.id);
  const priorAttempt=item.deliveryAttempt,priorStatus=item.status;
- const deliveredAt=new Date().toISOString(),template=o.deliveryTemplateKey||selectedDeliveryTemplate(o.resellerId?'reseller':'customer');
+ const deliveredAt=new Date().toISOString(),template=selectedDeliveryTemplate(o.resellerId?'reseller':'customer');
  const shownItem={...item,customerExpiry:expiry,status:'Completed',deliveredAt};
  try{
   if(manualPlan?.kind==='direct')rendered=direct.render(o,shownItem,manualPlan.payload,expiry);
-  else{const source=manualPlan?{product:item.product||o.product,email:manualPlan.payload.email,password:manualPlan.payload.password}:st,slot=manualPlan?{profile:manualPlan.payload.profile,pin:manualPlan.payload.pin,customerExpiry:expiry}:profile;rendered=spotifyStock.isSpotify(item.product||o.product)?spotifyStock.render(o,shownItem,source,fmtDate(expiry)):renderPreview(template,deliveryTemplateValues(o,shownItem,source,slot));}
+  else{const source=manualPlan?{product:item.product||o.product,email:manualPlan.payload.email,password:manualPlan.payload.password}:st,slot=manualPlan?{profile:manualPlan.payload.profile,pin:manualPlan.payload.pin,customerExpiry:expiry}:profile;rendered=spotifyStock.isSpotify(item.product||o.product)?spotifyStock.render(o,shownItem,source,fmtDate(expiry)):deliveryCardMessage(o,shownItem,source,slot,expiry);}
   item.deliveryAttempt={at:deliveredAt,by:String(actor),mode:manual?'manual':'stock'};item.status='Processing';
   try{await saveData({strict:true});}catch(e){if(priorAttempt===undefined)delete item.deliveryAttempt;else item.deliveryAttempt=priorAttempt;item.status=priorStatus;throw Error('Could not save delivery attempt. No message was sent.');}
-  let sent;try{sent=await sendPreviewMessage(recipient,rendered);}catch(e){
+  let sent;try{sent=manual?await sendPreviewMessage(recipient,rendered):await runDeliveryGallery({chat:{id:Number(recipient)},telegram:bot.telegram},item.product||o.product, ['spinner','dots','native'][require('node:crypto').randomInt(3)],{orderId:o.id,packageName:item.packageName||'Standard',email:manualPlan?.payload?.email||st.email,password:manualPlan?.payload?.password||st.password,profile:manualPlan?.payload?.profile||profile?.profile||item.profileName||'N/A',pin:manualPlan?.payload?.pin||profile?.pin||item.pin||'N/A',expiry:fmtDate(expiry)});}catch(e){
     const code=Number(e?.response?.error_code||e?.response?.status||e?.statusCode||0);
     if(code>=400&&code<500){delete item.deliveryAttempt;item.status=priorStatus;await saveData({strict:true});throw Error('Telegram refused the message. Check the customer bot access and retry.');}
     throw Error('Telegram delivery result is uncertain. Review the customer chat before another delivery.');

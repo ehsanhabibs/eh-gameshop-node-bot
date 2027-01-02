@@ -23,13 +23,12 @@ test('Due Clearance Payment Method callbacks are preserved by the reseller flow 
  assert.match(reseller,/bot\.action\(\/\^rs:paymethod:/);
 });
 
-test('Main Delivery Template selector supports original, existing new, and reference-based layouts',()=>{
- for(const key of ['customer_delivery_reference','reseller_delivery_reference'])assert.ok(index.includes(key));
- assert.match(index,/main-delivery-template/);
- assert.match(index,/selectedDeliveryTemplate/);
- assert.match(index,/order\.deliveryTemplateKey=order\.deliveryTemplateKey\|\|selectedDeliveryTemplate\('reseller'\)/);
- assert.match(index,/order\.deliveryTemplateKey\|\|\(order\.resellerId\?'reseller_delivery':'customer_delivery'\)/);
- assert.match(portal,/Set as Main Delivery Preview/);
+test('Automatic account delivery uses only the compact canonical preview and ignores legacy template selection',()=>{
+ assert.match(index,/function selectedDeliveryTemplate\(role='customer'\)\{return role==='reseller'\?'reseller_delivery_new':'customer_delivery_new';\}/);
+ assert.match(index,/function deliveryCardMessage\(/);
+ assert.match(index,/rendered=spotifyStock\.isSpotify\(item\.product\|\|o\.product\)\?spotifyStock\.render\(o,shownItem,source,fmtDate\(expiry\)\):deliveryCardMessage\(/);
+ assert.match(index,/order\.deliveryTemplateKey=selectedDeliveryTemplate\('reseller'\)/);
+ assert.doesNotMatch(index,/order\.deliveryTemplateKey\|\|\(order\.resellerId\?'reseller_delivery':'customer_delivery'\)/);
  assert.match(index,/deliveryTemplateValues/);
 });
 
@@ -293,3 +292,6 @@ test('Express initializes and parses JSON before registering stock availability 
 });
 
 test('Product wizard callback choices and save survive both stock-flow navigation middleware layers',()=>{const start=index.indexOf('function preserveStockFlow('),end=index.indexOf('\n',start);assert.ok(start>=0&&end>start);const preserve=new Function(index.slice(start,end)+';return preserveStockFlow;')();const f={mode:'productEditor'},token='012345abcdef';for(const v of ['account','manual','invite','activation','uid','featured','other','on','off'])assert.equal(preserve(f,'pm:choose:'+token+':'+v),true);assert.equal(preserve(f,'pm:save:'+token),true);assert.equal(preserve(f,'stock_menu'),false);assert.equal(preserve({},'pm:save:'+token),false);assert.match(index,/preserveStockFlow\(stockFlows.get\(id\),ctx.callbackQuery.data\)/);assert.match(index,/preserveStockFlow\(stockFlows.get\(id\),action\)/);assert.match(index,/isMenuInput\(ctx.message.text,screenMenuLabels,directMenuLabels\)/);});
+test('Reseller auto account orders remove the order-created confirmation and retain the delivery card as the customer-facing message',()=>{
+ assert.match(reseller,/flows\.delete\(ctx\.from\.id\);if\(out\.order\.deliveryMode==='Auto'\)\{try\{await ctx\.deleteMessage\(\);\}catch\{\}return;\}/);
+});
