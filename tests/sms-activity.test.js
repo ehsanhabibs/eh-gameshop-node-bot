@@ -222,3 +222,21 @@ test('bKash proposed bank template uses authenticated wallet sender and complete
  assert.equal(sms.classifySms(data,{...payload,from:'friend'}).action,'ignored_source');
  for(const bad of [text+' OTP 1234',text+' Txn ID: OTHER123',text+' unknown',text.replace('received from','sent to')])assert.notEqual(sms.classifySms(data,{...payload,text:bad}).action,'auto_verify');
 });
+
+test('bKash auto verification recognizes City Bank iBanking deposit SMS and ignores fee and balance',()=>{
+ const text='You have received deposit from iBanking of Tk 75.00 from City Bank. Fee Tk 0.00. Balance Tk 2,280.06. TrxID EA26NNSH1Y at 02/01/2027 02:17';
+ const payload={from:'bKash',text};
+ const parsed=sms.parsePaymentSms(payload);
+ assert.equal(parsed.paymentMethod,'bKash');
+ assert.equal(parsed.sourceMatch,true);
+ assert.equal(parsed.received,true);
+ assert.equal(parsed.amountMinor,7500);
+ assert.equal(parsed.transactionId,'EA26NNSH1Y');
+ const order={id:'IBANK-TEST',paymentMethodAuto:true,transactionId:'EA26NNSH1Y',paymentStatus:'Pending Verification',price:75};
+ const data={orders:[order],dueClearanceRequests:[],ledger:[],smsActivityEvents:[]};
+ assert.equal(sms.classifySms(data,payload).action,'auto_verify');
+ assert.equal(sms.classifySms({...data,orders:[{...order,price:2280.06}]},payload).action,'manual_review');
+ assert.equal(sms.classifySms(data,{...payload,from:'fake-bKash'}).action,'ignored_source');
+ assert.notEqual(sms.classifySms(data,{...payload,text:text.replace('deposit','withdrawal')}).action,'auto_verify');
+ assert.notEqual(sms.classifySms(data,{...payload,text:text+' OTP 123456'}).action,'auto_verify');
+});
