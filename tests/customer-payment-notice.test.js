@@ -22,3 +22,10 @@ test('save failure retries persistence, not sending a second receipt in the same
  assert.equal(await sender.deliver(o),false);assert.equal(notice.ready(o),false);
  assert.equal(await sender.deliver(o),true);assert.equal(calls,1);
 });
+test('auto account delivery clears payment notice without sending a separate customer message',async()=>{
+ const o=order();o.deliveryMode='Auto';notice.mark(o);let calls=0,saves=0;
+ const sender=notice.create({telegram:{callApi:async()=>{calls++;return {message_id:10};}},save:async()=>{saves++;}});
+ assert.equal(notice.required(o),true);
+ assert.equal(await sender.deliver(o),true);
+ assert.equal(calls,0);assert.equal(saves,1);assert.equal(notice.ready(o),true);
+});
