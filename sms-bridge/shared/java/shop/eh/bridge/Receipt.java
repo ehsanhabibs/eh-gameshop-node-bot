@@ -41,7 +41,7 @@ final class Receipt {
         extended("Cash *In (?:was )?successful *[.:-]? +(?:Amount *: *|of )?"+BK_AMOUNT+"(?: from "+ACCOUNT+")?"),
         // Bank-to-bKash iBanking deposits arrive from the bKash sender ID.
         // The bank name is variable; amount is captured before Fee/Balance fields.
-        extended("You have received deposit from iBanking of "+BK_AMOUNT+" from [A-Za-z][A-Za-z .&()'\\-]{0,60}"),
+        extended("You have received deposit from iBanking of "+BK_AMOUNT+" from [A-Za-z][A-Za-z .&()'-]{0,60}"),
         extended("(?:You (?:have )?received|Payment received|You got|Cash *In received) *[:=-]? *"+BK_AMOUNT+
             " from (?:(?:NPSB(?: Transfer)?)|(?:NPSB +)?"+ACCOUNT+")(?: (?:via|through) NPSB)?"),
         extended("(?:NPSB (?:Transfer|Fund Transfer) received|NPSB Receipt) *[.:-]? +(?:Amount *: *|of )?"+
