@@ -292,3 +292,6 @@ test('Express initializes and parses JSON before registering stock availability 
 });
 
 test('Product wizard callback choices and save survive both stock-flow navigation middleware layers',()=>{const start=index.indexOf('function preserveStockFlow('),end=index.indexOf('\n',start);assert.ok(start>=0&&end>start);const preserve=new Function(index.slice(start,end)+';return preserveStockFlow;')();const f={mode:'productEditor'},token='012345abcdef';for(const v of ['account','manual','invite','activation','uid','featured','other','on','off'])assert.equal(preserve(f,'pm:choose:'+token+':'+v),true);assert.equal(preserve(f,'pm:save:'+token),true);assert.equal(preserve(f,'stock_menu'),false);assert.equal(preserve({},'pm:save:'+token),false);assert.match(index,/preserveStockFlow\(stockFlows.get\(id\),ctx.callbackQuery.data\)/);assert.match(index,/preserveStockFlow\(stockFlows.get\(id\),action\)/);assert.match(index,/isMenuInput\(ctx.message.text,screenMenuLabels,directMenuLabels\)/);});
+test('Reseller auto account orders remove the order-created confirmation and retain the delivery card as the customer-facing message',()=>{
+ assert.match(reseller,/flows\.delete\(ctx\.from\.id\);if\(out\.order\.deliveryMode==='Auto'\)\{try\{await ctx\.deleteMessage\(\);\}catch\{\}return;\}/);
+});
