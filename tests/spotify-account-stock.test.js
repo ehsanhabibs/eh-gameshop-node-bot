@@ -23,6 +23,18 @@ test("backfill skips other products, expiry, allocation, removed slots, prior or
  const s=stock();assert.equal(spotify.ensureSlot(s,{stocks:[s],orders:[{items:[{stockId:s.id}]}]},today),false);
  assert.equal(spotify.ensureSlot(s,{stocks:[s,stock({id:"STK-2"})],orders:[]},today),false);
 });
+test("admin manual assignment accepts a valid Spotify account with less remaining validity while auto-selection stays strict",()=>{
+ const s=stock({originalExpiry:"2026-12-11",durationDays:30,profiles:[{id:"P-1",profile:"Account",active:true,status:"Available"}]});
+ const o={id:"EHG-SHORT",product:"Spotify",customerId:"123456",paymentStatus:"Verified",status:"Awaiting Stock",items:[]};
+ const i={id:"EHG-SHORT-01",product:"Spotify",durationDays:30,status:"Awaiting Stock",customerId:"123456"};o.items=[i];
+ const p=s.profiles[0];
+ assert.equal(domain.stockPlanMatches(s,i,today),false);
+ assert.match(delivery.stockError(o,i,s,p,today),/remaining validity/);
+ delivery.assign(o,i,s,p,today);
+ assert.equal(i.manualStockAssignment,true);
+ assert.equal(delivery.stockError(o,i,s,p,today), "");
+ assert.equal(i.stockId,s.id);
+});
 test("Spotify credential delivery and copy action exclude profile and PIN",()=>{
  const s=stock(),o={id:"EHG-1",product:"Spotify"},i={product:"Spotify",packageName:"1 Month",profileName:"SECRET_PROFILE",pin:"SECRET_PIN"};
  const h=spotify.render(o,i,s,"09 Jan 2027").rich_message.html;
