@@ -31,7 +31,7 @@ test('retry preparation skips completed items and only prepares undelivered item
 test('reseller allocation uses FEFO and preserves requested duration on successful delivery',()=>{
  const order={id:'EHG-2',resellerId:'12345',customerId:'67890',items:[{id:'EHG-2-01',product:'VPN',durationDays:7,status:'Awaiting Stock',customerId:'67890'}]};
  const later={id:'STK-LATE',product:'VPN',originalExpiry:'2099-12-31',profiles:[{id:'late-p1',profile:'Main',active:true}]};
- const sooner={id:'STK-SOON',product:'VPN',originalExpiry:'2027-01-01',profiles:[{id:'soon-p1',profile:'Main',active:true}]};
+ const today=domain.todayKey();const soonerExpiry=new Date(Date.parse(today+'T00:00:00Z')+10*86400000).toISOString().slice(0,10);const sooner={id:'STK-SOON',product:'VPN',originalExpiry:soonerExpiry,profiles:[{id:'soon-p1',profile:'Main',active:true}]};
  const [prepared]=domain.prepareResellerAutoDelivery({},order,[later,sooner]);
  assert.equal(prepared.stock.id,'STK-SOON');
  const expiry=domain.markResellerDeliverySuccess(order,prepared.item,prepared.profile,prepared.stock);
