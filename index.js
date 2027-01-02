@@ -1065,7 +1065,7 @@ function deliveryReviewCard(expanded=false,product='prime'){
 const deliveryGalleryBusy=new Set();
 function deliveryGalleryCard(product,values={}){
  const {SYMBOLS:icons}=require('./lib/telegram-text-symbols'),store=require('./lib/reseller-store-ui');
- const name=product==='crunchy'?'Crunchyroll':String(product||'Prime Video'),title=store.serifStoreLabel(name,'upper');
+ const rawName=String(product||'Prime Video'),name=rawName==='crunchy'?'Crunchyroll':rawName.toLowerCase()==='prime'?'Prime Video':rawName,title=store.serifStoreLabel(name,'upper');
  const packageName=String(values.packageName||'1 Month');
  const fields=[[icons.mail,'ᴇᴍᴀɪʟ',values.email||'sample@example.com'],[icons.password,'ᴘᴀꜱꜱᴡᴏʀᴅ',values.password||'SamplePass123'],[icons.profile,'ᴘʀᴏꜰɪʟᴇ',values.profile||'Profile 1'],[icons.pin,'ᴘɪɴ',values.pin||'1234'],[icons.hourglass,'ᴇxᴘɪʀʏ ᴅᴀᴛᴇ',values.expiry||'29 Jan 2027']];
  const copyText=[title+' — '+packageName,'',...fields.map(([symbol,label,value])=>symbol+'  '+label+': '+value)].join('\n');
