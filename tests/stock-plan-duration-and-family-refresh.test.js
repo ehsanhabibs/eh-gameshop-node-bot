@@ -2,13 +2,13 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const domain=require('../lib/domain');
 const fs=require('node:fs'),path=require('node:path');
-test('Spotify and Gemini stock must cover requested duration; explicit plans must match',()=>{
+test('Spotify and Gemini stock need matching package duration but not remaining validity covering the full package',()=>{
  const today='2026-12-11';
  const s={product:'Spotify',originalExpiry:'2027-03-11',durationDays:90};
  assert.equal(domain.stockPlanMatches(s,{product:'Spotify',durationDays:90},today),true);
  assert.equal(domain.stockPlanMatches(s,{product:'Spotify',durationDays:30},today),false);
- assert.equal(domain.stockPlanMatches({...s,originalExpiry:'2027-01-11'},{product:'Spotify',durationDays:90},today),false);
- assert.equal(domain.stockPlanMatches({product:'Gemini AI Pro',originalExpiry:'2027-01-11'},{product:'Gemini AI Pro',durationDays:90},today),false);
+ assert.equal(domain.stockPlanMatches({...s,originalExpiry:'2027-01-11'},{product:'Spotify',durationDays:90},today),true);
+ assert.equal(domain.stockPlanMatches({product:'Gemini AI Pro',originalExpiry:'2027-01-11'},{product:'Gemini AI Pro',durationDays:90},today),true);
 });
 test('family group refresh uses edit-only mode and skips unchanged worker state',()=>{
  const s=fs.readFileSync(path.join(__dirname,'../lib/youtube-family-invites.js'),'utf8');
