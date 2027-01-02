@@ -40,6 +40,8 @@ final class BridgeApi {
         if(bank){
             checks.add(new String[]{"Nagad","Tk 50.00 received from Ac. 2050**********000 via NPSB.\nFrom: Example Bank PLC\nTxn ID: TESTNG53\nBalance: Tk 65.25\n19/11/2026 09:54","TESTNG53","50","NAGAD-NPSB"});
             checks.add(new String[]{"bKash","Tk 50.00 received from Ac. 2050**********000 via NPSB.\nFrom: Example Bank PLC\nTxn ID: TESTBK53\nBalance: Tk 65.25\n19/11/2026 09:54","TESTBK53","50","BKASH-NPSB"});
+            checks.add(new String[]{"bKash","You have received deposit from iBanking of Tk 75.00 from City Bank. Fee Tk 0.00. Balance Tk 2,280.06. TrxID EHTESTIB01 at 02/01/2027 02:17","EHTESTIB01","75","BKASH-IBANKING-CITY"});
+            checks.add(new String[]{"bKash","You have received deposit from iBanking of Tk 125.50 from Eastern Bank PLC. Fee Tk 0.00. Balance Tk 2,405.56. TrxID EHTESTIB02 at 02/01/2027 02:18","EHTESTIB02","125.50","BKASH-IBANKING-OTHER"});
         }
         boolean ready=true;
         for(String[] f:checks){

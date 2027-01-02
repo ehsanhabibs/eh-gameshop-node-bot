@@ -72,7 +72,7 @@ public class ConnectionTest {
         }
     }
 
-    @Test public void fullDiagnosticsChecksFiveSyntheticReceiptsOnly() throws Exception {
+    @Test public void fullDiagnosticsChecksSevenSyntheticReceiptsIncludingBankAgnosticIBanking() throws Exception {
         java.util.List<String> stages=new java.util.ArrayList<>();
         java.util.concurrent.atomic.AtomicInteger count=new java.util.concurrent.atomic.AtomicInteger();
         assertTrue(BridgeApi.probeAll((route,body,id)->{
@@ -81,8 +81,8 @@ public class ConnectionTest {
             return new JSONObject().put("ok",true).put("simulation",true).put("livePaymentChanged",false)
                 .put("action","test_auto_verified").put("bridgeProtocol","eh-inbox-v1");
         },stages::add));
-        assertEquals(5,count.get());
-        assertEquals(java.util.Arrays.asList("BKASH","NAGAD","ROCKET","NAGAD-NPSB","BKASH-NPSB"),stages);
+        assertEquals(7,count.get());
+        assertEquals(java.util.Arrays.asList("BKASH","NAGAD","ROCKET","NAGAD-NPSB","BKASH-NPSB","BKASH-IBANKING-CITY","BKASH-IBANKING-OTHER"),stages);
     }
 
     @Test public void classifiedFailuresNeverPrintResponseOrExceptionText() throws Exception {
