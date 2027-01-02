@@ -26,7 +26,7 @@ test("backfill skips other products, expiry, allocation, removed slots, prior or
 test("Spotify credential delivery and copy action exclude profile and PIN",()=>{
  const s=stock(),o={id:"EHG-1",product:"Spotify"},i={product:"Spotify",packageName:"1 Month",profileName:"SECRET_PROFILE",pin:"SECRET_PIN"};
  const h=spotify.render(o,i,s,"09 Jan 2027").rich_message.html;
- assert.match(h,/EMAIL \/ ID/);assert.match(h,/sample&amp;pass/);assert.match(h,/type="copy_text"/);assert.doesNotMatch(h,/PROFILE|PIN/i);
+ assert.match(h,/EMAIL \/ ID/);assert.match(h,/sample&amp;pass/);assert.match(h,/type="copy_text"/);assert.match(h,/VALIDITY: <b>1 Month<\/b>/);assert.doesNotMatch(h,/EXPIRY DATE|09 Jan 2027|PROFILE|PIN/i);
  assert.equal(spotify.isSpotify("Spotify Premium"),true);assert.equal(spotify.isSpotify("Crunchyroll"),false);
 });
 
