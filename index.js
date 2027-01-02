@@ -2387,7 +2387,7 @@ bot.action(/^rcs:(yes|no):([a-f0-9]{16})$/,async ctx=>{
  }catch(e){return ctx.reply('Cancellation status: '+e.message+'\nCheck /cancelrestock '+f.q.id+' before retrying.');}finally{cancelRestockBusy.delete(f.q.id);}
 });
 function fulfillmentOrder(id,itemId){const o=(data.orders||[]).find(x=>String(x.id)===String(id)||String(x.orderCode)===String(id));return {o,item:o?.items?.find(x=>String(x.id)===String(itemId))};}
-function fulfillmentChoices(o,item){return stocks.flatMap(st=>(st.profiles||[]).filter(p=>!direct.kind(item.product||o.product,data)&&!customerDelivery.stockError(o,item,st,p,dhakaToday())).map(p=>({stockId:st.id,profileId:p.id,label:st.id+' · '+p.profile+' · '+st.email,expiry:st.originalExpiry,assigned:String(item.stockId)===String(st.id)&&String(item.stockProfileId)===String(p.id)}))).sort((a,b)=>String(a.expiry).localeCompare(String(b.expiry)));}
+function fulfillmentChoices(o,item){return stocks.flatMap(st=>(st.profiles||[]).filter(p=>!direct.kind(item.product||o.product,data)&&!customerDelivery.stockError(o,item,st,p,dhakaToday(),{ignoreRemainingValidity:true})).map(p=>({stockId:st.id,profileId:p.id,label:st.id+' · '+p.profile+' · '+st.email,expiry:st.originalExpiry,assigned:String(item.stockId)===String(st.id)&&String(item.stockProfileId)===String(p.id)}))).sort((a,b)=>String(a.expiry).localeCompare(String(b.expiry)));}
 app.get("/api/admin/orders/:id/items/:itemId/fulfillment",(req,res)=>{
  if(!adminAuth(req,res))return;const {o,item}=fulfillmentOrder(req.params.id,req.params.itemId);if(!item)return res.status(404).json({ok:false,error:'Order item not found'});
  const reason=customerDelivery.error(o,item);res.set('Cache-Control','no-store');return res.json({ok:true,eligible:!reason,reason,choices:reason?[]:fulfillmentChoices(o,item),manualAllowed:!reason&&!o.resellerId&&!item.stockId&&!item.stockProfileId,directKind:direct.kind(item.product||o.product,data),assigned:Boolean(item.stockId&&item.stockProfileId)});
@@ -2523,13 +2523,13 @@ bot.action(/^custdel:stock:([A-Za-z0-9-]+)$/,async ctx=>{
 });
 bot.action(/^custdel:choose:([a-f0-9]{24})$/,async ctx=>{
  await ctx.answerCbQuery();if(!directAdmin(ctx))return;const token=ctx.match[1],v=nativeDeliverySelections.get(token);if(!v||v.admin!==String(ctx.from.id)||v.expires<Date.now())return ctx.reply('Selection expired. Reopen Delivery Management.');
- const {o,item}=fulfillmentOrder(v.orderId,v.itemId),st=stocks.find(x=>x.id===v.stockId),p=st?.profiles?.find(x=>x.id===v.profileId);const reason=customerDelivery.stockError(o,item,st,p,dhakaToday());if(reason)return ctx.reply(reason);
+ const {o,item}=fulfillmentOrder(v.orderId,v.itemId),st=stocks.find(x=>x.id===v.stockId),p=st?.profiles?.find(x=>x.id===v.profileId);const reason=customerDelivery.stockError(o,item,st,p,dhakaToday(),{ignoreRemainingValidity:true});if(reason)return ctx.reply(reason);
  return ctx.reply('CONFIRM CUSTOMER DELIVERY\nOrder: '+o.id+'\nProduct: '+item.product+'\nStock: '+st.id+'\nProfile: '+p.profile+'\nOriginal customer: '+customerDelivery.recipient(o,item)+'\nPayment: Verified\nPrice stays unchanged.',Markup.inlineKeyboard([[Markup.button.callback('CONFIRM DELIVER','custdel:send:'+token)],[Markup.button.callback('CANCEL','custdel:cancel:'+token)]]));
 });
 bot.action(/^custdel:cancel:([a-f0-9]{24})$/,async ctx=>{await ctx.answerCbQuery();if(!directAdmin(ctx))return;const v=nativeDeliverySelections.get(ctx.match[1]);if(v?.admin===String(ctx.from.id))nativeDeliverySelections.delete(ctx.match[1]);return ctx.reply('Delivery cancelled.');});
 bot.action(/^custdel:send:([a-f0-9]{24})$/,async ctx=>{
  await ctx.answerCbQuery();if(!directAdmin(ctx))return;const token=ctx.match[1],v=nativeDeliverySelections.get(token);if(!v||v.admin!==String(ctx.from.id)||v.expires<Date.now())return ctx.reply('Selection expired. Reopen Delivery Management.');nativeDeliverySelections.delete(token);
- const {o,item}=fulfillmentOrder(v.orderId,v.itemId),st=stocks.find(x=>x.id===v.stockId),p=st?.profiles?.find(x=>x.id===v.profileId);const reason=customerDelivery.stockError(o,item,st,p,dhakaToday());if(reason)return ctx.reply(reason);
+ const {o,item}=fulfillmentOrder(v.orderId,v.itemId),st=stocks.find(x=>x.id===v.stockId),p=st?.profiles?.find(x=>x.id===v.profileId);const reason=customerDelivery.stockError(o,item,st,p,dhakaToday(),{ignoreRemainingValidity:true});if(reason)return ctx.reply(reason);
  try{if(String(item.stockId)!==String(st.id)||String(item.stockProfileId)!==String(p.id))await assignFulfillment(o,item,st,p,ctx.from.id);await deliverFulfillment(o,item,ctx.from.id);return ctx.reply('✅ Customer delivery completed · '+item.id);}catch(e){return ctx.reply(e.message);}
 });
 
