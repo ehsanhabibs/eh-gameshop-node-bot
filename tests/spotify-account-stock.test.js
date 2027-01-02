@@ -23,13 +23,13 @@ test("backfill skips other products, expiry, allocation, removed slots, prior or
  const s=stock();assert.equal(spotify.ensureSlot(s,{stocks:[s],orders:[{items:[{stockId:s.id}]}]},today),false);
  assert.equal(spotify.ensureSlot(s,{stocks:[s,stock({id:"STK-2"})],orders:[]},today),false);
 });
-test("admin manual assignment accepts a valid Spotify account with less remaining validity while auto-selection stays strict",()=>{
+test("manual and automatic assignment accept valid Spotify stock with less remaining validity",()=>{
  const s=stock({originalExpiry:"2026-12-11",durationDays:30,profiles:[{id:"P-1",profile:"Account",active:true,status:"Available"}]});
  const o={id:"EHG-SHORT",product:"Spotify",customerId:"123456",paymentStatus:"Verified",status:"Awaiting Stock",items:[]};
  const i={id:"EHG-SHORT-01",product:"Spotify",durationDays:30,status:"Awaiting Stock",customerId:"123456"};o.items=[i];
  const p=s.profiles[0];
- assert.equal(domain.stockPlanMatches(s,i,today),false);
- assert.match(delivery.stockError(o,i,s,p,today),/remaining validity/);
+ assert.equal(domain.stockPlanMatches(s,i,today),true);
+ assert.equal(delivery.stockError(o,i,s,p,today), "");
  delivery.assign(o,i,s,p,today);
  assert.equal(i.manualStockAssignment,true);
  assert.equal(delivery.stockError(o,i,s,p,today), "");
